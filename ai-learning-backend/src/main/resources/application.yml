@@ -12,6 +12,10 @@ spring:
   jackson:
     date-format: yyyy-MM-dd HH:mm:ss
     time-zone: Asia/Shanghai
+  servlet:
+    multipart:
+      max-file-size: 100MB
+      max-request-size: 100MB
 
 mybatis-plus:
   type-aliases-package: com.cupk.aiacademy.pojo
@@ -22,3 +26,9 @@ mybatis-plus:
 jwt:
   secret: ${JWT_SECRET:}
   expiration: "${JWT_EXPIRATION:86400000}"
+
+app:
+  upload:
+    dir: "${UPLOAD_DIR:uploads}"
+    url-prefix: "/uploads"
+    max-file-size-bytes: 104857600
