@@ -35,7 +35,7 @@ app:
 
 # WeKnora 集成配置
 weknora:
-  base-url: "${WEKNORA_BASE_URL:http://localhost:8081}"
+  base-url: "${WEKNORA_BASE_URL:http://localhost:8090}"
   api-key: ${AI_GENERATION_API_KEY:}
 
 # 学术 API 密钥（论文检索功能）
