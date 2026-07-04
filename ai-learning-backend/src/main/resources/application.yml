@@ -1,44 +1,51 @@
 academic:
-    openalex:
-        email: ${OPENALEX_EMAIL:contact@example.invalid}
-    semantic-scholar:
-        api-key: ${SEMANTIC_SCHOLAR_API_KEY:}
+  openalex:
+    email: ${OPENALEX_EMAIL:contact@example.invalid}
+  semantic-scholar:
+    api-key: ${SEMANTIC_SCHOLAR_API_KEY:}
 app:
-    upload:
-        dir: ${UPLOAD_DIR:uploads}
-        max-file-size-bytes: 104857600
-        url-prefix: /uploads
+  upload:
+    dir: ${UPLOAD_DIR:uploads}
+    max-file-size-bytes: 104857600
+    url-prefix: /uploads
 jwt:
-    expiration: ${JWT_EXPIRATION:86400000}
-    secret: ${JWT_SECRET:}
-llm:
-    api-key: ${LLM_API_KEY:}
-    base-url: ${LLM_BASE_URL:https://api.openai.com/v1}
-    model: ${LLM_MODEL:gpt-4.1-mini}
-    provider: ${LLM_PROVIDER:openai-compatible}
-    temperature: ${LLM_TEMPERATURE:0.7}
+  expiration: ${JWT_EXPIRATION:86400000}
+  secret: ${JWT_SECRET:}
+ai:
+  openai:
+    base-url: https://api.deepseek.com  # DeepSeek的OpenAI式端点
+    api-key: ${AI_GENERATION_API_KEY:}
+    chat.options:
+      model: deepseek-v4-flash  # 指定DeepSeek的模型名称
 mybatis-plus:
-    configuration:
-        log-impl: org.apache.ibatis.logging.stdout.StdOutImpl
-        map-underscore-to-camel-case: true
-    type-aliases-package: com.cupk.aiacademy.pojo
+  configuration:
+    log-impl: org.apache.ibatis.logging.stdout.StdOutImpl
+    map-underscore-to-camel-case: true
+  type-aliases-package: com.cupk.aiacademy.pojo
 server:
-    port: 8080
+  port: 8080
 spring:
-    application:
-        name: ai-academy
-    datasource:
-        driver-class-name: com.mysql.cj.jdbc.Driver
-        password: ${DB_PASSWORD:}
-        url: ${DB_URL:jdbc:mysql://localhost:3306/ai_academy?useUnicode=true&characterEncoding=utf8&serverTimezone=Asia/Shanghai&useSSL=false&allowPublicKeyRetrieval=true}
-        username: ${DB_USERNAME:root}
-    jackson:
-        date-format: yyyy-MM-dd HH:mm:ss
-        time-zone: Asia/Shanghai
-    servlet:
-        multipart:
-            max-file-size: 100MB
-            max-request-size: 100MB
+  application:
+    name: ai-academy
+  ai:
+    openai:
+      base-url: ${ai.openai.base-url}
+      api-key: ${ai.openai.api-key}
+      chat:
+        options:
+          model: ${ai.openai.chat.options.model}
+  datasource:
+    driver-class-name: com.mysql.cj.jdbc.Driver
+    password: ${DB_PASSWORD:}
+    url: ${DB_URL:jdbc:mysql://localhost:3306/ai_academy?useUnicode=true&characterEncoding=utf8&serverTimezone=Asia/Shanghai&useSSL=false&allowPublicKeyRetrieval=true}
+    username: ${DB_USERNAME:root}
+  jackson:
+    date-format: yyyy-MM-dd HH:mm:ss
+    time-zone: Asia/Shanghai
+  servlet:
+    multipart:
+      max-file-size: 100MB
+      max-request-size: 100MB
 weknora:
-    api-key: ${WEKNORA_API_KEY:}
-    base-url: ${WEKNORA_BASE_URL:http://localhost:8081}
+  api-key: ${WEKNORA_API_KEY:}
+  base-url: ${WEKNORA_BASE_URL:http://localhost:8081}
