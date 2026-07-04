@@ -47,5 +47,5 @@ spring:
       max-file-size: 100MB
       max-request-size: 100MB
 weknora:
+  base-url: ${WEKNORA_BASE_URL:http://localhost:8090}
   api-key: ${WEKNORA_API_KEY:}
-  base-url: ${WEKNORA_BASE_URL:http://localhost:8081}
