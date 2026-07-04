@@ -32,3 +32,15 @@ app:
     dir: "${UPLOAD_DIR:uploads}"
     url-prefix: "/uploads"
     max-file-size-bytes: 104857600
+
+# WeKnora 集成配置
+weknora:
+  base-url: "${WEKNORA_BASE_URL:http://localhost:8081}"
+  api-key: ${AI_GENERATION_API_KEY:}
+
+# 学术 API 密钥（论文检索功能）
+academic:
+  semantic-scholar:
+    api-key: ${AI_GENERATION_API_KEY:}
+  openalex:
+    email: "${OPENALEX_EMAIL:contact@example.invalid}"
