@@ -4,9 +4,11 @@ DROP TABLE IF EXISTS t_exam_session;
 DROP TABLE IF EXISTS t_exam_paper_question;
 DROP TABLE IF EXISTS t_exam_paper;
 DROP TABLE IF EXISTS t_question;
+DROP TABLE IF EXISTS t_class_student;
 DROP TABLE IF EXISTS t_teaching_class;
 DROP TABLE IF EXISTS t_course;
 DROP TABLE IF EXISTS t_course_category;
+DROP TABLE IF EXISTS t_user_role;
 DROP TABLE IF EXISTS t_user;
 DROP TABLE IF EXISTS t_role;
 
@@ -28,6 +30,12 @@ CREATE TABLE t_user (
     status TINYINT,
     create_time DATETIME,
     update_time DATETIME
+);
+
+CREATE TABLE t_user_role (
+    id INT AUTO_INCREMENT PRIMARY KEY,
+    user_id INT,
+    role_id INT
 );
 
 CREATE TABLE t_course_category (
@@ -67,6 +75,14 @@ CREATE TABLE t_teaching_class (
     status TINYINT,
     create_time DATETIME,
     update_time DATETIME
+);
+
+CREATE TABLE t_class_student (
+    id INT AUTO_INCREMENT PRIMARY KEY,
+    class_id INT,
+    student_id INT,
+    join_time DATETIME,
+    status TINYINT
 );
 
 CREATE TABLE t_question (
