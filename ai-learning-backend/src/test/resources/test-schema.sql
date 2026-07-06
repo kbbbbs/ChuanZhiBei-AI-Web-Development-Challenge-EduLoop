@@ -4,6 +4,8 @@ DROP TABLE IF EXISTS t_exam_session;
 DROP TABLE IF EXISTS t_exam_paper_question;
 DROP TABLE IF EXISTS t_exam_paper;
 DROP TABLE IF EXISTS t_question;
+DROP TABLE IF EXISTS t_homework_submit;
+DROP TABLE IF EXISTS t_homework;
 DROP TABLE IF EXISTS t_class_student;
 DROP TABLE IF EXISTS t_teaching_class;
 DROP TABLE IF EXISTS t_course;
@@ -83,6 +85,37 @@ CREATE TABLE t_class_student (
     student_id INT,
     join_time DATETIME,
     status TINYINT
+);
+
+CREATE TABLE t_homework (
+    id INT AUTO_INCREMENT PRIMARY KEY,
+    class_id INT,
+    teacher_id INT,
+    title VARCHAR(100) NOT NULL,
+    content TEXT,
+    attachment_url VARCHAR(255),
+    full_score DECIMAL(10,2),
+    start_time DATETIME,
+    deadline DATETIME,
+    status TINYINT,
+    create_time DATETIME,
+    update_time DATETIME
+);
+
+CREATE TABLE t_homework_submit (
+    id INT AUTO_INCREMENT PRIMARY KEY,
+    homework_id INT,
+    student_id INT,
+    submit_content TEXT,
+    attachment_url VARCHAR(255),
+    submit_time DATETIME,
+    score DECIMAL(10,2),
+    feedback TEXT,
+    grade_status TINYINT,
+    grader_id INT,
+    grade_time DATETIME,
+    create_time DATETIME,
+    update_time DATETIME
 );
 
 CREATE TABLE t_question (
