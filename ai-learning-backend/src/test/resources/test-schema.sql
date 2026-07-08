@@ -6,8 +6,12 @@ DROP TABLE IF EXISTS t_exam_paper;
 DROP TABLE IF EXISTS t_question;
 DROP TABLE IF EXISTS t_homework_submit;
 DROP TABLE IF EXISTS t_homework;
+DROP TABLE IF EXISTS study_note;
+DROP TABLE IF EXISTS t_learning_progress;
 DROP TABLE IF EXISTS t_class_student;
 DROP TABLE IF EXISTS t_teaching_class;
+DROP TABLE IF EXISTS t_lesson;
+DROP TABLE IF EXISTS t_chapter;
 DROP TABLE IF EXISTS t_course;
 DROP TABLE IF EXISTS t_course_category;
 DROP TABLE IF EXISTS t_user_role;
@@ -67,6 +71,34 @@ CREATE TABLE t_course (
     updated_at DATETIME
 );
 
+CREATE TABLE t_chapter (
+    id INT AUTO_INCREMENT PRIMARY KEY,
+    course_id INT,
+    title VARCHAR(200),
+    description VARCHAR(500),
+    sort_order INT,
+    status TINYINT,
+    created_at DATETIME,
+    updated_at DATETIME
+);
+
+CREATE TABLE t_lesson (
+    id INT AUTO_INCREMENT PRIMARY KEY,
+    chapter_id INT,
+    title VARCHAR(200),
+    resource_type VARCHAR(30),
+    resource_url VARCHAR(500),
+    video_url VARCHAR(255),
+    video_resource_id BIGINT,
+    content TEXT,
+    duration INT,
+    sort_order INT,
+    view_count INT,
+    status TINYINT,
+    created_at DATETIME,
+    updated_at DATETIME
+);
+
 CREATE TABLE t_teaching_class (
     id INT AUTO_INCREMENT PRIMARY KEY,
     course_id INT,
@@ -85,6 +117,32 @@ CREATE TABLE t_class_student (
     student_id INT,
     join_time DATETIME,
     status TINYINT
+);
+
+CREATE TABLE t_learning_progress (
+    id INT AUTO_INCREMENT PRIMARY KEY,
+    class_id INT,
+    student_id INT,
+    lesson_id INT,
+    progress INT,
+    learned_seconds INT,
+    last_position INT,
+    last_learn_time DATETIME,
+    create_time DATETIME,
+    update_time DATETIME
+);
+
+CREATE TABLE study_note (
+    id BIGINT AUTO_INCREMENT PRIMARY KEY,
+    user_id INT NOT NULL,
+    course_id INT NOT NULL,
+    lesson_id INT NOT NULL,
+    title VARCHAR(255),
+    content_md CLOB NOT NULL,
+    last_video_time INT DEFAULT 0,
+    created_at DATETIME NOT NULL,
+    updated_at DATETIME NOT NULL,
+    CONSTRAINT uk_study_note_user_lesson UNIQUE (user_id, lesson_id)
 );
 
 CREATE TABLE t_homework (
@@ -202,3 +260,49 @@ CREATE TABLE t_exam_answer (
     grade_time DATETIME,
     comment VARCHAR(255)
 );
+
+DROP TABLE IF EXISTS t_teacher_application;
+CREATE TABLE t_teacher_application (
+    id INT AUTO_INCREMENT PRIMARY KEY,
+    username VARCHAR(50),
+    password VARCHAR(100),
+    nickname VARCHAR(50),
+    email VARCHAR(100),
+    phone VARCHAR(20),
+    reason VARCHAR(500),
+    status TINYINT,
+    reviewer_id INT,
+    review_comment VARCHAR(255),
+    create_time DATETIME,
+    review_time DATETIME
+);
+
+INSERT INTO t_role (id, role_name, role_code, create_time) VALUES
+(1, '学生', 'student', CURRENT_TIMESTAMP),
+(2, '教师', 'teacher', CURRENT_TIMESTAMP),
+(3, '管理员', 'admin', CURRENT_TIMESTAMP);
+
+INSERT INTO t_user (id, username, password, nickname, email, phone, status, create_time, update_time) VALUES
+(1, 'admin', 'e10adc3949ba59abbe56e057f20f883e', '系统管理员', 'admin@example.com', '13800000001', 1, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP),
+(2, 'teacher', 'e10adc3949ba59abbe56e057f20f883e', '王老师', 'teacher@example.com', '13800000002', 1, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP),
+(3, 'student', 'e10adc3949ba59abbe56e057f20f883e', '张同学', 'student@example.com', '13800000003', 1, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP);
+
+INSERT INTO t_user_role (id, user_id, role_id) VALUES
+(1, 1, 3),
+(2, 2, 2),
+(3, 3, 1);
+
+INSERT INTO t_course_category (id, name, description, sort_order, create_time, update_time) VALUES
+(1, '默认分类', 'E2E 测试基础分类', 1, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP);
+
+INSERT INTO t_course (id, category_id, teacher_id, title, description, teacher, difficulty, student_count, view_count, rating, status, created_at, updated_at) VALUES
+(1, 1, 2, 'Java 基础课程', 'E2E 测试基础课程', '王老师', 'beginner', 1, 10, 4.8, 1, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP);
+
+INSERT INTO t_teaching_class (id, course_id, teacher_id, class_name, semester, description, status, create_time, update_time) VALUES
+(1, 1, 2, 'Java 基础班', '2026春季', 'E2E 测试基础班级', 1, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP);
+
+INSERT INTO t_class_student (id, class_id, student_id, join_time, status) VALUES
+(1, 1, 3, CURRENT_TIMESTAMP, 1);
+
+INSERT INTO t_homework (id, class_id, teacher_id, title, content, full_score, start_time, deadline, status, create_time, update_time) VALUES
+(1, 1, 2, '基础作业', 'E2E 测试基础作业', 100, CURRENT_TIMESTAMP, DATEADD('DAY', 7, CURRENT_TIMESTAMP), 1, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP);
