@@ -50,3 +50,4 @@ spring:
 weknora:
   base-url: ${WEKNORA_BASE_URL:http://localhost:8090}
   api-key: ${WEKNORA_API_KEY:}
+  storage-path: ${WEKNORA_STORAGE_PATH:uploads/knowledge}
