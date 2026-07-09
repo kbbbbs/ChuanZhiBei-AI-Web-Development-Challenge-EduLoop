@@ -3,6 +3,8 @@ DROP TABLE IF EXISTS t_exam_record;
 DROP TABLE IF EXISTS t_exam_session;
 DROP TABLE IF EXISTS t_exam_paper_question;
 DROP TABLE IF EXISTS t_exam_paper;
+DROP TABLE IF EXISTS t_agent_pending_action;
+DROP TABLE IF EXISTS t_operation_log;
 DROP TABLE IF EXISTS t_question;
 DROP TABLE IF EXISTS t_homework_submit;
 DROP TABLE IF EXISTS t_homework;
@@ -201,4 +203,24 @@ CREATE TABLE t_exam_answer (
     grader_id INT,
     grade_time DATETIME,
     comment VARCHAR(255)
+);
+
+CREATE TABLE t_operation_log (
+    id INT AUTO_INCREMENT PRIMARY KEY,
+    user_id INT,
+    operation VARCHAR(100),
+    method VARCHAR(20),
+    url VARCHAR(255),
+    params TEXT,
+    ip VARCHAR(64),
+    create_time DATETIME
+);
+
+CREATE TABLE t_agent_pending_action (
+    action_id VARCHAR(64) PRIMARY KEY,
+    action_code VARCHAR(100) NOT NULL,
+    created_by INT,
+    parameters_json TEXT,
+    created_at DATETIME NOT NULL,
+    expires_at DATETIME NOT NULL
 );
