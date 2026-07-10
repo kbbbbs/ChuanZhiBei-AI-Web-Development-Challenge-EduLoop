@@ -30,11 +30,11 @@ spring:
     name: ai-academy
   ai:
     openai:
-      base-url: ${ai.openai.base-url}
-      api-key: ${ai.openai.api-key}
+      base-url: ${ai.openai.base-url:https://api.deepseek.com}
+      api-key: ${ai.openai.api-key:}
       chat:
         options:
-          model: ${ai.openai.chat.options.model}
+          model: ${ai.openai.chat.options.model:deepseek-v4-flash}
   datasource:
     driver-class-name: com.mysql.cj.jdbc.Driver
     password: ${DB_PASSWORD:}
