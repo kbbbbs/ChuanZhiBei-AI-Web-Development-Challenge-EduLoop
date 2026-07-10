@@ -53,8 +53,17 @@ weknora:
   storage-path: ${WEKNORA_STORAGE_PATH:uploads/knowledge}
 
 agent:
+  model:
+    timeout-seconds: ${AI_AGENT_MODEL_TIMEOUT_SECONDS:15}
+  chat:
+    request-timeout-seconds: ${AI_AGENT_REQUEST_TIMEOUT_SECONDS:25}
   planner:
     enabled: true
     mode: model_first
-    max-repair-rounds: 3
+    model: ${AI_AGENT_PLANNER_MODEL:deepseek-v4-flash}
+    timeout-seconds: ${AI_AGENT_PLANNER_TIMEOUT_SECONDS:5}
+    parameter-timeout-seconds: ${AI_AGENT_PLANNER_PARAMETER_TIMEOUT_SECONDS:10}
+    max-output-tokens: ${AI_AGENT_PLANNER_MAX_OUTPUT_TOKENS:600}
+    temperature: ${AI_AGENT_PLANNER_TEMPERATURE:0.0}
+    max-repair-rounds: 1
     min-confidence: 0.6
