@@ -229,6 +229,7 @@ CREATE TABLE t_exam_session (
     end_time DATETIME,
     duration INT,
     status TINYINT,
+    assessment_type VARCHAR(20) DEFAULT 'EXAM',
     create_time DATETIME,
     update_time DATETIME
 );
@@ -246,7 +247,8 @@ CREATE TABLE t_exam_record (
     status TINYINT,
     comment VARCHAR(255),
     create_time DATETIME,
-    update_time DATETIME
+    update_time DATETIME,
+    UNIQUE (exam_session_id, student_id)
 );
 
 CREATE TABLE t_exam_answer (
@@ -256,6 +258,7 @@ CREATE TABLE t_exam_answer (
     paper_question_id INT,
     student_answer TEXT,
     correct_answer TEXT,
+    question_snapshot TEXT,
     score DECIMAL(10,2),
     is_correct TINYINT,
     grade_status TINYINT,
