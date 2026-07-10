@@ -1,3 +1,8 @@
+DROP TABLE IF EXISTS t_homework_answer;
+DROP TABLE IF EXISTS t_homework_record;
+DROP TABLE IF EXISTS t_homework_session;
+DROP TABLE IF EXISTS t_homework_paper_question;
+DROP TABLE IF EXISTS t_homework_paper;
 DROP TABLE IF EXISTS t_exam_answer;
 DROP TABLE IF EXISTS t_exam_record;
 DROP TABLE IF EXISTS t_exam_session;
@@ -229,7 +234,6 @@ CREATE TABLE t_exam_session (
     end_time DATETIME,
     duration INT,
     status TINYINT,
-    assessment_type VARCHAR(20) DEFAULT 'EXAM',
     create_time DATETIME,
     update_time DATETIME
 );
@@ -254,6 +258,76 @@ CREATE TABLE t_exam_record (
 CREATE TABLE t_exam_answer (
     id INT AUTO_INCREMENT PRIMARY KEY,
     exam_record_id INT NOT NULL,
+    question_id INT NOT NULL,
+    paper_question_id INT,
+    student_answer TEXT,
+    correct_answer TEXT,
+    question_snapshot TEXT,
+    score DECIMAL(10,2),
+    is_correct TINYINT,
+    grade_status TINYINT,
+    grader_id INT,
+    grade_time DATETIME,
+    comment VARCHAR(255)
+);
+
+CREATE TABLE t_homework_paper (
+    id INT AUTO_INCREMENT PRIMARY KEY,
+    course_id INT,
+    teacher_id INT,
+    title VARCHAR(100) NOT NULL,
+    description VARCHAR(255),
+    total_score DECIMAL(10,2),
+    duration_minutes INT,
+    status TINYINT,
+    create_time DATETIME,
+    update_time DATETIME
+);
+
+CREATE TABLE t_homework_paper_question (
+    id INT AUTO_INCREMENT PRIMARY KEY,
+    paper_id INT NOT NULL,
+    question_id INT NOT NULL,
+    score DECIMAL(10,2),
+    sort_order INT,
+    required_answer TINYINT
+);
+
+CREATE TABLE t_homework_session (
+    id INT AUTO_INCREMENT PRIMARY KEY,
+    class_id INT,
+    paper_id INT NOT NULL,
+    teacher_id INT,
+    title VARCHAR(100) NOT NULL,
+    description VARCHAR(255),
+    start_time DATETIME,
+    end_time DATETIME,
+    duration INT,
+    status TINYINT,
+    create_time DATETIME,
+    update_time DATETIME
+);
+
+CREATE TABLE t_homework_record (
+    id INT AUTO_INCREMENT PRIMARY KEY,
+    homework_session_id INT NOT NULL,
+    student_id INT,
+    candidate_id VARCHAR(64),
+    start_time DATETIME,
+    submit_time DATETIME,
+    total_score DECIMAL(10,2),
+    objective_score DECIMAL(10,2),
+    subjective_score DECIMAL(10,2),
+    status TINYINT,
+    comment VARCHAR(255),
+    create_time DATETIME,
+    update_time DATETIME,
+    UNIQUE (homework_session_id, student_id)
+);
+
+CREATE TABLE t_homework_answer (
+    id INT AUTO_INCREMENT PRIMARY KEY,
+    homework_record_id INT NOT NULL,
     question_id INT NOT NULL,
     paper_question_id INT,
     student_answer TEXT,
