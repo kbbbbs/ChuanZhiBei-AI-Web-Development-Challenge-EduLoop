@@ -62,6 +62,8 @@ agent:
     timeout-seconds: ${AI_AGENT_MODEL_TIMEOUT_SECONDS:15}
   chat:
     request-timeout-seconds: ${AI_AGENT_REQUEST_TIMEOUT_SECONDS:25}
+    knowledge-context-max-snippets: ${AI_AGENT_RAG_MAX_SNIPPETS:5}
+    knowledge-context-max-characters: ${AI_AGENT_RAG_MAX_CHARACTERS:4000}
   planner:
     enabled: true
     mode: model_first
