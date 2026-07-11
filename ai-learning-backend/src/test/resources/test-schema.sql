@@ -376,6 +376,28 @@ CREATE TABLE t_teacher_application (
     review_time DATETIME
 );
 
+CREATE TABLE t_ai_preparation (
+    id BIGINT AUTO_INCREMENT PRIMARY KEY,
+    teacher_id INT NOT NULL,
+    title VARCHAR(200) NOT NULL,
+    config_json CLOB NOT NULL,
+    knowledge_base_ids_json CLOB,
+    owned_knowledge_base_id VARCHAR(100),
+    source_files_json CLOB,
+    outline_json CLOB,
+    lessons_json CLOB,
+    questions_json CLOB,
+    project_status VARCHAR(20) NOT NULL DEFAULT 'DRAFT',
+    current_stage VARCHAR(30) NOT NULL DEFAULT 'CONFIG',
+    generation_status VARCHAR(20) NOT NULL DEFAULT 'IDLE',
+    progress INT NOT NULL DEFAULT 0,
+    error_message CLOB,
+    published_course_id INT,
+    version INT NOT NULL DEFAULT 0,
+    created_at DATETIME NOT NULL,
+    updated_at DATETIME NOT NULL
+);
+
 INSERT INTO t_role (id, role_name, role_code, create_time) VALUES
 (1, '学生', 'student', CURRENT_TIMESTAMP),
 (2, '教师', 'teacher', CURRENT_TIMESTAMP),
@@ -405,40 +427,3 @@ INSERT INTO t_class_student (id, class_id, student_id, join_time, status) VALUES
 
 INSERT INTO t_homework (id, class_id, teacher_id, title, content, full_score, start_time, deadline, status, create_time, update_time) VALUES
 (1, 1, 2, '基础作业', 'E2E 测试基础作业', 100, CURRENT_TIMESTAMP, DATEADD('DAY', 7, CURRENT_TIMESTAMP), 1, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP);
-
--- Paper repository tables
-CREATE TABLE t_paper (
-    id INT AUTO_INCREMENT PRIMARY KEY,
-    arxiv_id VARCHAR(64) NOT NULL,
-    title VARCHAR(1024) NOT NULL,
-    abstract_text TEXT,
-    year INT,
-    url VARCHAR(1024),
-    pdf_url VARCHAR(1024),
-    venue VARCHAR(512),
-    citation_count INT DEFAULT 0,
-    source VARCHAR(64) DEFAULT 'arxiv',
-    created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
-    updated_at DATETIME DEFAULT CURRENT_TIMESTAMP
-);
-
-CREATE TABLE t_paper_author (
-    id INT AUTO_INCREMENT PRIMARY KEY,
-    paper_id INT NOT NULL,
-    name VARCHAR(255) NOT NULL,
-    sort_order INT DEFAULT 0
-);
-
-CREATE TABLE paper_user_mark (
-    id INT AUTO_INCREMENT PRIMARY KEY,
-    user_id INT NOT NULL,
-    paper_id VARCHAR(128) NOT NULL,
-    title VARCHAR(1024),
-    source VARCHAR(64),
-    is_favorite TINYINT(1) DEFAULT 0,
-    read_status VARCHAR(16) DEFAULT 'UNREAD',
-    note_md TEXT,
-    created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
-    updated_at DATETIME DEFAULT CURRENT_TIMESTAMP,
-    UNIQUE KEY uk_user_paper (user_id, paper_id)
-);
