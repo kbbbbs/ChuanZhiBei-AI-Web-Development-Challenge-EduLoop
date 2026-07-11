@@ -376,6 +376,28 @@ CREATE TABLE t_teacher_application (
     review_time DATETIME
 );
 
+CREATE TABLE t_ai_preparation (
+    id BIGINT AUTO_INCREMENT PRIMARY KEY,
+    teacher_id INT NOT NULL,
+    title VARCHAR(200) NOT NULL,
+    config_json CLOB NOT NULL,
+    knowledge_base_ids_json CLOB,
+    owned_knowledge_base_id VARCHAR(100),
+    source_files_json CLOB,
+    outline_json CLOB,
+    lessons_json CLOB,
+    questions_json CLOB,
+    project_status VARCHAR(20) NOT NULL DEFAULT 'DRAFT',
+    current_stage VARCHAR(30) NOT NULL DEFAULT 'CONFIG',
+    generation_status VARCHAR(20) NOT NULL DEFAULT 'IDLE',
+    progress INT NOT NULL DEFAULT 0,
+    error_message CLOB,
+    published_course_id INT,
+    version INT NOT NULL DEFAULT 0,
+    created_at DATETIME NOT NULL,
+    updated_at DATETIME NOT NULL
+);
+
 INSERT INTO t_role (id, role_name, role_code, create_time) VALUES
 (1, '学生', 'student', CURRENT_TIMESTAMP),
 (2, '教师', 'teacher', CURRENT_TIMESTAMP),
