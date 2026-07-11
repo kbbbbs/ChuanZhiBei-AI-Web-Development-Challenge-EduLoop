@@ -234,6 +234,8 @@ CREATE TABLE t_exam_session (
     end_time DATETIME,
     duration INT,
     status TINYINT,
+    max_screen_switches INT DEFAULT 3,
+    disable_clipboard TINYINT DEFAULT 0,
     create_time DATETIME,
     update_time DATETIME
 );
@@ -250,6 +252,8 @@ CREATE TABLE t_exam_record (
     subjective_score DECIMAL(10,2),
     status TINYINT,
     comment VARCHAR(255),
+    screen_switch_count INT DEFAULT 0,
+    cheated TINYINT DEFAULT 0,
     create_time DATETIME,
     update_time DATETIME,
     UNIQUE (exam_session_id, student_id)
