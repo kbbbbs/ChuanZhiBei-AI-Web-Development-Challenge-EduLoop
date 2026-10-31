@@ -20,6 +20,10 @@ import java.util.stream.Collectors;
 
 @RestControllerAdvice
 public class GlobalExceptionHandler {
+    @ExceptionHandler(com.cupk.aiacademy.rag.RagAccessException.class)
+    public ResponseEntity<Object> handleRagAccess(com.cupk.aiacademy.rag.RagAccessException e, HttpServletRequest request) {
+        return ResponseEntity.status(Integer.parseInt(e.code())).body(body(e.code(), e.getMessage(), request));
+    }
     @ExceptionHandler(HttpMessageNotReadableException.class)
     public ResponseEntity<Object> handleHttpMessageNotReadable(HttpMessageNotReadableException e, HttpServletRequest request) {
         return badRequest("请求体不能为空或格式错误", request);
@@ -82,8 +86,7 @@ public class GlobalExceptionHandler {
 
     @ExceptionHandler(Exception.class)
     public ResponseEntity<Object> handleException(Exception e, HttpServletRequest request) {
-        String message = e.getMessage() == null || e.getMessage().isBlank() ? "服务器内部错误" : e.getMessage();
-        return ResponseEntity.status(HttpStatus.INTERNAL_SERVER_ERROR).body(body("500", message, request));
+        return ResponseEntity.status(HttpStatus.INTERNAL_SERVER_ERROR).body(body("500", "服务器内部错误，请稍后重试", request));
     }
 
     private ResponseEntity<Object> badRequest(String message, HttpServletRequest request) {

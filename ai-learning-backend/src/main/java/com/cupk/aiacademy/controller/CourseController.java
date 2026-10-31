@@ -13,6 +13,7 @@ import com.cupk.aiacademy.pojo.Course;
 import com.cupk.aiacademy.service.CourseImportService;
 import com.cupk.aiacademy.service.CourseResourceService;
 import com.cupk.aiacademy.service.PermissionService;
+import com.cupk.aiacademy.service.RelatedNoticeService;
 import jakarta.validation.Valid;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.MediaType;
@@ -28,6 +29,7 @@ import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RequestPart;
 import org.springframework.web.bind.annotation.RestController;
 import org.springframework.web.multipart.MultipartFile;
+import org.springframework.transaction.annotation.Transactional;
 
 import java.time.LocalDateTime;
 import java.util.ArrayList;
@@ -54,6 +56,9 @@ public class CourseController {
 
     @Autowired
     private PermissionService permissionService;
+
+    @Autowired
+    private RelatedNoticeService relatedNoticeService;
 
     @GetMapping
     public Result pages(@RequestParam(defaultValue = "") String title,
@@ -103,6 +108,7 @@ public class CourseController {
         return course == null ? Result.error("404", "课程不存在") : Result.success(course);
     }
 
+    @Transactional
     @PostMapping
     public Result add(@Valid @RequestBody CourseDto request) {
         permissionService.requireTeacherOrAdmin();
@@ -112,11 +118,20 @@ public class CourseController {
         if (checkResult != null) {
             return checkResult;
         }
+        Result noticeCheckResult = checkPublishNoticeOption(request, course);
+        if (noticeCheckResult != null) {
+            return noticeCheckResult;
+        }
         stampCourseForCreate(course);
         int row = courseMapper.insert(course);
-        return row > 0 ? Result.success() : Result.error();
+        if (row <= 0) {
+            return Result.error();
+        }
+        publishCourseNoticeIfRequested(request, course);
+        return Result.success();
     }
 
+    @Transactional
     @PostMapping(consumes = MediaType.MULTIPART_FORM_DATA_VALUE, value = "/with-outline")
     public Result addWithOutline(@RequestPart("course") String courseJson,
                                  @RequestPart(value = "file", required = false) MultipartFile singleFile,
@@ -139,6 +154,10 @@ public class CourseController {
         if (checkResult != null) {
             return checkResult;
         }
+        Result noticeCheckResult = checkPublishNoticeOption(request, course);
+        if (noticeCheckResult != null) {
+            return noticeCheckResult;
+        }
 
         // merge single file + multi files
         List<MultipartFile> allFiles = new ArrayList<>();
@@ -153,9 +172,11 @@ public class CourseController {
         } catch (IllegalStateException e) {
             return Result.error("500", e.getMessage());
         }
+        publishCourseNoticeIfRequested(request, course);
         return Result.success(data);
     }
 
+    @Transactional
     @PutMapping("/{id}")
     public Result update(@PathVariable Integer id, @Valid @RequestBody CourseDto request) {
         Course course = courseMapper.selectById(id);
@@ -171,9 +192,17 @@ public class CourseController {
         if (checkResult != null) {
             return checkResult;
         }
+        Result noticeCheckResult = checkPublishNoticeOption(request, newCourse);
+        if (noticeCheckResult != null) {
+            return noticeCheckResult;
+        }
         stampCourseForUpdate(newCourse, id);
         int row = courseMapper.updateById(newCourse);
-        return row > 0 ? Result.success() : Result.error();
+        if (row <= 0) {
+            return Result.error();
+        }
+        publishCourseNoticeIfRequested(request, newCourse);
+        return Result.success();
     }
 
     @DeleteMapping("/{id}")
@@ -298,6 +327,19 @@ public class CourseController {
             return Result.error("404", e.getMessage());
         }
         return null;
+    }
+
+    private Result checkPublishNoticeOption(CourseDto request, Course course) {
+        if (Boolean.TRUE.equals(request.getPublishNotice()) && !Integer.valueOf(1).equals(course.getStatus())) {
+            return Result.error("400", "同步通知仅适用于发布状态的课程");
+        }
+        return null;
+    }
+
+    private void publishCourseNoticeIfRequested(CourseDto request, Course course) {
+        if (Boolean.TRUE.equals(request.getPublishNotice())) {
+            relatedNoticeService.publishCourseNotice(course);
+        }
     }
 
 }

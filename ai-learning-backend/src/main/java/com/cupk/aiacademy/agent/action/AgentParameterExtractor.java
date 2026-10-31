@@ -115,7 +115,7 @@ public class AgentParameterExtractor {
     }
 
     private Map<String, Object> extractWithModel(AgentActionSpec spec, String rawRequest) throws Exception {
-        ChatResponse response = chatModelClient.call(buildExtractionPrompt(spec, rawRequest));
+        ChatResponse response = chatModelClient.callPlanning(buildExtractionPrompt(spec, rawRequest));
         String content = assistantContent(response);
         if (isBlank(content)) {
             return Map.of();
@@ -132,7 +132,7 @@ public class AgentParameterExtractor {
                                                 String rawRequest,
                                                 Map<String, Object> invalidArguments,
                                                 List<AgentActionValidationIssue> issues) throws Exception {
-        ChatResponse response = chatModelClient.call(buildRepairPrompt(spec, rawRequest, invalidArguments, issues));
+        ChatResponse response = chatModelClient.callPlanning(buildRepairPrompt(spec, rawRequest, invalidArguments, issues));
         String content = assistantContent(response);
         if (isBlank(content)) {
             return Map.of();

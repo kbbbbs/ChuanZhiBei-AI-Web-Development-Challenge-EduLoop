@@ -20,6 +20,7 @@ DROP TABLE IF EXISTS t_class_student;
 DROP TABLE IF EXISTS t_teaching_class;
 DROP TABLE IF EXISTS t_lesson;
 DROP TABLE IF EXISTS t_chapter;
+DROP TABLE IF EXISTS t_home_course_recommendation;
 DROP TABLE IF EXISTS t_course;
 DROP TABLE IF EXISTS t_course_category;
 DROP TABLE IF EXISTS t_user_role;
@@ -77,6 +78,16 @@ CREATE TABLE t_course (
     status TINYINT,
     created_at DATETIME,
     updated_at DATETIME
+);
+
+CREATE TABLE t_home_course_recommendation (
+    id INT AUTO_INCREMENT PRIMARY KEY,
+    course_id INT NOT NULL UNIQUE,
+    reason VARCHAR(255),
+    sort_order INT NOT NULL DEFAULT 1,
+    status TINYINT NOT NULL DEFAULT 1,
+    create_time DATETIME,
+    update_time DATETIME
 );
 
 CREATE TABLE t_chapter (

@@ -3,7 +3,7 @@
     <!-- Persistent Top Navigation Header (Glassmorphism & High-end) -->
     <el-header v-if="!hideChrome" class="layout-header" :class="{ 'public-home-header': isPublicHome }">
       <div class="header-left">
-        <button v-if="!isPublicHome" class="brand-link" type="button" @click="router.push('/home')">
+        <button v-if="!isPublicHome" class="brand-link" type="button" @click="handleBrandEntry">
           <div class="logo-icon">E</div>
           <span class="logo-text">EduLoop <span class="sub-title">智教云环</span></span>
         </button>
@@ -38,9 +38,9 @@
       </div>
 
       <div class="header-right">
-        <el-button class="console-nav-btn" type="primary" link @click="router.push('/console')">
-          <el-icon><DataBoard /></el-icon>
-          <span>控制台</span>
+        <el-button class="console-nav-btn" type="primary" link @click="handlePrimaryNavEntry">
+          <el-icon><DataBoard v-if="isPublicHome" /><House v-else /></el-icon>
+          <span>{{ isPublicHome ? '控制台' : '首页' }}</span>
         </el-button>
         <el-button class="notice-nav-btn" type="primary" link @click="handleNoticeEntry">
           <el-icon><Bell /></el-icon>
@@ -201,7 +201,7 @@ import { layoutChildren } from '@/router'
 import { ElMessage } from 'element-plus'
 import AgentFloatingAssistant from '@/components/agent/AgentFloatingAssistant.vue'
 import {
-  DataBoard, School, Tickets, Checked,
+  DataBoard, House, School, Tickets, Checked,
   DataLine, Reading, Edit, Document, SwitchButton, User, UserFilled, Menu, Collection, Bell, MapLocation,
   Suitcase, Setting, Fold, Expand
 } from '@element-plus/icons-vue'
@@ -258,6 +258,14 @@ function updateHomeNavIndicator() {
 function toggleSidebar() {
   sidebarCollapsed.value = !sidebarCollapsed.value
   localStorage.setItem('layout-sidebar-collapsed', String(sidebarCollapsed.value))
+}
+
+function handleBrandEntry() {
+  router.push(userStore.isLoggedIn ? '/console' : '/home')
+}
+
+function handlePrimaryNavEntry() {
+  router.push(isPublicHome.value ? '/console' : '/home')
 }
 
 function handleNoticeEntry() {
@@ -473,6 +481,12 @@ const managementMenuEntries = computed(() => {
         title: '教师审核',
         icon: UserFilled,
         path: '/teacher-applications',
+      },
+      {
+        index: 'home-course-recommendations',
+        title: '首页推荐课程',
+        icon: DataLine,
+        path: '/home-course-recommendations',
       },
     )
   }

@@ -13,6 +13,21 @@
         <el-descriptions-item label="难度">{{ course.difficulty }}</el-descriptions-item>
         <el-descriptions-item label="课程简介" :span="2">{{ course.description }}</el-descriptions-item>
       </el-descriptions>
+
+      <div v-if="isStudent && publicCourse" class="student-course-actions">
+        <div>
+          <strong>{{ joinedClassId ? '已加入公共课' : '这是一门可自助加入的公共课' }}</strong>
+          <span>{{ joinedClassId ? `已加入教学班：${publicCourse.className || joinedClassId}` : '加入后即可进入学习页面并记录课时进度。' }}</span>
+        </div>
+        <el-button
+          type="primary"
+          :loading="joining"
+          :disabled="!joinedClassId && !publicCourse.joinable"
+          @click="handleStudentCourseAction"
+        >
+          {{ joinedClassId ? '进入学习' : publicCourse.joinable ? '加入课程并开始学习' : '暂未开放教学班' }}
+        </el-button>
+      </div>
     </el-card>
 
     <el-card class="mt-20">
@@ -258,7 +273,7 @@
 
 <script setup>
 import { computed, onUnmounted, ref, reactive, watch } from 'vue'
-import { useRoute } from 'vue-router'
+import { useRoute, useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
 import { useUserStore } from '@/store/user'
 import { useConfirm } from '@/composables/useConfirm'
@@ -271,12 +286,15 @@ import {
   uploadLessonResource
 } from '@/api/videoResource'
 import request from '@/utils/request'
+import { getHomeCourseRecommendations, joinHomeCourseRecommendation } from '@/api/homeCourseRecommendation'
 
 const route = useRoute()
+const router = useRouter()
 const userStore = useUserStore()
 const courseId = computed(() => Number(route.params.id))
 const { confirmDelete } = useConfirm()
 const canManageCourse = computed(() => userStore.isAdmin || userStore.isTeacher)
+const isStudent = computed(() => userStore.roleCode === 'student')
 
 const loading = ref(false)
 const submitLoading = ref(false)
@@ -284,6 +302,9 @@ const uploadLoading = ref(false)
 const retryingResourceId = ref(null)
 const videoResourcesLoading = ref(false)
 const course = ref({})
+const publicCourse = ref(null)
+const joinedClassId = ref(null)
+const joining = ref(false)
 const chapters = ref([])
 const activeChapters = ref([])
 const videoResources = ref(new Map())
@@ -376,6 +397,43 @@ const loadCourse = async () => {
       course.value = res.data
     }
   } catch {}
+}
+
+const loadPublicCourseState = async () => {
+  publicCourse.value = null
+  joinedClassId.value = null
+  if (!isStudent.value || !courseId.value) return
+  try {
+    const res = await getHomeCourseRecommendations()
+    if (res.code !== '200' || !Array.isArray(res.data)) return
+    publicCourse.value = res.data.find(item => Number(item.courseId) === courseId.value) || null
+    if (publicCourse.value?.enrolled && publicCourse.value.classId) {
+      joinedClassId.value = Number(publicCourse.value.classId)
+    }
+  } catch {}
+}
+
+const handleStudentCourseAction = async () => {
+  if (joinedClassId.value) {
+    router.push({ name: 'CourseLearn', params: { courseId: courseId.value }, query: { classId: joinedClassId.value } })
+    return
+  }
+  if (!publicCourse.value?.joinable) {
+    ElMessage.warning('该公共课暂未开放教学班')
+    return
+  }
+  joining.value = true
+  try {
+    const res = await joinHomeCourseRecommendation(courseId.value)
+    if (res.code === '200' && res.data?.classId) {
+      publicCourse.value = res.data
+      joinedClassId.value = Number(res.data.classId)
+      ElMessage.success('加入课程成功，正在进入学习页面')
+      router.push({ name: 'CourseLearn', params: { courseId: courseId.value }, query: { classId: joinedClassId.value } })
+    }
+  } finally {
+    joining.value = false
+  }
 }
 
 const loadTemplateLibrary = async () => {
@@ -680,6 +738,7 @@ const loadPage = () => {
   activeChapters.value = []
   videoResources.value = new Map()
   loadCourse()
+  loadPublicCourseState()
   loadTemplateLibrary()
   loadChapters()
 }
@@ -912,6 +971,39 @@ onUnmounted(() => {
 
 .mt-20 {
   margin-top: 20px;
+}
+
+.student-course-actions {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 24px;
+  margin-top: 18px;
+  padding: 16px 18px;
+  border: 1px solid #cfe0ff;
+  border-radius: 12px;
+  background: #f4f8ff;
+}
+
+.student-course-actions > div {
+  display: grid;
+  gap: 6px;
+}
+
+.student-course-actions strong {
+  color: #1f3d72;
+}
+
+.student-course-actions span {
+  color: #6b7b93;
+  font-size: 13px;
+}
+
+@media (max-width: 680px) {
+  .student-course-actions {
+    align-items: stretch;
+    flex-direction: column;
+  }
 }
 
 .chapter-title {

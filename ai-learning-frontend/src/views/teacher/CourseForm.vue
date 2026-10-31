@@ -60,6 +60,13 @@
           </el-radio-group>
         </el-form-item>
 
+        <el-form-item v-if="form.status === 1" label="发布通知">
+          <div class="notice-option">
+            <el-checkbox v-model="form.publishNotice">同时发布一条课程通知</el-checkbox>
+            <span>通知将作为全站课程通知展示给学生。</span>
+          </div>
+        </el-form-item>
+
         <el-form-item>
           <el-button type="primary" :loading="submitLoading" @click="handleSubmit">提交</el-button>
           <el-button @click="handleCancel">取消</el-button>
@@ -101,7 +108,8 @@ const defaultForm = () => ({
   difficulty: 'beginner',
   description: '',
   coverUrl: '',
-  status: 1
+  status: 1,
+  publishNotice: false
 })
 
 const form = reactive({
@@ -158,17 +166,18 @@ const handleSubmit = async () => {
 
     if (res.code === '200') {
       const result = res.data || {}
+      const noticeSuffix = data.publishNotice ? '，通知已同步发布' : ''
       if (!isEdit.value && selectedFiles.value.length) {
         const chaptersCreated = result.chaptersCreated || 0
         const lessonsCreated = result.lessonsCreated || 0
         const warnings = Array.isArray(result.warnings) ? result.warnings.filter(Boolean) : []
-        ElMessage.success(`创建成功，已生成 ${chaptersCreated} 个章节 / ${lessonsCreated} 个课时`)
+        ElMessage.success(`创建成功，已生成 ${chaptersCreated} 个章节 / ${lessonsCreated} 个课时${noticeSuffix}`)
         if (warnings.length) {
           ElMessage.warning(warnings[0])
         }
         router.push(`/courses/${result.courseId || ''}`)
       } else {
-        ElMessage.success(isEdit.value ? '修改成功' : '创建成功')
+        ElMessage.success(`${isEdit.value ? '修改成功' : '创建成功'}${noticeSuffix}`)
         router.push('/courses')
       }
     }
@@ -226,4 +235,22 @@ watch(
   },
   { immediate: true }
 )
+
+watch(
+  () => form.status,
+  (status) => {
+    if (status !== 1) {
+      form.publishNotice = false
+    }
+  }
+)
 </script>
+
+<style scoped>
+.notice-option {
+  display: flex;
+  flex-direction: column;
+  color: #909399;
+  line-height: 1.5;
+}
+</style>

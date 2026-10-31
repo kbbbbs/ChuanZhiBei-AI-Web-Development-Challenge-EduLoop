@@ -6,16 +6,17 @@ import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Component;
-import org.springframework.web.servlet.HandlerInterceptor;
+import org.springframework.web.servlet.AsyncHandlerInterceptor;
 
 @Component
-public class AuthInterceptor implements HandlerInterceptor {
+public class AuthInterceptor implements AsyncHandlerInterceptor {
 
     @Autowired(required = false)
     private AuthUtils authUtils;
 
     @Override
     public boolean preHandle(HttpServletRequest request, HttpServletResponse response, Object handler) {
+        UserContext.clear();
         String authorization = request.getHeader("Authorization");
 
         if (authUtils == null) {
@@ -47,6 +48,12 @@ public class AuthInterceptor implements HandlerInterceptor {
         UserContext.clear();
     }
 
+    @Override
+    public void afterConcurrentHandlingStarted(HttpServletRequest request, HttpServletResponse response, Object handler) {
+        // SSE leaves the servlet thread before afterCompletion; never leak its user into the next request.
+        UserContext.clear();
+    }
+
     private boolean needsAuth(HttpServletRequest request) {
         String path = request.getRequestURI();
 
@@ -59,10 +66,11 @@ public class AuthInterceptor implements HandlerInterceptor {
         if (path.startsWith("/uploads")) {
             return false;
         }
-        if (path.startsWith("/api/weknora/local-file/")) {
+        if (path.startsWith("/media")) {
             return false;
         }
-        if (path.startsWith("/media")) {
+        if ("/api/home-course-recommendations".equals(path)
+                && "GET".equalsIgnoreCase(request.getMethod())) {
             return false;
         }
 

@@ -296,6 +296,7 @@ const openQuestionGroups = ref([])
 const submitting = ref(false)
 const publishing = ref(false)
 let pollTimer = null
+let lastShownGenerationErrorKey = ''
 
 const defaultConfig = () => ({
   title: '', categoryId: null, description: '', difficulty: 'beginner', audience: '', totalHours: 32,
@@ -359,10 +360,14 @@ function applyProject(data) {
   activeLessonKey.value = lessons.value[0]?.lessonKey || ''
   openQuestionGroups.value = questionGroups.value.map(group => group.chapterKey)
   activeStep.value = stepFromStage(data.currentStage)
-  if (data.generationStatus === 'RUNNING') schedulePoll()
+  if (data.generationStatus === 'RUNNING') {
+    lastShownGenerationErrorKey = ''
+    schedulePoll()
+  }
 }
 function startNewDraft() {
   stopPoll(); project.value = null; selectedDraftId.value = null; activeStep.value = 0
+  lastShownGenerationErrorKey = ''
   Object.assign(config, defaultConfig()); Object.assign(outline, { courseDescription: '', chapters: [] })
   lessons.value = []; questionGroups.value = []; uploadFiles.value = []; uploadFileList.value = []
 }
@@ -378,7 +383,14 @@ function schedulePoll() {
       const res = await getPreparation(project.value.id)
       if (res.code === '200') {
         applyProject(res.data)
-        if (res.data.generationStatus === 'FAILED') ElMessage.error(res.data.errorMessage || '生成失败')
+        if (res.data.generationStatus === 'FAILED') {
+          const message = res.data.errorMessage || '生成失败'
+          const errorKey = `${res.data.id}:${res.data.updatedAt || ''}:${message}`
+          if (errorKey !== lastShownGenerationErrorKey) {
+            lastShownGenerationErrorKey = errorKey
+            ElMessage.error(message)
+          }
+        }
       }
     } catch { schedulePoll() }
   }, 1600)

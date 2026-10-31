@@ -21,6 +21,7 @@
     </div>
 
     <div class="quick-actions">
+      <el-button v-if="loading" size="small" @click="cancel">停止生成</el-button>
       <el-button size="small" :icon="Document" :disabled="!canSend" :loading="loading && activeTask === 'summarize_note'" @click="runTask('summarize_note')">
         总结
       </el-button>
@@ -35,8 +36,13 @@
       </el-button>
     </div>
 
+    <p v-if="loading">{{ progress || '正在处理资料…' }}</p>
+    <el-alert v-if="error && !loading" :title="String(error)" type="error" :closable="false" />
+    <p v-if="lastMessage?.status === 'cancelled'">已停止生成，回答未完成。</p>
     <div v-if="lastAnswer" class="assistant-result">
       <div class="result-content" v-html="renderMarkdown(lastAnswer)"></div>
+      <RagCitations :citations="lastMessage?.citations || []" />
+      <RagAnswerStatus :status="lastMessage?.status" :warning="lastMessage?.warning" />
       <div class="result-actions">
         <el-button size="small" :icon="Plus" @click="appendResult">追加到笔记</el-button>
       </div>
@@ -49,7 +55,9 @@ import { computed, onMounted, ref } from 'vue'
 import { ElMessage } from 'element-plus'
 import { Cpu, Document, EditPen, Plus, RefreshRight, Search, Tickets } from '@element-plus/icons-vue'
 import { useUserStore } from '@/store/user'
-import { useWeKnora } from '@/composables/useWeKnora'
+import { useNativeRag } from '@/composables/useNativeRag'
+import RagCitations from '@/components/knowledge/RagCitations.vue'
+import RagAnswerStatus from '@/components/knowledge/RagAnswerStatus.vue'
 import { renderMarkdown } from '@/utils/markdown'
 import { buildLessonAiPrompt } from '@/utils/lessonAiPrompt'
 
@@ -80,17 +88,22 @@ const emit = defineEmits(['append-result'])
 
 const userStore = useUserStore()
 const {
+  messages,
   loading,
   knowledgeBases,
   currentSessionId,
   loadKnowledgeBases,
   createNewSession,
+  progress,
+  error,
+  cancel,
   sendMessage
-} = useWeKnora()
+} = useNativeRag()
 
 const selectedKbId = ref('')
 const lastAnswer = ref('')
 const activeTask = ref('')
+const lastMessage = computed(() => [...messages.value].reverse().find(message => message.role === 'assistant'))
 
 const canUseAssistant = computed(() => userStore.isLoggedIn)
 const canSend = computed(() => canUseAssistant.value && Boolean(selectedKbId.value) && !loading.value)
@@ -126,6 +139,7 @@ const runTask = async (task) => {
   }
 
   activeTask.value = task
+  lastAnswer.value = ''
   const selectedText = readSelectedText()
   const prompt = buildLessonAiPrompt({
     task,
@@ -142,7 +156,7 @@ const runTask = async (task) => {
     }
     lastAnswer.value = await sendMessage('knowledge', prompt, taskLabel(task))
   } catch (e) {
-    // useWeKnora 已提示
+    // useNativeRag 已提示
   } finally {
     activeTask.value = ''
   }

@@ -40,7 +40,7 @@ public class ChatController {
     // 正式单轮 Agent 对话接口，统一返回 Result 结构。
     @PostMapping("/api/agent/chat-once")
     public Result chatOnce(@Valid @RequestBody AgentChatRequest request) {
-        return Result.success(agentChatService.chatOnce(request.getContent()));
+        return Result.success(agentChatService.chatOnce(request.getAgentId(), request.getContent()));
     }
 
     @PostMapping("/api/agent/sessions")

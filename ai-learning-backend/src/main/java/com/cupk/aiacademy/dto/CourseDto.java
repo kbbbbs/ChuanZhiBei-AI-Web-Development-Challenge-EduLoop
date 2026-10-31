@@ -53,6 +53,8 @@ public class CourseDto {
     @Min(0)
     private Integer status;
 
+    private Boolean publishNotice = false;
+
     public Course toEntity() {
         Course course = new Course();
         course.setTitle(title);

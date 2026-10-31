@@ -1,23 +1,18 @@
-import request from '@/utils/request'
-
-export const listKnowledgeBases = () => request.get('/api/weknora/knowledge-bases')
-export const createKnowledgeBase = (data) => request.post('/api/weknora/knowledge-bases', data)
-export const updateKnowledgeBase = (kbId, data) => request.put(`/api/weknora/knowledge-bases/${kbId}`, data)
-export const deleteKnowledgeBase = (kbId) => request.delete(`/api/weknora/knowledge-bases/${kbId}`)
-export const listKnowledge = (kbId, limit = 50, offset = 0) => request.get(`/api/weknora/knowledge-bases/${kbId}/knowledge`, { params: { limit, offset } })
-export const getKnowledgeContent = (kbId, knowledgeId) => request.get(`/api/weknora/knowledge-bases/${kbId}/knowledge/${knowledgeId}/content`)
-export const getKnowledgeFileUrl = (knowledgeId) => `${import.meta.env.VITE_API_BASE_URL || 'http://localhost:8080'}/api/weknora/knowledge/${knowledgeId}/file`
-
-export const downloadKnowledgeFile = (knowledgeId) => request.get(`/api/weknora/knowledge/${knowledgeId}/file`, { responseType: 'blob' })
-export const deleteKnowledge = (knowledgeId) => request.delete(`/api/weknora/knowledge/${knowledgeId}`)
-export const uploadToKB = (kbId, file) => {
-  const formData = new FormData()
-  formData.append('file', file)
-  return request.post(`/api/weknora/knowledge-bases/${kbId}/upload`, formData)
-}
-export const createSession = (data) => request.post('/api/weknora/sessions', data)
-export const listSessions = () => request.get('/api/weknora/sessions')
-export const deleteSession = (id) => request.delete(`/api/weknora/sessions/${id}`)
-export const searchKB = (params) => request.post('/api/weknora/search', params)
-export const getKnowledgeGraph = (kbId) => request.get(`/api/weknora/knowledge-bases/${kbId}/graph`)
-export const getWikiPage = (kbId, slug) => request.get(`/api/weknora/knowledge-bases/${kbId}/wiki-page`, { params: { slug } })
+// Existing teaching imports use the project's native knowledge service.
+import * as rag from './rag'
+export const listKnowledgeBases = rag.listKnowledgeBases
+export const createKnowledgeBase = rag.createKnowledgeBase
+export const updateKnowledgeBase = rag.updateKnowledgeBase
+export const deleteKnowledgeBase = rag.deleteKnowledgeBase
+export const listKnowledge = rag.listDocuments
+export const getKnowledgeContent = (_kbId, documentId) => rag.getDocumentChunks(documentId)
+export const downloadKnowledgeFile = rag.downloadDocument
+export const deleteKnowledge = rag.deleteDocument
+export const uploadToKB = rag.uploadDocument
+export const createSession = rag.createSession
+export const listSessions = rag.listSessions
+export const deleteSession = rag.deleteSession
+export const searchKB = rag.search
+// A disabled view is explicit; no unrelated entity graph is presented as retrieved evidence.
+export const getKnowledgeGraph = async () => ({ code: '200', data: { enabled: false, nodes: [], relations: [], unsupported: true } })
+export const getWikiPage = async () => { throw new Error('当前知识库尚未提供百科页面') }

@@ -28,7 +28,7 @@ public class PlannerModelClient {
 
     public String call(String promptText, int timeoutSeconds) {
         try {
-            ChatResponse response = chatModelClient.call(plannerPrompt(promptText),
+            ChatResponse response = chatModelClient.callPlanning(plannerPrompt(promptText),
                     Duration.ofSeconds(Math.max(1, timeoutSeconds)));
             if (response == null || response.getResult() == null || response.getResult().getOutput() == null) {
                 throw new AgentPlanningException(

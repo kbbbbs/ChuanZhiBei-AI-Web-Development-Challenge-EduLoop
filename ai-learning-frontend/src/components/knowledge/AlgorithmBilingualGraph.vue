@@ -2,7 +2,7 @@
   <div class="algo-graph-card">
     <!-- header -->
     <div class="algo-graph-head">
-      <span class="algo-graph-title">算法双语知识图谱</span>
+      <span class="algo-graph-title">算法双语概念示例</span>
       <div class="algo-graph-tags">
         <el-tag type="primary" effect="light" size="small">双语</el-tag>
         <el-tag effect="plain" size="small">{{ ALGO_DATA.nodes.length }} 节点</el-tag>

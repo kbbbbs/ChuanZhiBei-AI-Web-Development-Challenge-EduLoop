@@ -1,14 +1,29 @@
-export function renderMarkdown(text) {
+import { protectMath } from './math.js'
+
+export function prepareMarkdown(text) {
+  if (!text) return ''
+  // Historical local images must not reopen a connection to the retired service.
+  return String(text).replace(/!\[[^\]]*\]\(local:\/\/[^)]+\)/g, '[插图请查看原始资料]')
+}
+
+const escapeAttribute = value => String(value).replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+
+export function renderMarkdown(text, { allowRemoteImages = true } = {}) {
   if (!text) return ''
 
-  // proxy local:// image URLs (preserve port)
-  let html = text.replace(/local:\/\/(\d+)\//g, '/api/weknora/local-file/$1/')
+  let html = prepareMarkdown(text).replace(/\x00/g, '\uFFFD')
 
   const blocks = []
+  const stash = value => { blocks.push(value); return `\x00${blocks.length - 1}\x00` }
+  // Preserve literal examples before interpreting dollar delimiters.
+  html = html.replace(/```([^\n]*)\n([\s\S]*?)```/g, (_, lang, code) => stash(`<pre><code>${escapeAttribute(code.trim())}</code></pre>`))
+  html = html.replace(/`([^`\n]+)`/g, (_, code) => stash(`<code>${escapeAttribute(code)}</code>`))
+  html = protectMath(html, stash)
 
   // 1. images ![alt](url) — MUST process before HTML escaping
   html = html.replace(/!\[([^\]]*)\]\(([^)]+)\)/g, (_, alt, url) => {
-    blocks.push(`<img src="${url}" alt="${alt || ''}" style="max-width:100%">`)
+    if (!allowRemoteImages || !/^https?:\/\//i.test(url)) return `[${escapeAttribute(alt || '插图')}]`
+    blocks.push(`<img src="${escapeAttribute(url)}" alt="${escapeAttribute(alt || '')}" style="max-width:100%">`)
     return `\x00${blocks.length - 1}\x00`
   })
 
@@ -63,7 +78,7 @@ export function renderMarkdown(text) {
   html = lines.join('\n')
 
   // pipe tables
-  html = html.replace(/((?:^[^\n]+\|[^\n]+\n^[^\n]*\|[-:\s|]+\n(?:^[^\n]+\|[^\n]+\n?))+)/gm, (raw) => {
+  html = html.replace(/(^[^\n]+\|[^\n]+\n^[ \t|:-]+\n(?:^[^\n]*\|[^\n]*(?:\n|$))+)/gm, (raw) => {
     const rows = raw.trim().split('\n')
     const headerCells = rows[0].split('|').filter(c => c.trim()).map(c => `<th>${c.trim()}</th>`).join('')
     const bodyRows = rows.slice(2).map(line =>
@@ -75,14 +90,15 @@ export function renderMarkdown(text) {
 
   // 7. ordered lists — group contiguous numbered lines
   html = html.replace(/(?:^\d+\. .+\n?)+/gm, (raw) => {
+    const start = raw.match(/^\d+/)?.[0] || '1'
     const items = raw.trim().split('\n').map(l => `<li>${l.replace(/^\d+\. /, '')}</li>`).join('')
-    return `<ol>${items}</ol>`
+    return `<ol start="${start}">${items}</ol>\n\n`
   })
 
   // 8. unordered lists — group contiguous */- lines
   html = html.replace(/(?:^[*-] .+\n?)+/gm, (raw) => {
     const items = raw.trim().split('\n').map(l => `<li>${l.replace(/^[*-] /, '')}</li>`).join('')
-    return `<ul>${items}</ul>`
+    return `<ul>${items}</ul>\n\n`
   })
 
   // 8. split on 2+ newlines, wrap paragraphs
@@ -97,6 +113,10 @@ export function renderMarkdown(text) {
     .join('')
 
   // 9. restore blocks
+  // Tables can contain earlier protected formula/code blocks. Resolve in insertion order.
+  for (let i = 0; i < blocks.length; i++) {
+    blocks[i] = blocks[i].replace(/\x00(\d+)\x00/g, (_, nested) => +nested < i ? blocks[+nested] : '')
+  }
   html = html.replace(/\x00(\d+)\x00/g, (_, i) => blocks[+i])
 
   return html

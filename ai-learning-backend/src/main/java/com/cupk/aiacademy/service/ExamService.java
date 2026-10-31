@@ -21,13 +21,16 @@ public class ExamService {
     private final ExamSessionMapper examSessionMapper;
     private final PaperService paperService;
     private final PermissionService permissionService;
+    private final RelatedNoticeService relatedNoticeService;
 
     public ExamService(ExamSessionMapper examSessionMapper,
                        PaperService paperService,
-                       PermissionService permissionService) {
+                       PermissionService permissionService,
+                       RelatedNoticeService relatedNoticeService) {
         this.examSessionMapper = examSessionMapper;
         this.paperService = paperService;
         this.permissionService = permissionService;
+        this.relatedNoticeService = relatedNoticeService;
     }
 
     @Transactional
@@ -42,6 +45,9 @@ public class ExamService {
         exam.setCreateTime(now);
         exam.setUpdateTime(now);
         examSessionMapper.insert(exam);
+        if (Boolean.TRUE.equals(request.getPublishNotice())) {
+            relatedNoticeService.publishExamNotice(exam);
+        }
         return toResponse(exam);
     }
 
@@ -60,6 +66,9 @@ public class ExamService {
         fillExam(exam, request);
         exam.setUpdateTime(LocalDateTime.now());
         examSessionMapper.updateById(exam);
+        if (Boolean.TRUE.equals(request.getPublishNotice())) {
+            relatedNoticeService.publishExamNotice(exam);
+        }
         return toResponse(exam);
     }
 
@@ -216,6 +225,9 @@ public class ExamService {
         }
         if (request.getStatus() == null) {
             throw new BusinessException("考试状态不能为空");
+        }
+        if (Boolean.TRUE.equals(request.getPublishNotice()) && request.getStatus() != ExamStatus.PUBLISHED) {
+            throw new BusinessException("同步通知仅适用于发布状态的考试");
         }
         if (request.getMaxScreenSwitches() == null || request.getMaxScreenSwitches() < 0) {
             throw new BusinessException("允许切屏次数不能小于0");

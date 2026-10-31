@@ -67,11 +67,14 @@
           <el-option
             v-for="agent in agents"
             :key="agent.id"
-            :label="agent.name"
+            :label="agent.displayName"
             :value="agent.id"
           >
             <div class="agent-option">
-              <span>{{ agent.name }}</span>
+              <span class="agent-option-title">
+                {{ agent.name }}
+                <el-tag v-if="agent.ragEnabled" size="small" type="success" effect="plain">RAG</el-tag>
+              </span>
               <small v-if="agent.description">{{ agent.description }}</small>
             </div>
           </el-option>
@@ -144,6 +147,8 @@
                 <el-icon><Loading /></el-icon>
                 <span>正在生成…</span>
               </div>
+              <RagCitations :citations="msg.citations || []" />
+              <RagAnswerStatus :status="msg.knowledgeStatus" :warning="msg.knowledgeWarning" />
               <div v-if="displayMessageContent(msg) || (msg.failed && msg.retryContent)" class="message-tools">
                 <el-button v-if="displayMessageContent(msg)" size="small" text @click="copyMessage(displayMessageContent(msg))">
                   <el-icon><CopyDocument /></el-icon>
@@ -192,6 +197,7 @@
           <small v-if="props.selectedContext?.truncated">选文较长，已截取前 1500 字作为上下文。</small>
         </div>
         <div class="chat-input-row">
+          <el-button v-if="loading && activeChatRequest" @click="activeChatRequest.abort()">停止接收</el-button>
           <el-input
             v-model="inputMessage"
             type="textarea"
@@ -245,6 +251,14 @@
           <el-table-column prop="code" label="编码" min-width="150" show-overflow-tooltip />
           <el-table-column prop="model" label="模型" min-width="120" show-overflow-tooltip />
           <el-table-column prop="temperature" label="温度" width="80" />
+          <el-table-column label="RAG" width="90">
+            <template #default="{ row }">
+              <el-tag v-if="row.knowledgeBaseIds.length" type="success" effect="plain">
+                {{ row.knowledgeBaseIds.length }} 个库
+              </el-tag>
+              <span v-else class="muted-text">未绑定</span>
+            </template>
+          </el-table-column>
           <el-table-column label="状态" width="90">
             <template #default="{ row }">
               <el-tag :type="row.status === 1 ? 'success' : 'info'">
@@ -300,8 +314,25 @@
         <el-form-item label="温度">
           <el-input-number v-model="agentForm.temperature" :min="0" :max="2" :step="0.1" :precision="2" />
         </el-form-item>
-        <el-form-item label="知识库 IDs">
-          <el-input v-model="agentForm.knowledgeBaseIds" placeholder='例如：[1,2] 或 ["kb-java"]' />
+        <el-form-item label="RAG 知识库">
+          <el-select
+            v-model="agentForm.knowledgeBaseIds"
+            multiple
+            filterable
+            collapse-tags
+            collapse-tags-tooltip
+            :loading="knowledgeBasesLoading"
+            placeholder="选择一个或多个课程知识库"
+            class="full-width-select"
+          >
+            <el-option
+              v-for="kb in knowledgeBases"
+              :key="kb.id"
+              :label="kb.name"
+              :value="kb.id"
+            />
+          </el-select>
+          <div class="form-help">选中后，Agent 在普通问答时会先检索这些知识库。</div>
         </el-form-item>
         <el-form-item label="启用工具">
           <el-input v-model="agentForm.enabledTools" type="textarea" :rows="3" placeholder='例如：["course_search"]' />
@@ -324,8 +355,21 @@
         <el-form-item label="Agent">
           <el-input v-model="knowledgeForm.agentName" disabled />
         </el-form-item>
-        <el-form-item label="知识库 ID">
-          <el-input v-model="knowledgeForm.knowledgeBaseId" placeholder="例如：kb-java" />
+        <el-form-item label="课程知识库">
+          <el-select
+            v-model="knowledgeForm.knowledgeBaseId"
+            filterable
+            :loading="knowledgeBasesLoading"
+            placeholder="选择知识库"
+            class="full-width-select"
+          >
+            <el-option
+              v-for="kb in writableKnowledgeBases"
+              :key="kb.id"
+              :label="kb.name"
+              :value="kb.id"
+            />
+          </el-select>
         </el-form-item>
         <el-form-item label="Markdown">
           <el-upload
@@ -353,6 +397,13 @@
     </el-dialog>
 
     <el-dialog v-if="canUseOperations" v-model="chatOnceVisible" title="单轮 Agent 调试" width="620px" destroy-on-close>
+      <el-alert
+        class="chat-once-alert"
+        type="info"
+        show-icon
+        :closable="false"
+        :title="`使用“${currentAgentDisplayName}”的提示词、模型与 RAG 配置；本轮不写入会话历史。`"
+      />
       <el-input
         v-model="chatOnceContent"
         type="textarea"
@@ -510,7 +561,7 @@
 </template>
 
 <script setup>
-import { computed, nextTick, onMounted, reactive, ref, watch } from 'vue'
+import { computed, nextTick, onMounted, onBeforeUnmount, reactive, ref, watch } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import {
   ChatDotRound,
@@ -545,6 +596,9 @@ import {
   updateAgentSession,
   uploadAgentKnowledgeDocument
 } from '../api/agent'
+import { listKnowledgeBases } from '@/api/knowledgeBase'
+import RagCitations from '@/components/knowledge/RagCitations.vue'
+import RagAnswerStatus from '@/components/knowledge/RagAnswerStatus.vue'
 import { renderMarkdown } from '../utils/markdown'
 import { useRoute } from 'vue-router'
 import { useUserStore } from '@/store/user'
@@ -580,6 +634,8 @@ const selectedAgentId = ref(null)
 const currentSessionId = ref(null)
 const inputMessage = ref('')
 const loading = ref(false)
+const activeChatRequest = ref(null)
+onBeforeUnmount(() => activeChatRequest.value?.abort())
 const agentsLoading = ref(false)
 const sessionsLoading = ref(false)
 const messagesLoading = ref(false)
@@ -593,6 +649,9 @@ const agentDefinitions = ref([])
 const agentDefinitionsLoading = ref(false)
 const agentKeyword = ref('')
 const agentStatusFilter = ref('')
+const knowledgeBases = ref([])
+const knowledgeBasesLoading = ref(false)
+const writableKnowledgeBases = computed(() => knowledgeBases.value.filter(kb => !kb.read_only && String(kb.owner_id) === String(userStore.userId)))
 
 const agentFormVisible = ref(false)
 const agentFormMode = ref('create')
@@ -663,6 +722,9 @@ const currentAgentDescription = computed(() => {
   if (!agent) return '请联系管理员创建或启用 Agent 后再开始对话'
   return agent.description || '开始一次新的学习对话'
 })
+const currentAgentDisplayName = computed(() => {
+  return agents.value.find(item => sameId(item.id, selectedAgentId.value))?.displayName || '当前 Agent'
+})
 
 const currentUserAvatar = computed(() => userStore.avatar || localStorage.getItem('avatar') || '')
 const currentUserInitial = computed(() => {
@@ -685,6 +747,7 @@ function toArray(value) {
   if (Array.isArray(data)) return data
   if (Array.isArray(data?.records)) return data.records
   if (Array.isArray(data?.list)) return data.list
+  if (Array.isArray(data?.items)) return data.items
   if (Array.isArray(data?.messages)) return data.messages
   return []
 }
@@ -700,13 +763,35 @@ function trimTitle(content) {
 
 function normalizeAgent(agent) {
   const normalized = normalizeAgentDefinition(agent)
+  const ragEnabled = normalized.knowledgeBaseIds.length > 0
   return {
     id: normalized.id,
     code: normalized.code,
     name: normalized.name,
     description: normalized.description,
-    status: normalized.status
+    status: normalized.status,
+    knowledgeBaseIds: normalized.knowledgeBaseIds,
+    ragEnabled,
+    displayName: ragEnabled ? `${normalized.name} · RAG` : normalized.name
   }
+}
+
+function parseKnowledgeBaseIds(value) {
+  let values = value
+  if (typeof values === 'string') {
+    if (!values.trim()) return []
+    try {
+      values = JSON.parse(values)
+    } catch {
+      return []
+    }
+  }
+  if (!Array.isArray(values)) return []
+  const uuidPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i
+  return [...new Set(values
+    .filter(value => typeof value === 'string')
+    .map(value => value.trim().toLowerCase())
+    .filter(value => uuidPattern.test(value)))]
 }
 
 function normalizeAgentDefinition(agent = {}) {
@@ -719,7 +804,7 @@ function normalizeAgentDefinition(agent = {}) {
     systemPrompt: agent.systemPrompt || agent.system_prompt || '',
     model: agent.model || '',
     temperature: agent.temperature ?? 0.7,
-    knowledgeBaseIds: agent.knowledgeBaseIds || agent.knowledge_base_ids || '',
+    knowledgeBaseIds: parseKnowledgeBaseIds(agent.knowledgeBaseIds ?? agent.knowledge_base_ids),
     enabledTools: agent.enabledTools || agent.enabled_tools || '',
     status: Number(agent.status ?? 1)
   }
@@ -761,6 +846,10 @@ function normalizeMessage(message) {
     contextText: contextual?.contextText || message.contextText || '',
     displayContent: contextual?.displayContent || message.displayContent || '',
     pendingAction: message.pendingAction || message.pending_action || null,
+    citations: Array.isArray(message.citations) ? message.citations : [],
+    retrievalMode: message.retrievalMode,
+    knowledgeStatus: message.knowledgeStatus,
+    knowledgeWarning: message.knowledgeWarning,
     createdAt: message.createTime || message.createdAt
   }
 }
@@ -813,7 +902,10 @@ async function loadAgents() {
     if (list.length === 0) {
       selectedAgentId.value = null
     } else if (!agents.value.some(agent => sameId(agent.id, selectedAgentId.value))) {
-      selectedAgentId.value = agents.value[0].id
+      const preferredAgent = agents.value.find(agent => agent.code === 'learning_assistant')
+        || agents.value.find(agent => sameId(agent.id, DEFAULT_AGENT_ID))
+        || agents.value[0]
+      selectedAgentId.value = preferredAgent.id
     }
   } catch (e) {
     agents.value = []
@@ -1008,7 +1100,7 @@ async function sendMessage() {
       messages.value.push({
         localId: `assistant_error_${Date.now()}`,
         role: 'assistant',
-        content: normalizeAssistantCopy(extractRequestMessage(e, 'Agent 处理失败，请稍后重试。')),
+        content: e?.code === 'ERR_CANCELED' ? '已停止接收本次回复。' : normalizeAssistantCopy(extractRequestMessage(e, 'Agent 处理失败，请稍后重试。')),
         failed: true,
         retryContent: question,
         createdAt: new Date().toISOString()
@@ -1022,7 +1114,14 @@ async function sendMessage() {
 }
 
 async function sendNormalMessage(content) {
-  const response = await sendAgentMessage(currentSessionId.value, { content }, { silent: true })
+  const controller = new AbortController()
+  activeChatRequest.value = controller
+  let response
+  try {
+    response = await sendAgentMessage(currentSessionId.value, { content }, { silent: true, signal: controller.signal })
+  } finally {
+    if (activeChatRequest.value === controller) activeChatRequest.value = null
+  }
   const payload = unwrapData(response)
   const pendingAction = pendingActionFromPayload(response)
   const assistantMessage = {
@@ -1031,6 +1130,10 @@ async function sendNormalMessage(content) {
     role: 'assistant',
     content: normalizeReply(payload),
     pendingAction,
+    citations: Array.isArray(payload?.citations) ? payload.citations : [],
+    retrievalMode: payload?.retrievalMode,
+    knowledgeStatus: payload?.knowledgeStatus,
+    knowledgeWarning: payload?.knowledgeWarning,
     createdAt: payload?.createTime || new Date().toISOString()
   }
   messages.value.push(assistantMessage)
@@ -1116,7 +1219,25 @@ function fillPromptFromDraft() {
 async function openAgentDrawer() {
   if (!canUseOperations.value) return
   agentDrawerVisible.value = true
-  await loadAgentDefinitions()
+  await Promise.all([loadAgentDefinitions(), loadKnowledgeBases()])
+}
+
+async function loadKnowledgeBases() {
+  knowledgeBasesLoading.value = true
+  try {
+    const response = await listKnowledgeBases()
+    knowledgeBases.value = toArray(response)
+      .map(kb => ({
+        ...kb,
+        id: String(kb.id || kb.knowledgeBaseId || '').trim().toLowerCase(),
+        name: kb.name || kb.title || kb.id || '未命名知识库'
+      }))
+      .filter(kb => parseKnowledgeBaseIds([kb.id]).length > 0)
+  } catch {
+    knowledgeBases.value = []
+  } finally {
+    knowledgeBasesLoading.value = false
+  }
 }
 
 async function loadAgentDefinitions() {
@@ -1141,24 +1262,30 @@ function emptyAgentForm() {
     systemPrompt: '',
     model: '',
     temperature: 0.7,
-    knowledgeBaseIds: '',
+    knowledgeBaseIds: [],
     enabledTools: '',
     status: 1
   }
 }
 
 function resetAgentForm(agent = {}) {
-  Object.assign(agentForm, emptyAgentForm(), agent)
+  Object.assign(agentForm, emptyAgentForm(), agent, {
+    knowledgeBaseIds: parseKnowledgeBaseIds(agent.knowledgeBaseIds)
+  })
 }
 
-function openCreateAgent() {
+async function openCreateAgent() {
+  if (!knowledgeBases.value.length) await loadKnowledgeBases()
   resetAgentForm()
   agentFormMode.value = 'create'
   agentFormVisible.value = true
 }
 
 async function openEditAgent(row) {
-  const response = await getAgentDefinition(row.id)
+  const [response] = await Promise.all([
+    getAgentDefinition(row.id),
+    knowledgeBases.value.length ? Promise.resolve() : loadKnowledgeBases()
+  ])
   resetAgentForm(normalizeAgentDefinition(unwrapData(response)))
   agentFormMode.value = 'edit'
   agentFormVisible.value = true
@@ -1172,7 +1299,9 @@ function buildAgentPayload() {
     systemPrompt: agentForm.systemPrompt || '',
     model: agentForm.model?.trim() || '',
     temperature: agentForm.temperature,
-    knowledgeBaseIds: agentForm.knowledgeBaseIds || '',
+    knowledgeBaseIds: agentForm.knowledgeBaseIds.length
+      ? JSON.stringify(agentForm.knowledgeBaseIds)
+      : '',
     enabledTools: agentForm.enabledTools || '',
     status: Number(agentForm.status)
   }
@@ -1216,10 +1345,14 @@ async function toggleAgentStatus(row) {
   await Promise.all([loadAgents(), loadAgentDefinitions()])
 }
 
-function openKnowledgeDialog(row) {
+async function openKnowledgeDialog(row) {
+  if (!knowledgeBases.value.length) await loadKnowledgeBases()
   knowledgeForm.agentId = row.id
   knowledgeForm.agentName = row.name
-  knowledgeForm.knowledgeBaseId = ''
+  const boundIds = parseKnowledgeBaseIds(row.knowledgeBaseIds)
+  knowledgeForm.knowledgeBaseId = writableKnowledgeBases.value.find(kb => boundIds.includes(kb.id))?.id
+    || writableKnowledgeBases.value[0]?.id
+    || ''
   knowledgeFileList.value = []
   selectedKnowledgeFile.value = null
   knowledgeUploadResult.value = ''
@@ -1265,8 +1398,13 @@ async function submitKnowledgeUpload() {
     ElMessage.warning('只有管理员可以上传知识文档')
     return
   }
-  if (!knowledgeForm.knowledgeBaseId.trim()) {
-    ElMessage.warning('请输入知识库 ID')
+  const knowledgeBaseId = String(knowledgeForm.knowledgeBaseId || '').trim()
+  if (!knowledgeBaseId) {
+    ElMessage.warning('请选择课程知识库')
+    return
+  }
+  if (!writableKnowledgeBases.value.some(kb => kb.id === knowledgeBaseId)) {
+    ElMessage.warning('只能向自己拥有的知识库上传资料')
     return
   }
   if (!selectedKnowledgeFile.value) {
@@ -1276,7 +1414,7 @@ async function submitKnowledgeUpload() {
   uploadingKnowledge.value = true
   try {
     const formData = new FormData()
-    formData.append('knowledgeBaseId', knowledgeForm.knowledgeBaseId.trim())
+    formData.append('knowledgeBaseId', knowledgeBaseId)
     formData.append('file', selectedKnowledgeFile.value)
     const response = await uploadAgentKnowledgeDocument(knowledgeForm.agentId, formData)
     knowledgeUploadResult.value = JSON.stringify(unwrapData(response), null, 2)
@@ -1302,7 +1440,7 @@ async function runChatOnce() {
   }
   chatOnceLoading.value = true
   try {
-    const response = await agentChatOnce({ content })
+    const response = await agentChatOnce({ agentId: selectedAgentId.value, content })
     chatOnceReply.value = normalizeReply(response)
   } finally {
     chatOnceLoading.value = false
@@ -1719,6 +1857,32 @@ onMounted(async () => {
   width: auto;
   min-width: 150px;
   flex: 1 1 180px;
+}
+
+.agent-option-title {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.full-width-select {
+  width: 100%;
+}
+
+.form-help {
+  margin-top: 4px;
+  color: var(--text-secondary);
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+.muted-text {
+  color: var(--text-secondary);
+  font-size: 12px;
+}
+
+.chat-once-alert {
+  margin-bottom: 14px;
 }
 
 .embedded-mode .chat-actions {

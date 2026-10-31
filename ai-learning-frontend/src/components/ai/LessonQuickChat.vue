@@ -33,6 +33,11 @@
         <div class="message-bubble" :class="{ streaming: msg.streaming, error: msg.error }">
           <div v-if="msg.content" v-html="renderMarkdown(msg.content)"></div>
           <span v-else-if="msg.streaming" class="typing-text">...</span>
+          <p v-if="msg.streaming" class="typing-text">{{ progress }}</p>
+          <p v-if="msg.status === 'cancelled'" class="typing-text">已停止生成，回答未完成。</p>
+          <p v-if="msg.error" class="error-text">{{ msg.errorMessage }}</p>
+          <RagCitations :citations="msg.citations || []" />
+          <RagAnswerStatus :status="msg.status" :warning="msg.warning" />
         </div>
       </div>
     </div>
@@ -48,6 +53,7 @@
         @keydown.ctrl.enter="handleSend"
       />
       <div class="input-actions">
+        <el-button v-if="loading" size="small" @click="cancel">停止生成</el-button>
         <el-button
           type="primary"
           size="small"
@@ -68,7 +74,9 @@ import { computed, nextTick, onMounted, ref, watch } from 'vue'
 import { ElMessage } from 'element-plus'
 import { ChatDotRound, Position, RefreshRight } from '@element-plus/icons-vue'
 import { useUserStore } from '@/store/user'
-import { useWeKnora } from '@/composables/useWeKnora'
+import { useNativeRag } from '@/composables/useNativeRag'
+import RagCitations from '@/components/knowledge/RagCitations.vue'
+import RagAnswerStatus from '@/components/knowledge/RagAnswerStatus.vue'
 import { renderMarkdown } from '@/utils/markdown'
 import { buildLessonAiPrompt } from '@/utils/lessonAiPrompt'
 
@@ -99,8 +107,10 @@ const {
   currentSessionId,
   loadKnowledgeBases,
   createNewSession,
+  progress,
+  cancel,
   sendMessage
-} = useWeKnora()
+} = useNativeRag()
 
 const selectedKbId = ref('')
 const question = ref('')
@@ -175,7 +185,7 @@ const handleSend = async () => {
     }
     await sendMessage('knowledge', prompt, value)
   } catch (e) {
-    // useWeKnora 已提示
+    // useNativeRag 已提示
   }
 }
 

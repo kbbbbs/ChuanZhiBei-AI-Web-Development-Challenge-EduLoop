@@ -47,12 +47,13 @@
               <tr>
                 <th class="col-fix col-rank">#</th>
                 <th class="col-fix col-name">学生</th>
-                <th v-for="exam in classExams" :key="exam.examId" class="col-exam"
-                  :class="{ 'th-active': selectedExamId === exam.examId }"
-                  @click="selectedExamId = exam.examId; nextTick(() => renderExamCharts())">
+                <th v-for="exam in classExams" :key="exam.examKey" class="col-exam"
+                  :class="{ 'th-active': selectedExamId === exam.examKey }"
+                  @click="selectedExamId = exam.examKey; nextTick(() => renderExamCharts())">
                   <div class="exam-th">
+                    <span class="exam-th-type">{{ assessmentTypeLabel(exam.type) }}</span>
                     <span class="exam-th-title">{{ exam.examTitle.length > 7 ? exam.examTitle.slice(0,7)+'…' : exam.examTitle }}</span>
-                    <span class="exam-th-avg">均{{ exam.averageScore || '—' }}</span>
+                    <span class="exam-th-avg">均{{ exam.averageScore ?? '—' }}</span>
                   </div>
                 </th>
                 <th class="col-fix col-avg">均分</th>
@@ -65,14 +66,25 @@
                 @click="selectStudent(s.studentId)">
                 <td class="col-rank">{{ i + 1 }}</td>
                 <td class="col-name">{{ s.studentName }}</td>
-                <td v-for="exam in classExams" :key="exam.examId" class="col-exam">
-                  <span v-if="s.examScores[exam.examId] !== undefined"
-                    class="score-cell" :style="scoreBg(s.examScores[exam.examId], exam.fullScore)">
-                    {{ s.examScores[exam.examId] }}
-                  </span>
-                  <span v-else class="score-cell dash">—</span>
+                <td v-for="exam in classExams" :key="exam.examKey" class="col-exam">
+                  <template v-if="s.examStates[exam.examKey]">
+                    <span v-if="s.examStates[exam.examKey].status === 'GRADED' && s.examStates[exam.examKey].score !== null"
+                      class="score-cell" :style="scoreBg(s.examStates[exam.examKey].score, exam.fullScore)">
+                      {{ s.examStates[exam.examKey].score }}
+                    </span>
+                    <el-tag v-else size="small" effect="plain" class="state-cell"
+                      :type="studentStateTagType(s.examStates[exam.examKey].status)">
+                      {{ studentStateLabel(s.examStates[exam.examKey].status, exam.type) }}
+                    </el-tag>
+                  </template>
+                  <el-tag v-else size="small" effect="plain" type="info" class="state-cell">
+                    {{ missingStateLabel(exam.type) }}
+                  </el-tag>
                 </td>
-                <td class="col-avg"><b :style="{ color: s.avgScore >= 80 ? '#67C23A' : s.avgScore >= 60 ? '#409EFF' : '#F56C6C' }">{{ s.avgScore }}</b></td>
+                <td class="col-avg">
+                  <b v-if="s.avgScore !== null" :style="{ color: s.avgScore >= 80 ? '#67C23A' : s.avgScore >= 60 ? '#409EFF' : '#F56C6C' }">{{ s.avgScore }}</b>
+                  <span v-else class="dash">—</span>
+                </td>
                 <td class="col-trend">
                   <span v-if="s.trend > 0" style="color:#67C23A">↑{{ s.trend }}</span>
                   <span v-else-if="s.trend < 0" style="color:#F56C6C">↓{{ Math.abs(s.trend) }}</span>
@@ -86,21 +98,23 @@
 
       <!-- 班级统计 -->
       <div class="stats-row four-cols">
-        <div class="stat-card"><span class="stat-value">{{ overviewClassAvg }}</span><span class="stat-label">班级均分</span></div>
-        <div class="stat-card"><span class="stat-value">{{ overviewClassPassRate }}%</span><span class="stat-label">合格率</span></div>
-        <div class="stat-card"><span class="stat-value">{{ overviewAboveAvg }}</span><span class="stat-label">高于均分</span></div>
-        <div class="stat-card"><span class="stat-value" style="color:#F56C6C">{{ overviewNeedHelp }}</span><span class="stat-label">需关注(&lt;60)</span></div>
+        <div class="stat-card"><span class="stat-value">{{ overviewClassAvg }}</span><span class="stat-label">已评分均分</span></div>
+        <div class="stat-card"><span class="stat-value">{{ overviewClassPassRate === null ? '—' : `${overviewClassPassRate}%` }}</span><span class="stat-label">已评分合格率</span></div>
+        <div class="stat-card"><span class="stat-value">{{ overviewAboveAvg }}</span><span class="stat-label">达到已评分均分</span></div>
+        <div class="stat-card"><span class="stat-value" style="color:#F56C6C">{{ overviewNeedHelp }}</span><span class="stat-label">已评分需关注(&lt;60)</span></div>
       </div>
 
       <!-- 考试卡片 -->
       <div class="exam-cards">
-        <el-card v-for="exam in classExams" :key="exam.examId" class="exam-card"
-          :class="{ 'exam-card-sel': selectedExamId === exam.examId }"
-          shadow="hover" @click="selectedExamId = exam.examId; nextTick(() => renderExamCharts())">
+        <el-card v-for="exam in classExams" :key="exam.examKey" class="exam-card"
+          :class="{ 'exam-card-sel': selectedExamId === exam.examKey }"
+          shadow="hover" @click="selectedExamId = exam.examKey; nextTick(() => renderExamCharts())">
           <div class="exam-card-head">
             <strong>{{ exam.examTitle }}</strong>
-            <el-tag v-if="exam.hasResults" type="success" size="small">已出成绩</el-tag>
-            <el-tag v-else type="info" size="small">未提交</el-tag>
+            <div class="exam-card-tags">
+              <el-tag type="info" effect="plain" size="small">{{ assessmentTypeLabel(exam.type) }}</el-tag>
+              <el-tag :type="assessmentStatusMeta(exam).type" size="small">{{ assessmentStatusMeta(exam).label }}</el-tag>
+            </div>
           </div>
           <div class="exam-card-stats" v-if="exam.hasResults">
             <div><span class="mini-label">均分</span><b>{{ exam.averageScore }}</b></div>
@@ -108,7 +122,8 @@
             <div><span class="mini-label">最高</span><b>{{ exam.highestScore }}</b></div>
             <div><span class="mini-label">最低</span><b>{{ exam.lowestScore }}</b></div>
           </div>
-          <div v-else class="exam-card-empty">点击查看详情</div>
+          <div v-if="assessmentProgressText(exam)" class="exam-card-progress">{{ assessmentProgressText(exam) }}</div>
+          <div v-if="!exam.hasResults" class="exam-card-empty">{{ assessmentSummary(exam) }}</div>
         </el-card>
       </div>
 
@@ -141,6 +156,9 @@
         </div>
         <el-table :data="studentRecords" border stripe style="margin-top:16px">
           <el-table-column type="index" label="#" width="50" />
+          <el-table-column label="类型" width="76" align="center">
+            <template #default="{ row }"><el-tag size="small" effect="plain">{{ assessmentTypeLabel(row.type) }}</el-tag></template>
+          </el-table-column>
           <el-table-column prop="title" label="考试/作业" min-width="200" />
           <el-table-column label="得分" width="100" align="center">
             <template #default="{ row }">
@@ -193,7 +211,7 @@ const studentCompareRef = ref(null)
 let examPassChart = null, studentTrendChart = null, studentCompareChart = null
 
 // === computed ===
-const selectedExam = computed(() => classExams.value.find(e => e.examId === selectedExamId.value) || classExams.value[0] || null)
+const selectedExam = computed(() => classExams.value.find(e => e.examKey === selectedExamId.value) || classExams.value[0] || null)
 const selectedExamDist = computed(() => {
   if (!selectedExam.value?.scores?.length) return []
   const b = { '0-59': 0, '60-69': 0, '70-79': 0, '80-89': 0, '90-100': 0 }
@@ -210,29 +228,166 @@ const overviewStudents = computed(() => {
   students.value.forEach(s => {
     const sid = String(s.studentId)
     if (!sid) return
-    map.set(sid, { studentId: sid, studentName: s.studentName, examScores: {}, scoresList: [] })
+    map.set(sid, { studentId: sid, studentName: s.studentName, examScores: {}, examStates: {}, scoresList: [] })
   })
-  // 合并考试提交成绩。
+  // 合并考试/作业状态；只有真正已评分的记录进入成绩统计。
   classExams.value.forEach(exam => {
-    (exam.studentScores || []).forEach(s => {
+    ;(exam.studentStates || []).forEach(s => {
       const id = String(s.studentId)
       if (!id) return
-      if (!map.has(id)) map.set(id, { studentId: id, studentName: s.studentName || ('学生'+id), examScores: {}, scoresList: [] })
-      const e = map.get(id); const sc = Number(s.totalScore) || 0; e.examScores[exam.examId] = sc
+      if (!map.has(id)) map.set(id, { studentId: id, studentName: s.studentName || ('学生'+id), examScores: {}, examStates: {}, scoresList: [] })
+      const row = map.get(id)
+      row.examStates[exam.examKey] = { status: s.status, score: s.score }
+      if (s.status === 'GRADED' && s.score !== null) row.examScores[exam.examKey] = s.score
     })
   })
   // Build scoresList from examScores values
   return Array.from(map.values()).map(s => {
     const arr = Object.values(s.examScores).filter(v => v >= 0)
-    const avg = arr.length ? Math.round(arr.reduce((a,b)=>a+b,0)/arr.length) : 0
-    return { ...s, scoresList: arr, avgScore: avg, trend: arr.length >= 2 ? Math.round(arr[arr.length-1]-arr[arr.length-2]) : 0 }
-  }).sort((a,b) => b.avgScore - a.avgScore)
+    const avg = arr.length ? Math.round(arr.reduce((a,b)=>a+b,0)/arr.length) : null
+    return { ...s, scoresList: arr, avgScore: avg, trend: arr.length >= 2 ? Math.round(arr[arr.length-1]-arr[arr.length-2]) : null }
+  }).sort((a,b) => (b.avgScore ?? -1) - (a.avgScore ?? -1))
 })
 const allScores = computed(() => overviewStudents.value.flatMap(s => s.scoresList))
-const overviewClassAvg = computed(() => { const a = allScores.value; return a.length ? Math.round(a.reduce((x,y)=>x+y,0)/a.length) : 0 })
-const overviewClassPassRate = computed(() => { const a = allScores.value; return a.length ? Math.round(a.filter(s=>s>=60).length/a.length*100) : 0 })
-const overviewAboveAvg = computed(() => { const avg = overviewClassAvg.value; return overviewStudents.value.filter(s=>s.avgScore>=avg).length })
-const overviewNeedHelp = computed(() => overviewStudents.value.filter(s=>s.avgScore<60).length)
+const overviewClassAvg = computed(() => { const a = allScores.value; return a.length ? Math.round(a.reduce((x,y)=>x+y,0)/a.length) : '—' })
+const overviewClassPassRate = computed(() => { const a = allScores.value; return a.length ? Math.round(a.filter(s=>s>=60).length/a.length*100) : null })
+const overviewAboveAvg = computed(() => {
+  if (!allScores.value.length) return 0
+  const avg = Number(overviewClassAvg.value)
+  return overviewStudents.value.filter(s => s.avgScore !== null && s.avgScore >= avg).length
+})
+const overviewNeedHelp = computed(() => overviewStudents.value.filter(s => s.avgScore !== null && s.avgScore < 60).length)
+
+function assessmentTypeLabel(type) {
+  return type === 'HOMEWORK' ? '作业' : '考试'
+}
+
+function normalizeSubmissionState(value) {
+  if (value === null || value === undefined || value === '') return 'IN_PROGRESS'
+  const text = String(value).trim().toUpperCase()
+  return ({ '0': 'IN_PROGRESS', '1': 'SUBMITTED', '2': 'GRADED', '3': 'PENDING_MANUAL_REVIEW' })[text] || text
+}
+
+function submissionScore(submission) {
+  const raw = submission?.totalScore ?? submission?.score
+  if (raw === null || raw === undefined || raw === '') return null
+  const value = Number(raw)
+  return Number.isFinite(value) ? value : null
+}
+
+function assessmentKey(type, id) {
+  return `${type}_${id}`
+}
+
+function assessmentEnded(item) {
+  const status = String(item?.status ?? '').toUpperCase()
+  if (['CLOSED', 'RESULTS_SUBMITTED', 'ARCHIVED', '2', '3', '4'].includes(status)) return true
+  const endTime = item?.endTime ? new Date(item.endTime).getTime() : NaN
+  return Number.isFinite(endTime) && endTime < Date.now()
+}
+
+function buildAssessmentResult(item, submissions) {
+  const statesByStudent = new Map()
+  ;(submissions || []).forEach(submission => {
+    const studentId = String(submission.studentId || submission.candidateId || '')
+    if (!studentId) return
+    const status = normalizeSubmissionState(submission.status)
+    const rawScore = submissionScore(submission)
+    const score = status === 'GRADED' ? rawScore : null
+    statesByStudent.set(studentId, {
+      studentId,
+      studentName: submission.studentName || submission.candidateName || `学生${studentId}`,
+      status,
+      score,
+      totalScore: score,
+    })
+  })
+
+  const studentStates = Array.from(statesByStudent.values())
+  const scores = studentStates.filter(state => state.status === 'GRADED' && state.score !== null).map(state => state.score)
+  const gradedCount = scores.length
+  const pendingCount = studentStates.filter(state => ['SUBMITTED', 'PENDING_MANUAL_REVIEW'].includes(state.status)).length
+  const inProgressCount = studentStates.filter(state => state.status === 'IN_PROGRESS').length
+  const studentCount = students.value.length
+  const notStartedCount = Math.max(studentCount - statesByStudent.size, 0)
+  let workflowStatus = 'NOT_STARTED'
+  if (pendingCount > 0) workflowStatus = 'PENDING_GRADING'
+  else if (gradedCount > 0 && (inProgressCount > 0 || notStartedCount > 0)) workflowStatus = 'PARTIAL_RESULTS'
+  else if (gradedCount > 0) workflowStatus = 'RESULTS'
+  else if (inProgressCount > 0) workflowStatus = 'IN_PROGRESS'
+  else if (assessmentEnded(item)) workflowStatus = 'ENDED'
+
+  return {
+    examId: item.id,
+    examKey: item.examKey || assessmentKey(item.type, item.id),
+    examTitle: item.title,
+    type: item.type,
+    status: item.status,
+    startTime: item.startTime,
+    endTime: item.endTime,
+    scores,
+    studentStates,
+    studentScores: studentStates.filter(state => state.status === 'GRADED' && state.score !== null),
+    fullScore: Number(item.fullScore) || 100,
+    hasResults: scores.length > 0,
+    gradedCount,
+    pendingCount,
+    inProgressCount,
+    notStartedCount,
+    workflowStatus,
+    averageScore: scores.length ? Math.round(scores.reduce((a,b)=>a+b,0)/scores.length) : null,
+    passRate: scores.length ? Math.round(scores.filter(score=>score>=60).length/scores.length*100) : null,
+    highestScore: scores.length ? Math.max(...scores) : null,
+    lowestScore: scores.length ? Math.min(...scores) : null,
+  }
+}
+
+function assessmentStatusMeta(exam) {
+  if (exam.workflowStatus === 'PENDING_GRADING') {
+    return { label: exam.gradedCount ? '部分待批改' : '待批改', type: 'warning' }
+  }
+  if (exam.workflowStatus === 'PARTIAL_RESULTS') return { label: '部分出成绩', type: 'success' }
+  if (exam.workflowStatus === 'RESULTS') return { label: '已出成绩', type: 'success' }
+  if (exam.workflowStatus === 'IN_PROGRESS') return { label: exam.type === 'HOMEWORK' ? '进行中' : '答题中', type: 'primary' }
+  if (exam.workflowStatus === 'ENDED') return { label: '已结束', type: 'info' }
+  return { label: exam.type === 'HOMEWORK' ? '待完成' : '待参加', type: 'info' }
+}
+
+function assessmentSummary(exam) {
+  const parts = []
+  if (exam.pendingCount) parts.push(`${exam.pendingCount} 份待批改`)
+  if (exam.inProgressCount) parts.push(`${exam.inProgressCount} 人${exam.type === 'HOMEWORK' ? '正在完成' : '正在答题'}`)
+  if (exam.notStartedCount) parts.push(`${exam.notStartedCount} 人${exam.type === 'HOMEWORK' ? '待完成' : '待参加'}`)
+  if (parts.length) return `${parts.join(' · ')}，暂不纳入成绩统计`
+  if (exam.workflowStatus === 'ENDED') return '已结束，暂无可统计成绩'
+  return `${exam.notStartedCount || students.value.length} 人${exam.type === 'HOMEWORK' ? '待完成' : '待参加'}`
+}
+
+function assessmentProgressText(exam) {
+  if (!exam.hasResults) return ''
+  const parts = []
+  if (exam.pendingCount) parts.push(`待批改 ${exam.pendingCount}`)
+  if (exam.inProgressCount) parts.push(`进行中 ${exam.inProgressCount}`)
+  if (exam.notStartedCount) parts.push(`${exam.type === 'HOMEWORK' ? '未提交' : '未参加'} ${exam.notStartedCount}`)
+  return parts.join(' · ')
+}
+
+function studentStateLabel(status, type) {
+  if (['SUBMITTED', 'PENDING_MANUAL_REVIEW'].includes(status)) return '待批改'
+  if (status === 'IN_PROGRESS') return type === 'HOMEWORK' ? '进行中' : '答题中'
+  return status === 'GRADED' ? '已评分' : '状态未知'
+}
+
+function studentStateTagType(status) {
+  if (status === 'GRADED') return 'success'
+  if (['SUBMITTED', 'PENDING_MANUAL_REVIEW'].includes(status)) return 'warning'
+  if (status === 'IN_PROGRESS') return 'primary'
+  return 'info'
+}
+
+function missingStateLabel(type) {
+  return type === 'HOMEWORK' ? '未提交' : '未参加'
+}
 
 function scoreBg(score, full = 100) {
   const r = score / (full || 100)
@@ -335,8 +490,26 @@ async function loadData() {
     const hwItems = isOk(hwListRes) ? (getRecords(hwListRes.data) || []) : []
 
     const allItems = [
-      ...examItems.map(e => ({ id: e.id, title: e.title || e.name || '未命名', type: 'EXAM' })),
-      ...hwItems.map(h => ({ id: h.id, title: h.title || h.name || '未命名', type: 'HOMEWORK' }))
+      ...examItems.map(e => ({
+        id: e.id,
+        examKey: assessmentKey('EXAM', e.id),
+        title: e.title || e.name || '未命名考试',
+        type: 'EXAM',
+        status: e.status,
+        startTime: e.startTime,
+        endTime: e.endTime,
+        fullScore: e.totalScore,
+      })),
+      ...hwItems.map(h => ({
+        id: h.id,
+        examKey: assessmentKey('HOMEWORK', h.id),
+        title: h.title || h.name || '未命名作业',
+        type: 'HOMEWORK',
+        status: h.status,
+        startTime: h.startTime,
+        endTime: h.endTime,
+        fullScore: h.totalScore,
+      }))
     ]
 
     if (!allItems.length) {
@@ -352,43 +525,18 @@ async function loadData() {
         const paramName = item.type === 'HOMEWORK' ? 'homeworkId' : 'examId'
         const res = await request.get(url, { params: { [paramName]: item.id, pageSize: 5000 } })
         const subs = isOk(res) ? (getRecords(res.data) || []) : []
-        const scores = []; const studentScores = []
-        subs.forEach(s => {
-          const sc = Number(s.totalScore || s.score || 0)
-          const sid = String(s.studentId || s.candidateId || '')
-          // Accept any submission that has been graded (score >= 0, even 0)
-          const isGraded = s.gradeStatus === 1 || s.gradeStatus === 'GRADED'
-            || (s.status && (s.status === 'GRADED' || s.status === 2))
-            || s.totalScore !== null || s.score !== null
-          if (sid && isGraded) {
-            scores.push(sc)
-            studentScores.push({
-              studentId: sid,
-              studentName: s.studentName || s.candidateName || (`学生${sid}`),
-              totalScore: sc
-            })
-          }
-        })
-        return {
-          examId: item.id, examTitle: item.title, type: item.type,
-          scores, studentScores, fullScore: 100,
-          hasResults: scores.length > 0,
-          averageScore: scores.length ? Math.round(scores.reduce((a,b)=>a+b,0)/scores.length) : 0,
-          passRate: scores.length ? Math.round(scores.filter(s=>s>=60).length/scores.length*100) : 0,
-          highestScore: scores.length ? Math.max(...scores) : 0,
-          lowestScore: scores.length ? Math.min(...scores) : 0,
-        }
+        return buildAssessmentResult(item, subs)
       } catch { return null }
     }))
 
-    classExams.value = submissionsResults.filter(Boolean).filter(e => e.hasResults)
+    classExams.value = submissionsResults.filter(Boolean)
     if (!classExams.value.length) {
       if (allItems.length) {
-        dataError.value = `找到 ${allItems.length} 场考试/作业，但均无已批改的学生提交记录。`
+        dataError.value = `找到 ${allItems.length} 场考试/作业，但状态加载失败。`
       }
       await loadViaStudentSubmissions()
     } else {
-      selectedExamId.value = classExams.value[0].examId
+      selectedExamId.value = (classExams.value.find(item => item.hasResults) || classExams.value[0]).examKey
       await nextTick(); renderExamCharts()
     }
   } catch (e) { dataError.value = '加载数据失败: ' + (e.message || '未知错误') } finally { loading.value = false }
@@ -420,37 +568,39 @@ async function loadViaStudentSubmissions() {
         (getRecords(examRes.data) || []).forEach(sub => {
           if (!sub.examSessionId && !sub.examId) return
           const eid = sub.examSessionId || sub.examId; const key = 'exam_' + eid
-          if (!examMap.has(key)) examMap.set(key, { examId: eid, examTitle: sub.examName || sub.examTitle || (`考试${eid}`), type: 'EXAM', scores: [], studentScores: [] })
-          const exam = examMap.get(key); const sc = Number(sub.totalScore || sub.score || 0)
-          exam.scores.push(sc)
-          exam.studentScores.push({ studentId: String(s.studentId), studentName: s.studentName, totalScore: sc })
+          if (!examMap.has(key)) examMap.set(key, {
+            id: eid,
+            examKey: assessmentKey('EXAM', eid),
+            title: sub.examName || sub.examTitle || (`考试${eid}`),
+            type: 'EXAM',
+            submissions: [],
+          })
+          examMap.get(key).submissions.push({ ...sub, studentId: String(s.studentId), studentName: s.studentName })
         })
       }
       if (isOk(hwRes)) {
         (getRecords(hwRes.data) || []).forEach(sub => {
-          if (!sub.homeworkId && !sub.assessmentId) return
-          const hid = sub.homeworkId || sub.assessmentId; const key = 'hw_' + hid
-          if (!hwMap.has(key)) hwMap.set(key, { examId: hid, examTitle: sub.homeworkName || sub.title || (`作业${hid}`), type: 'HOMEWORK', scores: [], studentScores: [] })
-          const hw = hwMap.get(key); const sc = Number(sub.totalScore || sub.score || 0)
-          hw.scores.push(sc)
-          hw.studentScores.push({ studentId: String(s.studentId), studentName: s.studentName, totalScore: sc })
+          const hid = sub.homeworkId || sub.assessmentId || sub.examId
+          if (!hid) return
+          const key = 'hw_' + hid
+          if (!hwMap.has(key)) hwMap.set(key, {
+            id: hid,
+            examKey: assessmentKey('HOMEWORK', hid),
+            title: sub.homeworkName || sub.examName || sub.title || (`作业${hid}`),
+            type: 'HOMEWORK',
+            submissions: [],
+          })
+          hwMap.get(key).submissions.push({ ...sub, studentId: String(s.studentId), studentName: s.studentName })
         })
       }
     })
   }
 
-  const allExams = [...examMap.values(), ...hwMap.values()]
-  allExams.forEach(e => {
-    e.fullScore = 100; e.hasResults = e.scores.length > 0
-    e.averageScore = e.scores.length ? Math.round(e.scores.reduce((a,b)=>a+b,0)/e.scores.length) : 0
-    e.passRate = e.scores.length ? Math.round(e.scores.filter(s=>s>=60).length/e.scores.length*100) : 0
-    e.highestScore = e.scores.length ? Math.max(...e.scores) : 0
-    e.lowestScore = e.scores.length ? Math.min(...e.scores) : 0
-  })
+  const allExams = [...examMap.values(), ...hwMap.values()].map(item => buildAssessmentResult(item, item.submissions))
 
-  classExams.value = allExams.filter(e => e.hasResults)
+  classExams.value = allExams
   if (classExams.value.length) {
-    selectedExamId.value = classExams.value[0].examId
+    selectedExamId.value = (classExams.value.find(item => item.hasResults) || classExams.value[0]).examKey
     dataError.value = ''
     await nextTick(); renderExamCharts()
   } else {
@@ -470,6 +620,7 @@ async function loadStudentDetail() {
     if (found) {
       records.push({
         title: exam.examTitle,
+        type: exam.type,
         score: Number(found.totalScore) || 0,
         avgScore: exam.averageScore || 0,
         submitTime: null
@@ -486,12 +637,15 @@ async function loadStudentDetail() {
         request.get('/api/submissions', { params: { studentId: numId, pageSize: 200 } }),
         request.get('/api/homework-submissions', { params: { studentId: numId, pageSize: 200 } })
       ])
-      ;[examRes, hwRes].forEach(res => {
+      ;[{ response: examRes, type: 'EXAM' }, { response: hwRes, type: 'HOMEWORK' }].forEach(({ response: res, type }) => {
         if (!res || res.code !== '200') return
         (getRecords(res.data) || []).forEach(r => {
-          const score = Number(r.totalScore || r.score || 0)
+          if (normalizeSubmissionState(r.status) !== 'GRADED') return
+          const score = submissionScore(r)
+          if (score === null) return
           records.push({
             title: r.examName || r.homeworkName || r.title || '未命名',
+            type,
             score,
             avgScore: null,
             submitTime: r.submittedAt || r.submitTime || r.createdAt
@@ -501,7 +655,7 @@ async function loadStudentDetail() {
       // Fill avg scores from classExams
       records.forEach(r => {
         const match = classExams.value.find(e => e.examTitle === r.title)
-        if (match?.averageScore) r.avgScore = match.averageScore
+        if (match?.averageScore !== null && match?.averageScore !== undefined) r.avgScore = match.averageScore
       })
     } catch { /* ignore */ }
   }
@@ -561,9 +715,16 @@ function renderStudentCharts() {
 }
 
 function exportOverview() {
-  const header = ['排名', '学生', ...classExams.value.map(e => e.examTitle), '均分', '趋势']
+  const header = ['排名', '学生', ...classExams.value.map(e => `【${assessmentTypeLabel(e.type)}】${e.examTitle}`), '已评分均分', '趋势']
   const rows = overviewStudents.value.map((s,i) => [
-    i+1, s.studentName, ...classExams.value.map(e => s.examScores[e.examId]!==undefined ? s.examScores[e.examId] : '—'), s.avgScore,
+    i+1,
+    s.studentName,
+    ...classExams.value.map(e => {
+      const state = s.examStates[e.examKey]
+      if (!state) return missingStateLabel(e.type)
+      return state.status === 'GRADED' && state.score !== null ? state.score : studentStateLabel(state.status, e.type)
+    }),
+    s.avgScore ?? '—',
     s.trend>0?`↑${s.trend}`:s.trend<0?`↓${Math.abs(s.trend)}`:'—'
   ])
   const csv = [header.join(','), ...rows.map(r => r.join(','))].join('\n')
@@ -599,10 +760,12 @@ onBeforeUnmount(() => { examPassChart?.dispose(); studentTrendChart?.dispose(); 
 .overview-table tbody tr.row-sel td { background: #ecf5ff; }
 .overview-table tbody tr.row-sel .col-rank, .overview-table tbody tr.row-sel .col-name, .overview-table tbody tr.row-sel .col-avg, .overview-table tbody tr.row-sel .col-trend { background: #d9ecff; }
 .exam-th { display: flex; flex-direction: column; align-items: center; gap: 2px; }
+.exam-th-type { font-size: 9px; color: #409eff; font-weight: 700; }
 .exam-th-title { font-size: 11px; color: #303133; }
 .exam-th-avg { font-size: 10px; color: #909399; }
 .score-cell { display: inline-block; padding: 2px 8px; border-radius: 4px; font-size: 12px; min-width: 32px; }
 .score-cell.dash { color: #c0c4cc; background: transparent; }
+.state-cell { white-space: nowrap; }
 
 .stats-row { display: grid; gap: 16px; margin-bottom: 16px; }
 .stats-row.four-cols { grid-template-columns: repeat(4, 1fr); }
@@ -616,8 +779,11 @@ onBeforeUnmount(() => { examPassChart?.dispose(); studentTrendChart?.dispose(); 
 .exam-card:hover { border-color: var(--primary-color-light); }
 .exam-card-sel { border-color: var(--primary-color); box-shadow: 0 0 0 2px var(--primary-color-soft); }
 .exam-card-head { display: flex; justify-content: space-between; align-items: center; margin-bottom: 10px; font-size: 14px; }
+.exam-card-head strong { min-width: 0; }
+.exam-card-tags { display: flex; flex-shrink: 0; gap: 6px; margin-left: 8px; }
 .exam-card-stats { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
 .exam-card-empty { color: #c0c4cc; font-size: 12px; text-align: center; padding: 12px 0; }
+.exam-card-progress { margin-top: 10px; color: #e6a23c; font-size: 12px; }
 .mini-label { display: block; font-size: 11px; color: #909399; }
 .exam-card-stats b { font-size: 16px; color: #303133; }
 

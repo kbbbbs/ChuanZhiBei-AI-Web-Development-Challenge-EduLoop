@@ -151,3 +151,7 @@ select {
   border-radius: var(--radius-md);
   overflow: hidden;
 }
+
+/* Formula output is local, scrollable and preserves readable source on failure. */
+.katex-display { max-width: 100%; overflow-x: auto; overflow-y: hidden; padding: 4px 0; }
+.math-render-error { color: #92400e; background: #fffbeb; border-bottom: 1px dashed #d97706; white-space: pre-wrap; overflow-wrap: anywhere; }

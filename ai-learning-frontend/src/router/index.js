@@ -264,6 +264,12 @@ export const layoutChildren = [
     meta: { title: '行政班管理', icon: 'School', roles: ['admin'], requiresAuth: true }
   },
   {
+    path: 'home-course-recommendations',
+    name: 'HomeCourseRecommendationManage',
+    component: () => import('../views/admin/HomeCourseRecommendationManage.vue'),
+    meta: { title: '首页推荐课程', icon: 'Star', roles: ['admin'], requiresAuth: true }
+  },
+  {
     path: 'work-studies',
     name: 'WorkStudyManage',
     component: () => import('../views/admin/WorkStudyManage.vue'),

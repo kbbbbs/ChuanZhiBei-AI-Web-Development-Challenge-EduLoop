@@ -11,4 +11,6 @@ public class WeKnoraConfig {
     private String baseUrl = "http://localhost:8090";
     private String apiKey;
     private String storagePath = "uploads/knowledge";
+    private int searchTimeoutSeconds = 5;
+    private int searchCooldownSeconds = 60;
 }

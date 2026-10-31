@@ -14,6 +14,7 @@ import okhttp3.*;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.web.servlet.mvc.method.annotation.SseEmitter;
 
 import java.io.IOException;
@@ -25,14 +26,17 @@ import java.util.*;
 import java.util.concurrent.TimeUnit;
 
 @Service
+@ConditionalOnProperty(name = "weknora.enabled", havingValue = "true")
 public class WeKnoraServiceImpl implements WeKnoraService {
 
     private static final Logger log = LoggerFactory.getLogger(WeKnoraServiceImpl.class);
     private static final MediaType JSON_TYPE = MediaType.parse("application/json; charset=utf-8");
 
     private final OkHttpClient client;
+    private final OkHttpClient searchClient;
     private final WeKnoraConfig config;
     private final OcrService ocrService;
+    private volatile long semanticSearchDisabledUntil;
 
     public WeKnoraServiceImpl(WeKnoraConfig config, OcrService ocrService) {
         this.config = config;
@@ -40,6 +44,12 @@ public class WeKnoraServiceImpl implements WeKnoraService {
         this.client = new OkHttpClient.Builder()
                 .connectTimeout(30, TimeUnit.SECONDS)
                 .readTimeout(120, TimeUnit.SECONDS)
+                .build();
+        int searchTimeoutSeconds = Math.max(1, config.getSearchTimeoutSeconds());
+        this.searchClient = this.client.newBuilder()
+                .connectTimeout(searchTimeoutSeconds, TimeUnit.SECONDS)
+                .readTimeout(searchTimeoutSeconds, TimeUnit.SECONDS)
+                .callTimeout(searchTimeoutSeconds, TimeUnit.SECONDS)
                 .build();
     }
 
@@ -53,71 +63,35 @@ public class WeKnoraServiceImpl implements WeKnoraService {
             List<String> knowledgeBaseIds = request.getKnowledgeBaseIds() == null
                     ? Collections.emptyList()
                     : request.getKnowledgeBaseIds().stream().filter(Objects::nonNull).map(String::trim).filter(s -> !s.isEmpty()).toList();
+            String query = request.getQuery() == null ? "" : request.getQuery().trim();
+            if (knowledgeBaseIds.isEmpty() || query.isEmpty()) {
+                return Result.success(Collections.emptyList());
+            }
 
-            List<Map<String, Object>> candidates = new ArrayList<>();
-            Map<String, Object> base = new LinkedHashMap<>();
-            base.put("query", request.getQuery());
+            Map<String, Object> body = new LinkedHashMap<>();
+            body.put("query", query);
+            body.put("knowledge_base_ids", knowledgeBaseIds);
             if (request.getLimit() != null && request.getLimit() > 0) {
-                base.put("limit", request.getLimit());
+                body.put("limit", request.getLimit());
             }
             if (request.getMinScore() != null) {
-                base.put("min_score", request.getMinScore());
-            }
-
-            Map<String, Object> candidate1 = new LinkedHashMap<>(base);
-            candidate1.put("knowledge_base_ids", knowledgeBaseIds);
-            candidates.add(candidate1);
-
-            if (!knowledgeBaseIds.isEmpty()) {
-                Map<String, Object> candidate2 = new LinkedHashMap<>(base);
-                candidate2.put("knowledge_base_id", knowledgeBaseIds.get(0));
-                candidates.add(candidate2);
-
-                Map<String, Object> candidate3 = new LinkedHashMap<>(base);
-                candidate3.put("knowledgeBaseIds", knowledgeBaseIds);
-                candidates.add(candidate3);
-
-                Map<String, Object> candidate4 = new LinkedHashMap<>(base);
-                candidate4.put("knowledgeBaseId", knowledgeBaseIds.get(0));
-                candidates.add(candidate4);
+                body.put("min_score", request.getMinScore());
             }
 
             JSONObject resp = null;
-            String[] paths = { "/api/v1/knowledge-search", "/api/v1/knowledge/search" };
-            for (String path : paths) {
-                for (Map<String, Object> candidate : candidates) {
-                    JSONObject current = post(path, candidate);
-                    if (current == null) {
-                        continue;
+            if (System.currentTimeMillis() >= semanticSearchDisabledUntil) {
+                resp = postSearch("/api/v1/knowledge-search", body);
+                if (resp != null && isWeKnoraSuccess(resp)) {
+                    Object normalized = normalizeKnowledgeSearchResult(resp.get("data"));
+                    if (hasNonEmptySearchResults(normalized)) {
+                        return Result.success(normalized);
                     }
-                    Object data = current.get("data");
-                    Object items = extractListItems(data);
-                    if (items != null) {
-                        Object normalized = normalizeKnowledgeSearchResult(items);
-                        if (hasNonEmptySearchResults(normalized)) {
-                            return Result.success(normalized);
-                        }
-                    }
-                    if (data instanceof JSONArray || data instanceof Collection<?>) {
-                        Object normalized = normalizeKnowledgeSearchResult(data);
-                        if (hasNonEmptySearchResults(normalized)) {
-                            return Result.success(normalized);
-                        }
-                    }
-                    if (isWeKnoraSuccess(current) && data != null) {
-                        resp = current;
-                    }
-                    items = extractListItems(current);
-                    if (items != null) {
-                        Object normalized = normalizeKnowledgeSearchResult(items);
-                        if (hasNonEmptySearchResults(normalized)) {
-                            return Result.success(normalized);
-                        }
-                    }
+                } else {
+                    disableSemanticSearchTemporarily();
                 }
             }
 
-            Object fallback = searchKnowledgeLocally(knowledgeBaseIds, request.getQuery(), request.getLimit());
+            Object fallback = searchKnowledgeLocally(knowledgeBaseIds, query, request.getLimit());
             if (hasNonEmptySearchResults(fallback)) {
                 return Result.success(fallback);
             }
@@ -134,6 +108,11 @@ public class WeKnoraServiceImpl implements WeKnoraService {
             log.error("search failed", e);
             return Result.error("搜索请求失败: " + e.getMessage());
         }
+    }
+
+    private void disableSemanticSearchTemporarily() {
+        long cooldownMillis = Math.max(5, config.getSearchCooldownSeconds()) * 1000L;
+        semanticSearchDisabledUntil = System.currentTimeMillis() + cooldownMillis;
     }
 
     @Override
@@ -895,9 +874,9 @@ public class WeKnoraServiceImpl implements WeKnoraService {
         if (knowledgeBaseIds == null || knowledgeBaseIds.isEmpty() || query == null || query.isBlank()) {
             return Collections.emptyList();
         }
-        int maxResults = limit != null && limit > 0 ? limit : 12;
-        String needle = query.trim().toLowerCase(Locale.ROOT);
-        List<Map<String, Object>> results = new ArrayList<>();
+        int maxResults = limit != null && limit > 0 ? Math.min(limit, 20) : 8;
+        List<String> terms = buildSearchTerms(query);
+        List<Map<String, Object>> candidates = new ArrayList<>();
         for (String kbId : knowledgeBaseIds) {
             if (kbId == null || kbId.isBlank()) {
                 continue;
@@ -909,48 +888,86 @@ public class WeKnoraServiceImpl implements WeKnoraService {
                 }
                 Object data = resp.get("data");
                 Object items = extractListItems(data);
-                if (!(items instanceof JSONArray array)) {
-                    continue;
-                }
-                for (int i = 0; i < array.size() && results.size() < maxResults; i++) {
-                    JSONObject item = array.getJSONObject(i);
+                List<Object> documents = toPlainList(items != null ? items : data);
+                for (Object document : documents) {
+                    JSONObject item = toJsonObject(document);
+                    if (item == null || isUnavailableKnowledge(item)) {
+                        continue;
+                    }
                     String knowledgeId = firstNonBlank(item.getString("id"), item.getString("knowledge_id"));
-                    if (knowledgeId == null) {
+                    String title = firstNonBlank(item.getString("title"), item.getString("name"), item.getString("file_name"), knowledgeId);
+                    String description = firstNonBlank(item.getString("description"), item.getString("summary"), item.getString("content"));
+                    if (knowledgeId == null || description == null || description.isBlank()) {
                         continue;
                     }
-                    Result chunksResult = tryGetChunks(knowledgeId);
-                    if (!"200".equals(chunksResult.getCode())) {
-                        continue;
-                    }
-                    Object chunkData = chunksResult.getData();
-                    List<Object> chunks = toPlainList(chunkData);
-                    for (Object chunk : chunks) {
-                        String text = extractSearchableText(chunk);
-                        if (text == null || text.isBlank()) {
-                            continue;
-                        }
-                        String lower = text.toLowerCase(Locale.ROOT);
-                        int index = lower.indexOf(needle);
-                        if (index < 0) {
-                            continue;
-                        }
-                        Map<String, Object> match = new LinkedHashMap<>();
-                        match.put("knowledge_id", knowledgeId);
-                        match.put("knowledge_title", firstNonBlank(item.getString("title"), item.getString("name"), item.getString("file_name"), knowledgeId));
-                        match.put("file_name", firstNonBlank(item.getString("file_name"), item.getString("name"), item.getString("title")));
-                        match.put("content", buildSnippet(text, index, needle.length()));
-                        match.put("score", 1.0);
-                        results.add(match);
-                        if (results.size() >= maxResults) {
-                            break;
-                        }
-                    }
+                    double score = calculateSummaryScore(title, description, terms);
+                    Map<String, Object> match = new LinkedHashMap<>();
+                    match.put("knowledge_id", knowledgeId);
+                    match.put("knowledge_base_id", kbId);
+                    match.put("knowledge_title", title);
+                    match.put("file_name", firstNonBlank(item.getString("file_name"), title));
+                    match.put("content", "来源：" + title + "\n摘要：" + truncate(description, 1800));
+                    match.put("score", score);
+                    match.put("retrieval_mode", "document_summary_fallback");
+                    candidates.add(match);
                 }
             } catch (Exception e) {
                 log.warn("local knowledge fallback search failed for kb {}: {}", kbId, e.getMessage());
             }
         }
-        return results;
+        candidates.sort(Comparator.comparingDouble(this::searchScore).reversed());
+        return new ArrayList<>(candidates.subList(0, Math.min(maxResults, candidates.size())));
+    }
+
+    private List<String> buildSearchTerms(String query) {
+        LinkedHashSet<String> terms = new LinkedHashSet<>();
+        String normalized = query.toLowerCase(Locale.ROOT).replaceAll("[^\\p{L}\\p{N}]+", " ").trim();
+        if (normalized.isEmpty()) return Collections.emptyList();
+        for (String token : normalized.split("\\s+")) {
+            if (token.length() >= 2) terms.add(token);
+            if (token.length() >= 4 && token.codePoints().allMatch(this::isCjkCodePoint)) {
+                for (int size = Math.min(4, token.length()); size >= 2; size--) {
+                    for (int i = 0; i + size <= token.length(); i++) {
+                        terms.add(token.substring(i, i + size));
+                    }
+                }
+            }
+        }
+        return new ArrayList<>(terms);
+    }
+
+    private boolean isCjkCodePoint(int codePoint) {
+        Character.UnicodeScript script = Character.UnicodeScript.of(codePoint);
+        return script == Character.UnicodeScript.HAN;
+    }
+
+    private double calculateSummaryScore(String title, String description, List<String> terms) {
+        String titleText = title == null ? "" : title.toLowerCase(Locale.ROOT);
+        String descriptionText = description.toLowerCase(Locale.ROOT);
+        double score = 0.1;
+        for (String term : terms) {
+            double weight = Math.min(4, term.length());
+            if (titleText.contains(term)) score += weight * 2;
+            if (descriptionText.contains(term)) score += weight;
+        }
+        return score;
+    }
+
+    private boolean isUnavailableKnowledge(JSONObject item) {
+        String parseStatus = firstNonBlank(item.getString("parse_status"), item.getString("parseStatus"));
+        String enableStatus = firstNonBlank(item.getString("enable_status"), item.getString("enableStatus"));
+        return (parseStatus != null && (parseStatus.contains("fail") || parseStatus.contains("error")))
+                || (enableStatus != null && (enableStatus.contains("disable") || enableStatus.contains("off")));
+    }
+
+    private String truncate(String text, int maxLength) {
+        if (text == null || text.length() <= maxLength) return text;
+        return text.substring(0, maxLength) + "…";
+    }
+
+    private double searchScore(Map<String, Object> item) {
+        Object value = item.get("score");
+        return value instanceof Number number ? number.doubleValue() : 0;
     }
 
     private String extractSearchableText(Object chunk) {
@@ -1474,6 +1491,28 @@ public class WeKnoraServiceImpl implements WeKnoraService {
             }
         } catch (Exception e) {
             log.warn("POST {} failed: {}", apiPath, e.getMessage());
+            return null;
+        }
+    }
+
+    private JSONObject postSearch(String apiPath, Map<String, Object> bodyMap) {
+        try {
+            String jsonBody = JSON.toJSONString(bodyMap);
+            Request request = new Request.Builder()
+                    .url(config.getBaseUrl() + apiPath)
+                    .header("X-API-Key", config.getApiKey())
+                    .header("Content-Type", "application/json")
+                    .post(RequestBody.create(jsonBody, JSON_TYPE))
+                    .build();
+            try (Response response = searchClient.newCall(request).execute()) {
+                if (!response.isSuccessful() || response.body() == null) {
+                    log.warn("WeKnora semantic search returned HTTP {}", response.code());
+                    return null;
+                }
+                return parseWeKnoraResponse(response.body().string());
+            }
+        } catch (Exception e) {
+            log.warn("WeKnora semantic search unavailable, using document summaries: {}", e.getMessage());
             return null;
         }
     }

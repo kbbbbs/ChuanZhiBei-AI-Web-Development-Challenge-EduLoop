@@ -66,7 +66,7 @@
         </template>
 
         <div v-if="!graphEnabled" class="empty-wrap">
-          <el-empty description="当前知识库未开启图谱抽取" />
+          <el-empty description="当前知识库暂无可用的资料关系视图" />
         </div>
         <div v-else-if="!normalizedNodes.length" class="empty-wrap">
           <el-empty description="当前知识库暂无可展示的图谱节点" />
@@ -110,7 +110,7 @@
         </template>
 
         <div v-if="!graphEnabled" class="empty-wrap">
-          <el-empty description="当前知识库未开启图谱抽取" />
+          <el-empty description="当前知识库暂无可用的资料关系视图" />
         </div>
         <div v-else-if="!normalizedRelations.length" class="empty-wrap">
           <el-empty description="当前知识库暂无可展示的关系" />
@@ -134,7 +134,7 @@
     <el-card v-if="selectedKb && isAlgoBilingual" shadow="never" class="algo-graph-card">
       <template #header>
         <div class="card-header">
-          <span>算法双语知识图谱</span>
+          <span>预设算法概念示例</span>
           <div class="graph-header-tags">
             <el-tag type="primary" effect="light" size="small">中英双语</el-tag>
           </div>

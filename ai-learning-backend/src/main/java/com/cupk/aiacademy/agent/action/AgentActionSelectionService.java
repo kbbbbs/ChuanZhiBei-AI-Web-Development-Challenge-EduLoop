@@ -51,7 +51,7 @@ public class AgentActionSelectionService {
             return Optional.empty();
         }
         try {
-            ChatResponse response = chatModelClient.call(buildPrompt(actions, rawRequest));
+            ChatResponse response = chatModelClient.callPlanning(buildPrompt(actions, rawRequest));
             AgentActionSelectionResult result = parseResult(response, enabledTools);
             if (result.needsClarification() || result.confidence() < MIN_CONFIDENCE || result.toolName().isBlank()) {
                 return Optional.empty();

@@ -266,10 +266,11 @@ import {
 const userStore = useUserStore()
 const route = useRoute()
 const advancedVisible = ref(false)
+const DEFAULT_SEARCH_SOURCE = 'arxiv'
 
 const searchForm = reactive({
   keyword: '',
-  source: 'local',
+  source: DEFAULT_SEARCH_SOURCE,
   sortBy: 'relevance',
   author: '',
   venue: '',
@@ -600,7 +601,7 @@ async function copyCitation(row) {
 
 const handleReset = () => {
   searchForm.keyword = ''
-  searchForm.source = 'local'
+  searchForm.source = DEFAULT_SEARCH_SOURCE
   searchForm.sortBy = 'relevance'
   searchForm.author = ''
   searchForm.venue = ''

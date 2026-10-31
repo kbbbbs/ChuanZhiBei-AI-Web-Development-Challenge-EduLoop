@@ -16,6 +16,7 @@
           <el-select v-model="filter.noticeType" placeholder="通知类型" clearable>
             <el-option label="全部" value="" />
             <el-option label="通用" value="general" />
+            <el-option label="课程" value="course" />
             <el-option label="考试" value="exam" />
             <el-option label="作业" value="homework" />
           </el-select>

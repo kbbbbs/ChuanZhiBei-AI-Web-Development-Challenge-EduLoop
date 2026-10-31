@@ -62,15 +62,21 @@ public class AuthUtils {
     }
 
     public String findRoleCode(Integer userId) {
+        String assigned = findAssignedRoleCode(userId);
+        return assigned == null ? "student" : assigned;
+    }
+
+    /** Strict lookup for authorization that must distinguish an assignment from the legacy default. */
+    public String findAssignedRoleCode(Integer userId) {
         if (userId == null) {
-            return "student";
+            return null;
         }
         UserRole userRole = userRoleMapper.selectOne(new QueryWrapper<UserRole>().eq("user_id", userId));
         if (userRole == null || userRole.getRoleId() == null) {
-            return "student";
+            return null;
         }
         Role role = roleMapper.selectById(userRole.getRoleId());
-        return role == null || role.getRoleCode() == null ? "student" : role.getRoleCode();
+        return role == null ? null : role.getRoleCode();
     }
 
     @Data

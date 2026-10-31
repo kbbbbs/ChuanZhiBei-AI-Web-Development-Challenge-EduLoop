@@ -76,7 +76,7 @@
 
         <div class="msg-bubble" :class="{ 'streaming': msg.streaming, 'error': msg.error }">
           <div class="bubble-content" v-if="displayMessageContent(msg)">
-            <MdPreview :modelValue="proxyLocalUrls(displayMessageContent(msg))" previewTheme="default" />
+            <div class="markdown-body" v-html="renderMarkdown(displayMessageContent(msg))"></div>
           </div>
           <div class="typing-indicator" v-else-if="msg.streaming">
             <span></span><span></span><span></span>
@@ -91,6 +91,11 @@
             </div>
           </div>
           <div class="error-text" v-if="msg.error">{{ msg.errorMessage || '请求失败，请稍后重试或检查后台服务。' }}</div>
+          <div class="tip-text" v-if="msg.streaming">{{ progress || '正在处理…' }}</div>
+          <div class="tip-text" v-if="msg.status === 'cancelled'">已停止生成，回答未完成。</div>
+          <div class="tip-text" v-if="msg.status === 'no_hits'">未找到相关资料，请调整问题或添加资料。</div>
+          <RagCitations :citations="msg.citations || []" />
+          <RagAnswerStatus :status="msg.status" :warning="msg.warning" :mode="msg.mode" :actual-mode="msg.actualMode" :degraded-reason="msg.degradedReason" />
           <div v-if="msg.role === 'assistant' && hasConfirmableAction(msg)" class="action-confirm-panel">
             <div>
               <div class="action-confirm-title">待确认操作</div>
@@ -115,6 +120,7 @@
       />
       <div class="input-actions">
         <span class="tip-text">{{ inputTip }}</span>
+        <el-button v-if="loading" size="small" @click="cancel">停止生成</el-button>
         <el-button
           type="primary"
           class="send-btn"
@@ -242,18 +248,14 @@
 
 <script setup>
 import { ref, reactive, onMounted, nextTick, watch, computed } from 'vue'
-import { useWeKnora } from '@/composables/useWeKnora'
+import { useNativeRag } from '@/composables/useNativeRag'
+import RagCitations from '@/components/knowledge/RagCitations.vue'
+import RagAnswerStatus from '@/components/knowledge/RagAnswerStatus.vue'
+import { renderMarkdown } from '@/utils/markdown'
 import { confirmAgentAction, getAgentPendingAction } from '@/api/agent'
-import { MdPreview } from 'md-editor-v3'
-import 'md-editor-v3/lib/preview.css'
 import { Cpu, User, ChatDotRound, Position, RefreshRight, ArrowDown, ArrowUp } from '@element-plus/icons-vue'
 import { ElMessage } from 'element-plus'
 import { useUserStore } from '@/store/user'
-
-function proxyLocalUrls(text) {
-  if (!text) return ''
-  return text.replace(/local:\/\/(\d+)\//g, '/api/weknora/local-file/$1/')
-}
 
 const props = defineProps({
   inline: {
@@ -289,8 +291,10 @@ const {
   loadKnowledgeBases,
   createNewSession,
   createNewAgentSession,
+  progress,
+  cancel,
   sendMessage
-} = useWeKnora()
+} = useNativeRag()
 
 const currentMode = ref('knowledge')
 const selectedKbId = ref('')
@@ -306,8 +310,8 @@ const inputPlaceholder = computed(() => {
 })
 const inputTip = computed(() => {
   if (!canUseAssistant.value) return '登录后可用'
-  if (isAgentMode.value) return currentAgentSessionId.value ? '本地 Agent 编排服务' : '将自动创建 Agent 会话'
-  return selectedKbId.value ? 'WeKnora 引擎支持' : '请先选择知识库'
+  if (isAgentMode.value) return currentAgentSessionId.value ? '按任务提供协助，写入操作需要确认' : '将自动创建助手对话'
+  return selectedKbId.value ? '根据课程资料回答，可查看原文出处' : '请先选择知识库'
 })
 const actionDialogVisible = ref(false)
 const confirmingAction = ref(false)
@@ -386,6 +390,8 @@ const handleNewSession = async () => {
 }
 
 const handleModeChange = () => {
+  cancel()
+  messages.value = []
   ElMessage.info(`已切换至 ${currentMode.value === 'agent' ? 'Agent 智能体' : '知识库 RAG'} 模式`)
 }
 

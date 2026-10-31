@@ -9,6 +9,7 @@ import com.cupk.aiacademy.agent.core.llm.ChatModelClient;
 import com.cupk.aiacademy.agent.core.llm.ChatModelTimeoutException;
 import com.cupk.aiacademy.agent.core.prompt.AgentPromptAssembler;
 import com.cupk.aiacademy.agent.knowledge.KnowledgeContextProvider;
+import com.cupk.aiacademy.rag.chat.GroundedAnswer;
 import com.cupk.aiacademy.agent.action.AgentActionClarificationDraft;
 import com.cupk.aiacademy.agent.action.AgentPendingAction;
 import com.cupk.aiacademy.agent.action.AgentPendingActionResponse;
@@ -37,7 +38,6 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.ObjectProvider;
-import org.springframework.ai.chat.messages.*;
 import org.springframework.ai.chat.model.ChatResponse;
 import org.springframework.ai.chat.prompt.Prompt;
 import org.springframework.stereotype.Service;
@@ -54,7 +54,6 @@ public class AgentChatService {
      * Agent 聊天服务的基础配置常量：包含默认提示词、默认 Agent、状态值和失败兜底文案。
      */
     private static final Logger log = LoggerFactory.getLogger(AgentChatService.class);
-    private static final String SYSTEM_PROMPT = "你是一个智能教学管理平台助手";
     private static final int DEFAULT_AGENT_ID = 1;
     private static final String DEFAULT_AGENT_CODE = "learning_assistant";
     private static final String NO_AGENT_TOOLS = "[]";
@@ -355,6 +354,8 @@ public class AgentChatService {
         AgentDefinition agent = ensureAgentDefinition(session.getAgentId());
         String content = request.getContent().trim();
         List<AgentMessage> historyMessages = loadMessages(sessionId);
+        // Old grounded replies remain protected even when an Agent has since changed its bindings.
+        historyMessages.forEach(this::readKnowledgeEvidence);
         AgentActionClarificationDraft activeDraft = readActiveClarificationDraft(historyMessages);
         long deadlineNanos = System.nanoTime()
                 + Duration.ofSeconds(chatProperties.getRequestTimeoutSeconds()).toNanos();
@@ -413,10 +414,11 @@ public class AgentChatService {
             return toChatResponse(sessionId, userMessage.getId(), assistantMessage, reply.pendingAction());
         }
 
-        applyProviderModelCompatibility(agent);
 
         // 构造包含系统提示词、知识库/工具上下文和历史消息的模型 Prompt，并先落库用户消息。
-        Prompt prompt = promptAssembler.buildPrompt(agent, historyMessages, content, selectedToolContext);
+        AgentPromptAssembler.PromptEnvelope envelope = promptAssembler.buildContextualPrompt(
+                agent, historyMessages, content, selectedToolContext);
+        Prompt prompt = envelope.prompt();
         AgentMessage userMessage = setMessage(sessionId, "user", content);
         ensureSessionTitle(session, content);
 
@@ -436,7 +438,25 @@ public class AgentChatService {
         }
 
         // 模型成功返回后保存助手消息，刷新会话排序时间并组装响应。
+        var evidence = envelope.retrieval();
+        promptAssembler.requireReadableEvidence(evidence);
+        if ("NO_EVIDENCE".equals(evidence.status()) || "RETRIEVAL_DISABLED".equals(evidence.status()))
+            assistantContent = "当前绑定资料中没有可用于回答的依据。请补充相关资料、调整问题或启用知识检索。";
+        var grounded = evidence.citations().isEmpty() ? null : GroundedAnswer.validate(assistantContent, evidence.citations());
+        if (grounded != null) assistantContent = grounded.answer();
         AgentMessage assistantMessage = setMessage(sessionId, "assistant", assistantContent);
+        if (!"NO_KNOWLEDGE".equals(evidence.status())) {
+            try {
+                var recorded = new KnowledgeContextProvider.Retrieval(evidence.context(),
+                        grounded == null ? List.of() : grounded.citations(), evidence.mode(),
+                        grounded == null ? evidence.status() : grounded.status(), evidence.warning());
+                assistantMessage.setToolName("native_rag");
+                assistantMessage.setToolResult(objectMapper.writeValueAsString(recorded));
+                messageMapper.updateById(assistantMessage);
+            } catch (Exception error) {
+                throw new BusinessException("知识库回答来源记录失败，请重试");
+            }
+        }
         touchSession(sessionId);
 
         return toChatResponse(sessionId, userMessage.getId(), assistantMessage);
@@ -464,31 +484,41 @@ public class AgentChatService {
     }
 
     /**
-     * 单轮无会话聊天入口：只使用默认系统提示词和当前用户消息，不保存历史记录。
+     * 兼容旧调用方，默认使用主 Agent 完成单轮问答。
      */
     public String chatOnce(String content) {
+        return chatOnce(DEFAULT_AGENT_ID, content);
+    }
+
+    /**
+     * 单轮无会话聊天入口：使用指定 Agent 的提示词、模型参数和 RAG 配置，但不保存历史记录。
+     */
+    public String chatOnce(Integer agentId, String content) {
         if (isBlank(content)) {
             throw new BusinessException("消息内容不能为空");
         }
 
-        // 构建最小 Prompt，适合不需要会话、知识库和工具上下文的轻量调用。
-        List<Message> messages = List.of(
-                new SystemMessage(SYSTEM_PROMPT + "\n\n" + AgentPromptAssembler.CONCISE_RESPONSE_RULES),
-                new UserMessage(content.trim())
-        );
+        AgentDefinition agent = ensureAgentDefinition(agentId == null ? DEFAULT_AGENT_ID : agentId);
+        var envelope = promptAssembler.buildContextualPrompt(agent, List.of(), content.trim(), "");
+        Prompt prompt = envelope.prompt();
+        long deadlineNanos = System.nanoTime()
+                + Duration.ofSeconds(chatProperties.getRequestTimeoutSeconds()).toNanos();
 
-        // 直接同步调用模型，并把空回复和调用异常统一转换为 AgentModelCallException。
         ChatResponse chatResponse;
         try {
-            chatResponse = chatModelClient.call(new Prompt(messages));
+            chatResponse = chatModelClient.call(prompt, remainingTimeout(deadlineNanos));
         } catch (Exception e) {
             throw modelFailure(null, null, null, e);
         }
-        String assistantContent = assistantContent(chatResponse);
+        String assistantContent = guardUnsupportedOperationClaim(assistantContent(chatResponse));
         if (isBlank(assistantContent)) {
             throw emptyModelResponseFailure(null, null, null);
         }
-        return assistantContent;
+        promptAssembler.requireReadableEvidence(envelope.retrieval());
+        if ("NO_EVIDENCE".equals(envelope.retrieval().status()) || "RETRIEVAL_DISABLED".equals(envelope.retrieval().status()))
+            return "当前绑定资料中没有可用于回答的依据。请补充相关资料、调整问题或启用知识检索。";
+        return envelope.retrieval().citations().isEmpty() ? assistantContent
+                : GroundedAnswer.validate(assistantContent, envelope.retrieval().citations()).answer();
     }
 
     /**
@@ -545,6 +575,11 @@ public class AgentChatService {
         response.setContent(assistantMessage.getContent());
         response.setPendingAction(pendingAction);
         response.setCreateTime(assistantMessage.getCreateTime());
+        var evidence = readKnowledgeEvidence(assistantMessage);
+        response.setCitations(evidence.citations());
+        response.setRetrievalMode(evidence.mode());
+        response.setKnowledgeStatus(evidence.status());
+        response.setKnowledgeWarning(evidence.warning());
         return response;
     }
 
@@ -659,27 +694,6 @@ public class AgentChatService {
     private boolean isDefaultAgent(AgentDefinition agent) {
         return Integer.valueOf(DEFAULT_AGENT_ID).equals(agent.getId())
                 || DEFAULT_AGENT_CODE.equals(agent.getCode());
-    }
-
-    private void applyProviderModelCompatibility(AgentDefinition agent) {
-        if (agent == null
-                || !isDeepSeekProvider()
-                || isBlank(agent.getModel())
-                || isDeepSeekModel(agent.getModel())) {
-            return;
-        }
-        log.warn("Agent model {} is incompatible with provider deepseek, fallback to configured model {}",
-                agent.getModel(),
-                chatModelClient.configuredModel());
-        agent.setModel(null);
-    }
-
-    private boolean isDeepSeekProvider() {
-        return "deepseek".equalsIgnoreCase(chatModelClient.provider());
-    }
-
-    private boolean isDeepSeekModel(String model) {
-        return model != null && model.trim().toLowerCase(Locale.ROOT).startsWith("deepseek-");
     }
 
     /**
@@ -813,7 +827,27 @@ public class AgentChatService {
                 : message.getContent());
         response.setPendingAction(pendingAction);
         response.setCreateTime(message.getCreateTime());
+        var evidence = readKnowledgeEvidence(message);
+        response.setCitations(evidence.citations());
+        response.setRetrievalMode(evidence.mode());
+        response.setKnowledgeStatus(evidence.status());
+        response.setKnowledgeWarning(evidence.warning());
         return response;
+    }
+
+    private KnowledgeContextProvider.Retrieval readKnowledgeEvidence(AgentMessage message) {
+        if (message == null || !"native_rag".equals(message.getToolName()) || isBlank(message.getToolResult())) {
+            return KnowledgeContextProvider.Retrieval.empty();
+        }
+        KnowledgeContextProvider.Retrieval evidence;
+        try {
+            evidence = objectMapper.readValue(message.getToolResult(), KnowledgeContextProvider.Retrieval.class);
+        } catch (Exception error) {
+            return new KnowledgeContextProvider.Retrieval("", List.of(), "unknown", "EVIDENCE_UNAVAILABLE",
+                    "历史来源记录无法读取");
+        }
+        promptAssembler.requireReadableEvidence(evidence);
+        return evidence;
     }
 
     private boolean isPendingActionMessage(AgentMessage message) {

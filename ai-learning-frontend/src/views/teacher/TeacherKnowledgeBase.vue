@@ -1,203 +1,9 @@
 <template>
   <div class="teacher-kb-page">
     <div class="page-header teacher-page-header">
-      <div>
-        <h2>知识库管理</h2>
-        <p>集中管理课程知识库、课件文件与图谱，并在右侧直接使用 AI 助手进行问答和出题。</p>
-      </div>
-      <div class="header-actions">
-        <el-button type="primary" @click="openCreateDialog">新建知识库</el-button>
-      </div>
+      <div><h2>知识库管理</h2><p>整理教学资料，明确共享范围，查看原文出处并进行问答与出题。</p></div>
     </div>
-
-    <div class="teacher-kb-layout">
-      <div class="kb-left">
-        <section class="panel kb-list-panel" :class="{ collapsed: kbListCollapsed }">
-          <div class="panel-title">
-            <div>
-              <span>知识库列表</span>
-              <span class="panel-sub">按课程整理你的教学资料</span>
-            </div>
-            <div class="panel-title-right">
-              <el-tag size="small" effect="plain">{{ filteredKbs.length }} 个</el-tag>
-              <el-button circle size="small" class="collapse-toggle" @click="kbListCollapsed = !kbListCollapsed">
-                <el-icon><ArrowDown v-if="kbListCollapsed" /><ArrowUp v-else /></el-icon>
-              </el-button>
-            </div>
-          </div>
-          <div class="kb-search" v-show="!kbListCollapsed">
-            <el-input v-model="kbSearch" placeholder="搜索知识库名称或描述" clearable />
-            <el-button @click="resetKbSearch">重置</el-button>
-          </div>
-          <div class="panel-body scroll-y" v-loading="kbLoading" v-show="!kbListCollapsed">
-            <el-empty v-if="filteredKbs.length === 0 && !kbLoading" :description="kbs.length === 0 ? '暂无知识库' : '未找到知识库'">
-              <el-button type="primary" @click="openCreateDialog">新建知识库</el-button>
-            </el-empty>
-            <div v-for="kb in filteredKbs" :key="kb.id"
-              :class="['kb-item', { active: selectedKb?.id === kb.id }]"
-              @click="selectKb(kb)">
-              <div class="kb-item-left">
-                <span class="kb-name">{{ kb.name }}</span>
-                <span class="kb-desc">{{ kb.description || '暂无知识库描述' }}</span>
-              </div>
-              <el-tag size="small" effect="plain">{{ kb.knowledge_count || 0 }} 文档</el-tag>
-            </div>
-          </div>
-        </section>
-
-        <section class="panel history-panel">
-          <div class="panel-title">
-            <div>
-              <span>历史对话</span>
-              <span class="panel-sub">查看和继续之前的会话</span>
-            </div>
-            <div class="panel-title-right">
-              <el-tag size="small" effect="plain">{{ sessions.length }} 个</el-tag>
-              <el-button circle size="small" class="collapse-toggle" @click="historyCollapsed = !historyCollapsed">
-                <el-icon><ArrowDown v-if="historyCollapsed" /><ArrowUp v-else /></el-icon>
-              </el-button>
-            </div>
-          </div>
-          <div class="panel-body scroll-y" v-loading="sessionsLoading" v-show="!historyCollapsed">
-            <el-empty v-if="sessions.length === 0 && !sessionsLoading" description="暂无历史对话">
-              <el-button type="primary" @click="handleNewChat">开始新对话</el-button>
-            </el-empty>
-            <div v-for="s in sessions" :key="s.id"
-              :class="['session-item', { active: activeSessionId === s.id }]"
-              @click="switchSession(s)">
-              <div class="session-item-left">
-                <span class="session-title">{{ s.title || '未命名会话' }}</span>
-                <span class="session-meta">{{ formatSessionTime(s.created_at || s.updated_at) }}</span>
-              </div>
-              <el-button size="small" type="danger" :icon="Delete" circle @click.stop="handleDeleteSession(s)" />
-            </div>
-          </div>
-        </section>
-
-        <section class="panel" v-if="selectedKb">
-          <div class="panel-title panel-title-stack">
-            <div>
-              <span>{{ selectedKb.name }}</span>
-              <span class="panel-sub">{{ selectedKb.description || '可在此上传文件、查看图谱并继续出题。' }}</span>
-            </div>
-            <el-tag type="primary" effect="light">{{ selectedKb.knowledge_count || files.length || 0 }} 份资料</el-tag>
-          </div>
-
-          <div class="kb-summary-actions">
-            <div class="action-group primary-actions">
-              <el-upload :auto-upload="false" :limit="1" accept=".pdf,.txt,.md,.doc,.docx"
-                :on-change="e => (uploadFile = e.raw)" :show-file-list="false">
-                <el-button type="primary">上传文件</el-button>
-              </el-upload>
-              <el-button type="success" @click="openGenerateDialog">根据知识库出题</el-button>
-            </div>
-            <div class="action-group secondary-actions">
-              <el-button @click="openEditDialog(selectedKb)">编辑</el-button>
-              <el-button @click="openGraph">知识图谱</el-button>
-              <el-button type="danger" plain @click="handleDeleteKb(selectedKb)">删除KB</el-button>
-            </div>
-          </div>
-
-          <div class="upload-bar" v-if="uploadFile">
-            <div class="upload-meta">
-              <el-tag closable @close="uploadFile=null">{{ uploadFile.name }}</el-tag>
-              <span>文件已选择，确认后将上传到当前知识库。</span>
-            </div>
-            <el-button type="success" size="small" :loading="uploading" @click="doUpload">确认上传</el-button>
-          </div>
-
-          <div class="section-caption">
-            <span>文件列表</span>
-            <div class="section-caption-right">
-              <span>{{ files.length }} 份</span>
-              <el-button circle size="small" class="collapse-toggle" @click="filesCollapsed = !filesCollapsed">
-                <el-icon><ArrowDown v-if="filesCollapsed" /><ArrowUp v-else /></el-icon>
-              </el-button>
-            </div>
-          </div>
-          <div class="panel-body scroll-y" v-loading="filesLoading" v-show="!filesCollapsed">
-            <el-empty v-if="files.length === 0 && !filesLoading" description="暂无文件" />
-            <div v-for="f in files" :key="f.id" class="file-item">
-              <div class="file-main">
-                <div class="file-title-row">
-                  <span class="file-name">{{ f.title || f.file_name || f.id }}</span>
-                  <el-tag size="small" :type="parseStatusTag(f.parseStatus)" effect="light">{{ parseStatusLabel(f.parseStatus) }}</el-tag>
-                </div>
-                <span class="file-meta">{{ f.file_type || f.type || '未知类型' }} · {{ formatSize(f.file_size) }}</span>
-                <div v-if="normalizeParseStatus(f.parseStatus) === 'parsing'" class="file-progress-row">
-                  <el-progress :percentage="Number(f.parseProgress || 0)" :stroke-width="6" />
-                </div>
-                <div v-else-if="normalizeParseStatus(f.parseStatus) === 'failed' && f.errorMessage" class="file-error">{{ f.errorMessage }}</div>
-              </div>
-              <el-button size="small" type="danger" :icon="Delete" circle @click.stop="handleDeleteFile(f)" />
-            </div>
-          </div>
-        </section>
-
-        <section class="panel graph-panel" v-if="selectedKb">
-          <div class="panel-title">
-            <div>
-              <span>{{ selectedKb.name === '算法双语' ? '算法双语知识图谱' : '知识图谱预览' }}</span>
-              <span class="panel-sub">{{ selectedKb.name === '算法双语' ? '算法核心概念，中英双语切换展示' : '快速预览当前知识库的图谱结构' }}</span>
-            </div>
-            <div class="panel-title-right">
-              <el-tag v-if="selectedKb.name === '算法双语'" size="small" type="primary" effect="plain">中英双语</el-tag>
-              <el-button v-if="selectedKb.name !== '算法双语'" size="small" type="primary" link @click="openGraph">查看完整图谱</el-button>
-            </div>
-          </div>
-          <div class="panel-body">
-            <KnowledgeGraphPreview v-if="selectedKb.name !== '算法双语'" :kb-id="selectedKb.id" :refresh-key="graphRefreshKey" />
-            <AlgorithmBilingualGraph v-else />
-          </div>
-        </section>
-      </div>
-
-      <div class="kb-right">
-        <div class="panel chat-panel">
-          <AiChatWidget
-            :inline="true"
-            :key="kbs.length + (selectedKb?.id || '')"
-            :knowledge-base-id="selectedKb?.id || ''"
-            :hide-kb-selector="Boolean(selectedKb?.id)"
-            :collapsible="true"
-            :collapsed="chatCollapsed"
-            @toggle-collapse="chatCollapsed = !chatCollapsed"
-          />
-        </div>
-      </div>
-    </div>
-
-    <el-dialog v-model="editVisible" title="编辑知识库" width="500px">
-      <el-form :model="editForm" ref="editRef" label-width="80px" :rules="editRules">
-        <el-form-item label="名称" prop="name">
-          <el-input v-model="editForm.name" placeholder="知识库名称" maxlength="50" />
-        </el-form-item>
-        <el-form-item label="描述">
-          <el-input v-model="editForm.description" type="textarea" :rows="3" placeholder="简要描述" maxlength="200" />
-        </el-form-item>
-      </el-form>
-      <template #footer>
-        <el-button @click="editVisible = false">取消</el-button>
-        <el-button type="primary" :loading="saving" @click="doEdit">保存</el-button>
-      </template>
-    </el-dialog>
-
-    <!-- Create KB Dialog -->
-    <el-dialog v-model="createVisible" title="新建知识库" width="500px">
-      <el-form :model="createForm" :rules="createRules" ref="createRef" label-width="80px">
-        <el-form-item label="名称" prop="name">
-          <el-input v-model="createForm.name" placeholder="知识库名称" maxlength="50" />
-        </el-form-item>
-        <el-form-item label="描述">
-          <el-input v-model="createForm.description" type="textarea" :rows="3" placeholder="简要描述（可选）" maxlength="200" />
-        </el-form-item>
-      </el-form>
-      <template #footer>
-        <el-button @click="createVisible = false">取消</el-button>
-        <el-button type="primary" :loading="creating" @click="doCreate">确定</el-button>
-      </template>
-    </el-dialog>
-
+    <NativeKnowledgeWorkspace manage @select="selectKb" @generate="openGenerateDialog" />
     <!-- Generate Questions from Knowledge Base Dialog -->
     <el-dialog v-model="genVisible" title="根据知识库出题" width="900px" :close-on-click-modal="false" destroy-on-close>
       <el-steps :active="genStep - 1" finish-status="success" align-center class="gen-steps">
@@ -361,7 +167,7 @@ import { ref, reactive, computed, onMounted, onBeforeUnmount } from 'vue'
 import { useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { Delete, ArrowDown, ArrowUp } from '@element-plus/icons-vue'
-import AiChatWidget from '@/components/AiChatWidget.vue'
+import NativeKnowledgeWorkspace from '@/components/knowledge/NativeKnowledgeWorkspace.vue'
 import KnowledgeGraphPreview from '@/components/knowledge/KnowledgeGraphPreview.vue'
 import AlgorithmBilingualGraph from '@/components/knowledge/AlgorithmBilingualGraph.vue'
 import * as kbApi from '@/api/knowledgeBase'
@@ -369,7 +175,7 @@ import { generateQuestionsFromKnowledgeBase, batchCreateQuestions } from '@/api/
 import { getCourses } from '@/utils/course'
 import { currentUserId, scopedTeacherParams, getRecords } from '@/utils/apiHelpers'
 import { useUserStore } from '@/store/user'
-import { useWeKnora } from '@/composables/useWeKnora'
+import { useNativeRag } from '@/composables/useNativeRag'
 
 function unwrapData(data) {
   while (data && typeof data === 'object' && !Array.isArray(data) && data.data !== undefined)
@@ -397,7 +203,7 @@ const graphRefreshKey = ref(0)
 const statusPollTimer = ref(null)
 
 // 历史对话
-const { sessions, loadSessions, removeSession } = useWeKnora()
+const { sessions, loadSessions, removeSession } = useNativeRag()
 const sessionsLoading = ref(false)
 const activeSessionId = ref(null)
 
@@ -489,7 +295,7 @@ function selectKb(kb) {
   stopStatusPolling()
   selectedKb.value = kb
   uploadFile.value = null
-  loadFiles()
+  if (kb) loadFiles()
 }
 
 async function loadFiles() {
@@ -624,7 +430,7 @@ const TYPE_TAG = {
   FILL_BLANK: 'info', SHORT_ANSWER: ''
 }
 
-const canGenerate = computed(() => genForm.courseId && genForm.count > 0 && genForm.types.length > 0)
+const canGenerate = computed(() => selectedKb.value?.id && genForm.courseId && genForm.count > 0 && genForm.types.length > 0)
 
 async function openGenerateDialog() {
   genStep.value = 1
@@ -663,13 +469,19 @@ async function startGenerate() {
     })
     if (res.code === '200' && res.data) {
       generatedQuestions.value = Array.isArray(res.data) ? res.data : (res.data?.items || res.data?.list || [])
+      if (!generatedQuestions.value.length) {
+        ElMessage.warning('知识库内容不足，未生成可用题目')
+        genStep.value = 1
+        return
+      }
       genStep.value = 3
     } else {
       ElMessage.error(res.msg || '生成题目失败')
       genStep.value = 1
     }
   } catch (e) {
-    ElMessage.error('生成题目失败，请重试')
+    if (e?.code === 'ECONNABORTED') ElMessage.error('生成时间较长，请减少题目数量后重试')
+    else ElMessage.error(e?.response?.data?.message || e?.response?.data?.msg || '生成题目失败，请重试')
     genStep.value = 1
   }
 }
@@ -801,7 +613,7 @@ function handleNewChat() {
   activeSessionId.value = null
 }
 
-onMounted(() => { loadKBs(); loadHistorySessions() })
+// Knowledge workspace owns document and conversation loading.
 onBeforeUnmount(stopStatusPolling)
 </script>
 

@@ -17,6 +17,7 @@ public class AgentModelController {
 
     @GetMapping("/health")
     public Result health() {
+        com.cupk.aiacademy.model.RuntimeModelController.requireAdmin();
         return Result.success(agentModelHealthService.check());
     }
 }

@@ -4,6 +4,7 @@ import com.cupk.aiacademy.agent.action.AgentActionController;
 import com.cupk.aiacademy.agent.core.exception.AgentModelCallException;
 import com.cupk.aiacademy.agent.definition.controller.AgentDefinitionController;
 import com.cupk.aiacademy.common.BusinessException;
+import com.cupk.aiacademy.common.ForbiddenException;
 import com.cupk.aiacademy.common.Result;
 import jakarta.validation.ConstraintViolationException;
 import org.slf4j.Logger;
@@ -79,6 +80,11 @@ public class AgentExceptionHandler {
     @ExceptionHandler(BusinessException.class)
     public ResponseEntity<Result> handleBusiness(BusinessException e) {
         return error(HttpStatus.BAD_REQUEST, "400", e.getMessage());
+    }
+
+    @ExceptionHandler(ForbiddenException.class)
+    public ResponseEntity<Result> handleForbidden(ForbiddenException e) {
+        return error(HttpStatus.FORBIDDEN, "403", e.getMessage());
     }
 
     /**

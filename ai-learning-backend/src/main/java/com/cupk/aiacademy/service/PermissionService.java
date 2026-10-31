@@ -51,6 +51,39 @@ public class PermissionService {
         return user;
     }
 
+    /** Re-resolve a persisted actor for background work; a numeric identifier is not a role grant. */
+    public AuthUtils.LoginUser resolveActiveUser(Integer userId) {
+        if (userId == null || userId <= 0) throw new ForbiddenException("用户身份无效");
+        User user = userMapper.selectById(userId);
+        if (user == null || !Integer.valueOf(1).equals(user.getStatus()))
+            throw new ForbiddenException("用户不存在或已停用");
+        String role = authUtils.findAssignedRoleCode(userId);
+        if (!List.of("teacher", "student", "admin").contains(role == null ? "" : role))
+            throw new ForbiddenException("用户未分配有效角色");
+        var actor = new AuthUtils.LoginUser();
+        actor.setUserId(userId);actor.setUsername(user.getUsername());actor.setRoleCode(role);
+        return actor;
+    }
+
+    /** Course directory visibility and administrative maintenance are not private-material rights. */
+    public boolean canReadCourseMaterials(AuthUtils.LoginUser actor, Integer courseId) {
+        if (actor == null || courseId == null || courseId <= 0) return false;
+        AuthUtils.LoginUser active;
+        try { active = resolveActiveUser(actor.getUserId()); }
+        catch (ForbiddenException denied) { return false; }
+        if (!Objects.equals(active.getRoleCode(), actor.getRoleCode())) return false;
+        Course course = courseMapper.selectById(courseId);
+        if (course == null) return false;
+        if ("teacher".equals(active.getRoleCode())) return Objects.equals(course.getTeacherId(), active.getUserId());
+        if (!"student".equals(active.getRoleCode()) || !Integer.valueOf(1).equals(course.getStatus())) return false;
+        List<Integer> classIds = studentClassIds(active.getUserId());
+        if (classIds.isEmpty()) return false;
+        QueryWrapper<TeachingClass> query = new QueryWrapper<>();
+        query.in("id", classIds).eq("course_id", courseId).eq("status", 1);
+        return classMapper.selectList(query).stream().anyMatch(teachingClass ->
+                Objects.equals(teachingClass.getCourseId(), courseId) && Integer.valueOf(1).equals(teachingClass.getStatus()));
+    }
+
     public boolean isAdmin() {
         return authUtils.isAdmin(currentUser());
     }

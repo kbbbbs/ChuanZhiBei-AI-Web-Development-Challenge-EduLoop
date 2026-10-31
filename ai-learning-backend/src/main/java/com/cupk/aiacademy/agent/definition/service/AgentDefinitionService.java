@@ -6,7 +6,7 @@ import com.cupk.aiacademy.common.Result;
 import com.cupk.aiacademy.dto.AgentCreateRequest;
 import com.cupk.aiacademy.mapper.AgentDefinitionMapper;
 import com.cupk.aiacademy.pojo.AgentDefinition;
-import com.cupk.aiacademy.weknora.service.WeKnoraService;
+import com.cupk.aiacademy.rag.NativeRagService;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -19,9 +19,12 @@ import org.springframework.web.multipart.MultipartFile;
 import java.io.IOException;
 import java.time.LocalDateTime;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Set;
+import java.util.UUID;
 
 /**
  * Agent 定义管理服务。
@@ -35,14 +38,14 @@ public class AgentDefinitionService {
 
     private final AgentDefinitionMapper agentDefinitionMapper;
     private final ObjectMapper objectMapper;
-    private final WeKnoraService weKnoraService;
+    private final NativeRagService knowledgeService;
 
     public AgentDefinitionService(AgentDefinitionMapper agentDefinitionMapper,
                                    ObjectMapper objectMapper,
-                                   WeKnoraService weKnoraService) {
+                                   NativeRagService knowledgeService) {
         this.agentDefinitionMapper = agentDefinitionMapper;
         this.objectMapper = objectMapper;
-        this.weKnoraService = weKnoraService;
+        this.knowledgeService = knowledgeService;
     }
 
     @Transactional(readOnly = true)
@@ -104,18 +107,15 @@ public class AgentDefinitionService {
     @Transactional
     public Map<String, Object> uploadMarkdownDocument(Integer agentId, String knowledgeBaseId, MultipartFile file) {
         AgentDefinition agent = ensureDefinition(agentId);
-        String kbId = trimToNull(knowledgeBaseId);
-        if (kbId == null) {
-            throw new BusinessException("knowledgeBaseId 不能为空");
-        }
+        String kbId = normalizeKnowledgeBaseId(knowledgeBaseId);
         String fileName = validateMarkdownFile(file);
-        if (weKnoraService == null) {
+        if (knowledgeService == null) {
             throw new BusinessException("知识库服务不可用");
         }
 
         Result uploadResult;
         try {
-            uploadResult = weKnoraService.uploadFile(kbId, file.getBytes(), fileName);
+            uploadResult = knowledgeService.uploadFile(kbId, file.getBytes(), fileName);
         } catch (IOException e) {
             throw new BusinessException("Markdown 文档读取失败");
         }
@@ -150,7 +150,7 @@ public class AgentDefinitionService {
         if (request.getStatus() != null) {
             normalizeStatus(request.getStatus());
         }
-        normalizeJsonArrayField(request.getKnowledgeBaseIds(), "knowledgeBaseIds");
+        normalizeKnowledgeBaseIds(request.getKnowledgeBaseIds());
         normalizeJsonArrayField(request.getEnabledTools(), "enabledTools");
     }
 
@@ -161,7 +161,7 @@ public class AgentDefinitionService {
         agent.setSystemPrompt(trimToNull(request.getSystemPrompt()));
         agent.setModel(trimToNull(request.getModel()));
         agent.setTemperature(request.getTemperature());
-        agent.setKnowledgeBaseIds(normalizeJsonArrayField(request.getKnowledgeBaseIds(), "knowledgeBaseIds"));
+        agent.setKnowledgeBaseIds(normalizeKnowledgeBaseIds(request.getKnowledgeBaseIds()));
         agent.setEnabledTools(normalizeJsonArrayField(request.getEnabledTools(), "enabledTools"));
         agent.setStatus(request.getStatus() == null ? ACTIVE_STATUS : normalizeStatus(request.getStatus()));
     }
@@ -179,6 +179,53 @@ public class AgentDefinitionService {
             return objectMapper.writeValueAsString(jsonNode);
         } catch (JsonProcessingException e) {
             throw new BusinessException(fieldName + " 必须是 JSON 数组");
+        }
+    }
+
+    private String normalizeKnowledgeBaseIds(String value) {
+        String trimmed = trimToNull(value);
+        if (trimmed == null) {
+            return null;
+        }
+        try {
+            JsonNode jsonNode = objectMapper.readTree(trimmed);
+            if (!jsonNode.isArray()) {
+                throw new BusinessException("knowledgeBaseIds 必须是本项目知识库 UUID 字符串数组");
+            }
+
+            ArrayNode normalized = objectMapper.createArrayNode();
+            Set<String> uniqueIds = new LinkedHashSet<>();
+            for (JsonNode item : jsonNode) {
+                if (!item.isTextual()) {
+                    throw new BusinessException("knowledgeBaseIds 必须是本项目知识库 UUID 字符串数组");
+                }
+                String id = normalizeKnowledgeBaseId(item.asText());
+                if (uniqueIds.add(id)) {
+                    normalized.add(id);
+                }
+            }
+            if (!uniqueIds.isEmpty() && knowledgeService != null) {
+                knowledgeService.requireReadableBaseIds(List.copyOf(uniqueIds));
+            }
+            return normalized.isEmpty() ? null : objectMapper.writeValueAsString(normalized);
+        } catch (JsonProcessingException e) {
+            throw new BusinessException("knowledgeBaseIds 必须是本项目知识库 UUID 字符串数组");
+        }
+    }
+
+    private String normalizeKnowledgeBaseId(String value) {
+        String id = trimToNull(value);
+        if (id == null) {
+            throw new BusinessException("knowledgeBaseId 不能为空");
+        }
+        try {
+            String normalized = UUID.fromString(id).toString();
+            if (!normalized.equalsIgnoreCase(id)) {
+                throw new IllegalArgumentException("UUID is not canonical");
+            }
+            return normalized;
+        } catch (IllegalArgumentException e) {
+            throw new BusinessException("knowledgeBaseId 必须是有效的本项目知识库 UUID");
         }
     }
 

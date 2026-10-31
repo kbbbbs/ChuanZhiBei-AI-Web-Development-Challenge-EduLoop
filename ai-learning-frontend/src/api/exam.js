@@ -126,7 +126,7 @@ export const extractQuestions = (formData) => {
 }
 
 export const generateQuestionsFromKnowledgeBase = (data) => {
-  return request.post('/api/questions/generate-from-kb', data)
+  return request.post('/api/questions/generate-from-kb', data, { timeout: 210000 })
 }
 
 export const batchCreateQuestions = (data) => {

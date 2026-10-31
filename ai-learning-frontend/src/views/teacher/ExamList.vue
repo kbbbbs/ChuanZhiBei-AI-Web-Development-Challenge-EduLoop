@@ -82,17 +82,17 @@
           <div class="wizard-steps">
             <el-steps direction="vertical" :active="examStep" finish-status="success">
               <el-step title="发布对象" description="试卷与教学班" />
-              <el-step title="考试设置" description="时间与说明" />
+              <el-step :title="`${assessmentLabel}设置`" description="时间与说明" />
               <el-step title="确认发布" description="检查后提交" />
             </el-steps>
           </div>
 
           <div class="wizard-content">
             <template v-if="examStep === 0">
-              <el-form-item label="考试名称" prop="title">
+              <el-form-item :label="`${assessmentLabel}名称`" prop="title">
                 <el-input v-model="form.title" />
               </el-form-item>
-              <el-form-item label="试卷" prop="paperId">
+              <el-form-item :label="isHomework ? '作业题卷' : '试卷'" prop="paperId">
                 <el-select v-model="form.paperId" placeholder="请选择试卷">
                   <el-option v-for="paper in papers" :key="paper.id" :label="paper.title" :value="paper.id" />
                 </el-select>
@@ -105,14 +105,23 @@
             </template>
 
             <template v-else-if="examStep === 1">
-              <el-form-item label="考试时长(分)" prop="durationMinutes">
+              <el-form-item :label="isHomework ? '作答限时(分)' : '考试时长(分)'" prop="durationMinutes">
                 <el-input-number v-model="form.durationMinutes" :min="1" />
               </el-form-item>
-              <el-form-item label="开始时间" prop="startTime">
-                <el-date-picker v-model="form.startTime" type="datetime" placeholder="选择开始时间" />
+              <el-form-item :label="isHomework ? '开放时间' : '开始时间'" prop="startTime">
+                <el-date-picker v-model="form.startTime" type="datetime" :placeholder="isHomework ? '选择开放时间' : '选择开始时间'" />
               </el-form-item>
-              <el-form-item label="考试说明">
+              <el-form-item v-if="isHomework" label="截止时间" prop="endTime">
+                <el-date-picker v-model="form.endTime" type="datetime" placeholder="选择截止时间" />
+              </el-form-item>
+              <el-form-item :label="`${assessmentLabel}说明`">
                 <el-input v-model="form.description" type="textarea" :rows="3" />
+              </el-form-item>
+              <el-form-item v-if="!isHomework" label="发布通知">
+                <div class="notice-option">
+                  <el-checkbox v-model="form.publishNotice">同时向教学班发布考试通知</el-checkbox>
+                  <span>通知将包含考试名称、开始时间、结束时间和作答时长。</span>
+                </div>
               </el-form-item>
               <template v-if="!isHomework">
                 <el-form-item label="切屏上限" prop="maxScreenSwitches">
@@ -124,22 +133,23 @@
                 </el-form-item>
               </template>
               <el-form-item label="状态">
-                <el-text>到达开始时间后自动开始</el-text>
+                <el-text>到达{{ isHomework ? '开放' : '开始' }}时间后自动开始</el-text>
               </el-form-item>
             </template>
 
             <template v-else>
               <el-descriptions :column="2" border>
-                <el-descriptions-item label="考试名称">{{ form.title || '-' }}</el-descriptions-item>
-                <el-descriptions-item label="试卷">{{ selectedPaperTitle }}</el-descriptions-item>
+                <el-descriptions-item :label="`${assessmentLabel}名称`">{{ form.title || '-' }}</el-descriptions-item>
+                <el-descriptions-item :label="isHomework ? '作业题卷' : '试卷'">{{ selectedPaperTitle }}</el-descriptions-item>
                 <el-descriptions-item label="教学班">{{ selectedClassName }}</el-descriptions-item>
-                <el-descriptions-item label="时长">{{ form.durationMinutes }} 分钟</el-descriptions-item>
-                <el-descriptions-item label="开始时间">{{ form.startTime ? new Date(form.startTime).toLocaleString() : '-' }}</el-descriptions-item>
-                <el-descriptions-item label="结束时间">{{ formEndTime ? formEndTime.toLocaleString() : '-' }}</el-descriptions-item>
+                <el-descriptions-item :label="isHomework ? '作答限时' : '考试时长'">{{ form.durationMinutes }} 分钟</el-descriptions-item>
+                <el-descriptions-item :label="isHomework ? '开放时间' : '开始时间'">{{ form.startTime ? new Date(form.startTime).toLocaleString() : '-' }}</el-descriptions-item>
+                <el-descriptions-item :label="isHomework ? '截止时间' : '结束时间'">{{ formEndTime ? formEndTime.toLocaleString() : '-' }}</el-descriptions-item>
                 <el-descriptions-item v-if="!isHomework" label="切屏上限">{{ form.maxScreenSwitches }} 次</el-descriptions-item>
                 <el-descriptions-item v-if="!isHomework" label="剪贴板">{{ form.disableClipboard ? '禁用' : '允许' }}</el-descriptions-item>
-                <el-descriptions-item label="状态">到达开始时间后自动开始</el-descriptions-item>
-                <el-descriptions-item label="考试说明">{{ form.description || '-' }}</el-descriptions-item>
+                <el-descriptions-item label="状态">到达{{ isHomework ? '开放' : '开始' }}时间后自动开始</el-descriptions-item>
+                <el-descriptions-item v-if="!isHomework" label="同步通知">{{ form.publishNotice ? '是' : '否' }}</el-descriptions-item>
+                <el-descriptions-item :label="`${assessmentLabel}说明`">{{ form.description || '-' }}</el-descriptions-item>
               </el-descriptions>
             </template>
           </div>
@@ -205,10 +215,12 @@ const form = reactive({
   title: '',
   description: '',
   startTime: null,
+  endTime: null,
   durationMinutes: 60,
   maxScreenSwitches: 3,
   disableClipboard: false,
-  status: 1
+  status: 1,
+  publishNotice: false
 })
 
 const assessmentType = computed(() => route.meta.assessmentType || 'EXAM')
@@ -218,11 +230,12 @@ const assessmentApi = computed(() => isHomework.value ? '/api/homeworks' : '/api
 const paperApi = computed(() => isHomework.value ? '/api/homework-papers' : '/api/papers')
 
 const rules = {
-  title: [{ required: true, message: '请输入考试名称', trigger: 'blur' }],
-  paperId: [{ required: true, message: '请选择试卷', trigger: 'change' }],
+  title: [{ required: true, message: '请输入名称', trigger: 'blur' }],
+  paperId: [{ required: true, message: '请选择试卷或作业题卷', trigger: 'change' }],
   classId: [{ required: true, message: '请选择教学班', trigger: 'change' }],
-  durationMinutes: [{ required: true, message: '请输入考试时长', trigger: 'blur' }],
-  startTime: [{ required: true, message: '请选择开始时间', trigger: 'change' }]
+  durationMinutes: [{ required: true, message: '请输入时长', trigger: 'blur' }],
+  startTime: [{ required: true, message: '请选择开始或开放时间', trigger: 'change' }],
+  endTime: [{ required: true, message: '请选择截止时间', trigger: 'change' }]
 }
 
 // ---- 状态映射 ----
@@ -247,6 +260,11 @@ const mapExamForDisplay = (e) => ({
 })
 
 const formEndTime = computed(() => {
+  if (isHomework.value) {
+    if (!form.endTime) return null
+    const deadline = new Date(form.endTime)
+    return Number.isNaN(deadline.getTime()) ? null : deadline
+  }
   if (!form.startTime || !form.durationMinutes) return null
   return new Date(new Date(form.startTime).getTime() + Number(form.durationMinutes) * 60 * 1000)
 })
@@ -375,11 +393,13 @@ const downloadBlob = (blob, fileName) => {
 
 const handleCreate = () => {
   if (!papers.value || papers.value.length === 0) {
-    ElMessage.warning('暂无已发布的试卷，请先创建并发布试卷后再来发布考试')
+    ElMessage.warning(isHomework.value
+      ? '暂无已发布的作业题卷，请先创建并发布作业题卷'
+      : '暂无已发布的试卷，请先创建并发布试卷')
     return
   }
   if (!classList.value || classList.value.length === 0) {
-    ElMessage.warning('暂无教学班，请先创建教学班后再来发布考试')
+    ElMessage.warning(`暂无教学班，请先创建教学班后再发布${assessmentLabel.value}`)
     return
   }
   Object.assign(form, {
@@ -390,10 +410,12 @@ const handleCreate = () => {
     title: '',
     description: '',
     startTime: null,
+    endTime: null,
     durationMinutes: 60,
     maxScreenSwitches: 3,
     disableClipboard: false,
-    status: 1
+    status: 1,
+    publishNotice: false
   })
   examStep.value = 0
   dialogVisible.value = true
@@ -401,7 +423,7 @@ const handleCreate = () => {
 
 const handleEdit = async (row) => {
   if (row.status !== 0) {
-    ElMessage.warning('已发布或已结束的考试不能直接修改')
+    ElMessage.warning(`已发布或已结束的${assessmentLabel.value}不能直接修改`)
     return
   }
   try {
@@ -416,10 +438,12 @@ const handleEdit = async (row) => {
         title: data.name || '',
         description: data.description || '',
         startTime: data.startTime ? new Date(data.startTime) : null,
+        endTime: data.endTime ? new Date(data.endTime) : null,
         durationMinutes: data.durationMinutes ?? 60,
         maxScreenSwitches: data.maxScreenSwitches ?? 3,
         disableClipboard: Boolean(data.disableClipboard),
-        status: normalizeStatus(data.status, ENUM_TO_STATUS, 0)
+        status: normalizeStatus(data.status, ENUM_TO_STATUS, 0),
+        publishNotice: false
       })
       examStep.value = 0
       dialogVisible.value = true
@@ -431,11 +455,11 @@ const handleEdit = async (row) => {
 
 const validateExamTarget = () => {
   if (!form.title) {
-    ElMessage.warning('请输入考试名称')
+    ElMessage.warning(`请输入${assessmentLabel.value}名称`)
     return false
   }
   if (!form.paperId) {
-    ElMessage.warning('请选择试卷')
+    ElMessage.warning(isHomework.value ? '请选择作业题卷' : '请选择试卷')
     return false
   }
   if (!form.classId) {
@@ -447,15 +471,23 @@ const validateExamTarget = () => {
 
 const validateExamSchedule = () => {
   if (!form.durationMinutes) {
-    ElMessage.warning('请输入考试时长')
+    ElMessage.warning(isHomework.value ? '请输入作答限时' : '请输入考试时长')
     return false
   }
   if (!form.startTime) {
-    ElMessage.warning('请选择开始时间')
+    ElMessage.warning(isHomework.value ? '请选择开放时间' : '请选择开始时间')
+    return false
+  }
+  if (isHomework.value && !form.endTime) {
+    ElMessage.warning('请选择截止时间')
+    return false
+  }
+  if (!formEndTime.value || formEndTime.value <= new Date(form.startTime)) {
+    ElMessage.warning(isHomework.value ? '截止时间必须晚于开放时间' : '结束时间必须晚于开始时间')
     return false
   }
   if (!form.id && form.startTime < new Date()) {
-    ElMessage.warning('考试开始时间不能早于当前时间')
+    ElMessage.warning(`${isHomework.value ? '开放' : '开始'}时间不能早于当前时间`)
     return false
   }
   return true
@@ -473,7 +505,9 @@ const nextExamStep = async () => {
   }
 
   try {
-    await formRef.value.validateField(['durationMinutes', 'startTime'])
+    await formRef.value.validateField(isHomework.value
+      ? ['durationMinutes', 'startTime', 'endTime']
+      : ['durationMinutes', 'startTime'])
   } catch (e) {
     return
   }
@@ -492,10 +526,12 @@ const buildRequestDTO = () => {
     paperId: form.paperId ? Number(form.paperId) : null,
     description: form.description || '',
     startTime: formatLocalDateTime(form.startTime),
+    endTime: formatLocalDateTime(formEndTime.value),
     durationMinutes: form.durationMinutes || 60,
     maxScreenSwitches: isHomework.value ? 3 : Number(form.maxScreenSwitches ?? 3),
     disableClipboard: isHomework.value ? false : Boolean(form.disableClipboard),
     status: STATUS_TO_ENUM[form.status] || 'DRAFT',
+    publishNotice: !isHomework.value && Boolean(form.publishNotice),
   }
 }
 
@@ -516,7 +552,7 @@ const handleSubmit = async () => {
     }
 
     if (res.code === '200') {
-      ElMessage.success('保存成功')
+      ElMessage.success(`${assessmentLabel.value}保存成功${data.publishNotice ? '，通知已同步发布' : ''}`)
       dialogVisible.value = false
       loadExams()
     } else {
@@ -535,11 +571,11 @@ const handleSubmit = async () => {
 
 const handleDelete = async (row) => {
   if (row.status === 1) {
-    ElMessage.warning('进行中的考试不能删除，请先关闭考试')
+    ElMessage.warning(`进行中的${assessmentLabel.value}不能删除，请先结束${assessmentLabel.value}`)
     return
   }
   try {
-    const confirmed = await confirmDelete('确认删除此考试？')
+    const confirmed = await confirmDelete(`确认删除此${assessmentLabel.value}？`)
     if (!confirmed) return
     deleteLoading.value = true
     const res = await request.delete(`${assessmentApi.value}/${row.id}`)
@@ -580,13 +616,13 @@ const handleResultDetails = (row) => {
 
 const handleEnd = async (row) => {
   try {
-    const confirmed = await confirmDelete('确认结束此考试？结束后将无法恢复')
+    const confirmed = await confirmDelete(`确认结束此${assessmentLabel.value}？结束后将无法恢复`)
     if (!confirmed) return
     
     // 调用专用的 close 接口
     const res = await request.post(`${assessmentApi.value}/${row.id}/close`)
     if (res.code === '200') {
-      ElMessage.success('考试已结束')
+      ElMessage.success(`${assessmentLabel.value}已结束`)
       loadExams()
     }
   } catch (e) {
@@ -657,5 +693,12 @@ onUnmounted(() => {
   margin-left: 12px;
   color: #909399;
   font-size: 13px;
+}
+
+.notice-option {
+  display: flex;
+  flex-direction: column;
+  color: #909399;
+  line-height: 1.5;
 }
 </style>

@@ -105,6 +105,8 @@ public class AgentModelDiagnostics {
     }
 
     private static String classify(Throwable root, String message) {
+        if (root instanceof com.cupk.aiacademy.model.ModelConfigurationException config) return config.code();
+        if (root instanceof com.cupk.aiacademy.model.ModelInvocationException invocation) return invocation.code();
         String value = (message == null ? "" : message).toLowerCase(Locale.ROOT);
         if (containsAny(value, "401", "unauthorized", "invalid api key", "api key", "authentication")) {
             return "AUTHENTICATION";

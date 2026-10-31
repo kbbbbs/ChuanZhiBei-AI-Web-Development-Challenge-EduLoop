@@ -4,7 +4,8 @@ import jakarta.annotation.PreDestroy;
 import org.springframework.ai.chat.model.ChatResponse;
 import org.springframework.ai.chat.prompt.Prompt;
 import org.springframework.ai.openai.OpenAiChatModel;
-import org.springframework.beans.factory.annotation.Value;
+import org.springframework.beans.factory.annotation.Qualifier;
+import com.cupk.aiacademy.model.RuntimeModelProperties;
 import org.springframework.stereotype.Component;
 import reactor.core.publisher.Flux;
 
@@ -19,19 +20,22 @@ import java.util.concurrent.TimeoutException;
 @Component
 public class SpringAiChatModelClient implements ChatModelClient {
     private final OpenAiChatModel chatModel;
+    private final OpenAiChatModel planningModel;
+    private final Duration planningTimeout;
     private final String provider;
     private final String configuredModel;
     private final Duration defaultTimeout;
     private final ExecutorService callExecutor;
 
-    public SpringAiChatModelClient(OpenAiChatModel chatModel,
-                                   @Value("${spring.ai.openai.base-url:}") String baseUrl,
-                                   @Value("${spring.ai.openai.chat.options.model:}") String configuredModel,
-                                   @Value("${agent.model.timeout-seconds:15}") long timeoutSeconds) {
+    public SpringAiChatModelClient(@Qualifier("generationChatModel") OpenAiChatModel chatModel,
+                                   @Qualifier("planningChatModel") OpenAiChatModel planningModel,
+                                   RuntimeModelProperties properties) {
         this.chatModel = chatModel;
-        this.provider = providerFromBaseUrl(baseUrl);
-        this.configuredModel = configuredModel == null ? "" : configuredModel.trim();
-        this.defaultTimeout = Duration.ofSeconds(Math.max(1, timeoutSeconds));
+        this.planningModel = planningModel;
+        this.provider = providerFromBaseUrl(properties.getGeneration().getBaseUrl());
+        this.configuredModel = properties.getGeneration().getModel();
+        this.defaultTimeout = Duration.ofSeconds(Math.max(1, properties.getGeneration().getTimeoutSeconds()));
+        this.planningTimeout = Duration.ofSeconds(Math.max(1, properties.getPlanning().getTimeoutSeconds()));
         this.callExecutor = Executors.newThreadPerTaskExecutor(
                 Thread.ofVirtual().name("agent-model-call-", 0).factory());
     }
@@ -54,7 +58,16 @@ public class SpringAiChatModelClient implements ChatModelClient {
     @Override
     public ChatResponse call(Prompt prompt, Duration timeout) {
         Duration effectiveTimeout = positiveTimeout(timeout, defaultTimeout);
-        Future<ChatResponse> future = callExecutor.submit(() -> chatModel.call(prompt));
+        return invoke(chatModel, prompt, effectiveTimeout);
+    }
+
+    @Override
+    public ChatResponse callPlanning(Prompt prompt, Duration timeout) {
+        return invoke(planningModel, prompt, positiveTimeout(timeout, planningTimeout));
+    }
+
+    private ChatResponse invoke(OpenAiChatModel model, Prompt prompt, Duration effectiveTimeout) {
+        Future<ChatResponse> future = callExecutor.submit(() -> model.call(prompt));
         try {
             return future.get(Math.max(1, effectiveTimeout.toMillis()), TimeUnit.MILLISECONDS);
         } catch (TimeoutException e) {
@@ -93,13 +106,17 @@ public class SpringAiChatModelClient implements ChatModelClient {
 
     private String providerFromBaseUrl(String baseUrl) {
         if (baseUrl == null || baseUrl.isBlank()) {
-            return "spring-ai-openai";
+            return "not-configured";
         }
-        String normalized = baseUrl.toLowerCase();
-        if (normalized.contains("deepseek")) {
+        String host;
+        try { host = java.net.URI.create(baseUrl).getHost(); }
+        catch (IllegalArgumentException e) { return "not-configured"; }
+        if (host == null) return "not-configured";
+        String normalized = host.toLowerCase(java.util.Locale.ROOT).replaceAll("\\.+$", "");
+        if (normalized.equals("deepseek.com") || normalized.endsWith(".deepseek.com")) {
             return "deepseek";
         }
-        if (normalized.contains("openai")) {
+        if (normalized.equals("openai.com") || normalized.endsWith(".openai.com")) {
             return "openai";
         }
         return "openai-compatible";

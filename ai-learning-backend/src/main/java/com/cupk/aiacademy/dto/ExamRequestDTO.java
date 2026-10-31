@@ -36,4 +36,5 @@ public class ExamRequestDTO {
     private Integer maxScreenSwitches = 3;
     @NotNull
     private Boolean disableClipboard = false;
+    private Boolean publishNotice = false;
 }

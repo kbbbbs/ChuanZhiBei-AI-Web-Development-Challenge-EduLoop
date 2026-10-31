@@ -21,7 +21,7 @@
       <el-empty description="请选择知识库查看图谱" :image-size="72" />
     </div>
     <div v-else-if="!graphEnabled" class="graph-preview-empty">
-      <el-empty description="当前知识库未开启图谱抽取" :image-size="72" />
+      <el-empty description="当前知识库暂无可用的资料关系视图" :image-size="72" />
     </div>
     <div v-else-if="!normalizedNodes.length" class="graph-preview-empty">
       <el-empty description="当前知识库暂无可展示的图谱节点" :image-size="72" />

@@ -175,87 +175,46 @@
         <header class="section-heading">
           <span class="section-index">01 / LEARN</span>
           <div>
-            <h2>课程与练习，<br>沿着同一条学习线索出现</h2>
-            <p>课程推荐负责确定下一段学习方向，配套习题根据课程关联、薄弱知识点与难度递进同步组织。</p>
+            <h2>精选课程，<br>为下一段学习打开方向</h2>
+            <p>结合管理员精选与个性化推荐，按优先级展示适合继续学习的课程，点击卡片即可进入课程详情。</p>
           </div>
         </header>
 
-        <div class="learning-layout">
-          <figure class="learning-figure">
-            <img
-              :src="learningRecommendationImage"
-              width="1776"
-              height="888"
-              loading="lazy"
-              alt="课程路径连接配套习题的纸艺插画"
-            />
-            <figcaption>
-              <span><i /> 学习方向</span>
-              <span><i /> 薄弱知识点</span>
-              <span><i /> 难度递进</span>
-            </figcaption>
-          </figure>
-
-          <div v-loading="recommendationLoading" class="recommendation-columns">
-            <section class="recommendation-lane" data-testid="course-recommendations">
-              <div class="lane-heading">
-                <span><el-icon><Reading /></el-icon></span>
-                <div><strong>推荐课程</strong><small>确定下一段学习方向</small></div>
-                <em>{{ courseRecommendations.length }}</em>
+        <section v-loading="recommendationLoading" class="course-recommendation-board" data-testid="course-recommendations">
+          <div v-if="courseRecommendations.length" class="course-card-grid">
+            <article
+              v-for="(item, index) in courseCardSlots"
+              :key="item.id"
+              class="course-recommendation-card"
+              :class="{ 'is-placeholder': item.placeholder }"
+              :role="item.placeholder ? undefined : 'link'"
+              :tabindex="item.placeholder ? -1 : 0"
+              :data-testid="item.placeholder ? undefined : 'course-recommendation-item'"
+              @click="openPath(item.targetUrl)"
+              @keydown="handlePathKeydown($event, item.targetUrl)"
+            >
+              <div class="course-card-cover" :class="`cover-tone-${index % 4}`" :style="courseCoverStyle(item)">
+                <span class="course-card-order">{{ String(index + 1).padStart(2, '0') }}</span>
+                <span class="course-card-mark"><el-icon><Reading /></el-icon></span>
+                <span class="course-card-badge">{{ item.placeholder ? '待配置' : item.meta?.curated ? '精选' : formatScore(item.score) }}</span>
               </div>
-
-              <div v-if="courseRecommendations.length" class="recommendation-list">
-                <article
-                  v-for="item in courseRecommendations"
-                  :key="item.id"
-                  role="link"
-                  tabindex="0"
-                  data-testid="course-recommendation-item"
-                  @click="openPath(item.targetUrl)"
-                  @keydown="handlePathKeydown($event, item.targetUrl)"
-                >
-                  <span class="recommendation-score">{{ formatScore(item.score) }}</span>
-                  <div><h3>{{ item.title }}</h3><p>{{ item.reason || item.subtitle }}</p></div>
-                  <el-icon><ArrowRight /></el-icon>
-                </article>
+              <div class="course-card-body">
+                <div class="course-card-meta">
+                  <span>{{ item.subtitle || (item.placeholder ? '等待新的学习方向' : '推荐课程') }}</span>
+                  <span v-if="item.meta?.difficulty">{{ item.meta.difficulty }}</span>
+                </div>
+                <h3>{{ item.title }}</h3>
+                <p>{{ item.reason || (item.placeholder ? '管理员配置新的首页推荐后，将自动显示在这个位置。' : '适合作为下一阶段的学习方向') }}</p>
+                <span class="course-card-entry">{{ item.placeholder ? '推荐卡位' : '查看课程' }} <el-icon v-if="!item.placeholder"><ArrowRight /></el-icon></span>
               </div>
-              <div v-else class="rule-ready-state" data-testid="course-readiness">
-                <span>规则已就绪</span>
-                <h3>{{ recommendationStatusText('course') }}</h3>
-                <p>将综合已学课程方向、课程热度、评分与难度递进生成结果。</p>
-              </div>
-            </section>
-
-            <section class="recommendation-lane exercise-lane" data-testid="exercise-recommendations">
-              <div class="lane-heading">
-                <span><el-icon><Edit /></el-icon></span>
-                <div><strong>课程配套习题</strong><small>把推荐落到可执行练习</small></div>
-                <em>{{ exerciseRecommendations.length }}</em>
-              </div>
-
-              <div v-if="exerciseRecommendations.length" class="recommendation-list">
-                <article
-                  v-for="item in exerciseRecommendations"
-                  :key="item.id"
-                  role="link"
-                  tabindex="0"
-                  data-testid="exercise-recommendation-item"
-                  @click="openPath(item.targetUrl)"
-                  @keydown="handlePathKeydown($event, item.targetUrl)"
-                >
-                  <span class="recommendation-score">{{ formatScore(item.score) }}</span>
-                  <div><h3>{{ item.title }}</h3><p>{{ item.subtitle || item.reason }}</p></div>
-                  <el-icon><ArrowRight /></el-icon>
-                </article>
-              </div>
-              <div v-else class="rule-ready-state" data-testid="exercise-readiness">
-                <span>关联逻辑已就绪</span>
-                <h3>{{ recommendationStatusText('exercise') }}</h3>
-                <p>课程产生后，按课程 ID、成绩薄弱项和知识点匹配配套练习。</p>
-              </div>
-            </section>
+            </article>
           </div>
-        </div>
+          <div v-else class="course-grid-empty" data-testid="course-readiness">
+            <span><el-icon><Reading /></el-icon></span>
+            <h3>{{ recommendationStatusText('course') }}</h3>
+            <p>管理员可在“首页推荐课程”中配置内容，登录后也会根据学习画像自动补足推荐。</p>
+          </div>
+        </section>
       </div>
     </section>
 
@@ -411,11 +370,12 @@
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import {
-  ArrowLeft, ArrowRight, Cpu, Document, Edit,
+  ArrowLeft, ArrowRight, Cpu, Document,
   Position, Reading, Search, Tickets
 } from '@element-plus/icons-vue'
 import { useUserStore } from '@/store/user'
 import { getMyRecommendations } from '@/api/recommendation'
+import { getHomeCourseRecommendations } from '@/api/homeCourseRecommendation'
 import { openAgentAssistant } from '@/utils/agentAssistant'
 import InteractiveLabPanel from '@/components/learning/InteractiveLabPanel.vue'
 import heroFlowImage from '@/assets/home/hero-flow.png'
@@ -433,8 +393,20 @@ const prefersReducedMotion = ref(false)
 const recommendationLoading = ref(false)
 const recommendationErrors = ref({ course: false, exercise: false, paper: false })
 const courseRecommendations = ref([])
-const exerciseRecommendations = ref([])
 const paperRecommendations = ref([])
+
+const courseCardSlots = computed(() => {
+  const slots = courseRecommendations.value.slice(0, 8)
+  return [
+    ...slots,
+    ...Array.from({ length: Math.max(0, 8 - slots.length) }, (_, index) => ({
+      id: `course-placeholder-${index}`,
+      title: '更多课程即将加入',
+      placeholder: true,
+      targetUrl: ''
+    }))
+  ]
+})
 
 let showcaseTimer = null
 let revealObserver = null
@@ -584,9 +556,15 @@ function setupRevealObserver() {
 async function loadHomepageRecommendations() {
   const requestId = ++recommendationRequestId
   recommendationErrors.value = { course: false, exercise: false, paper: false }
+  const curatedResult = await Promise.allSettled([getHomeCourseRecommendations()])
+  if (requestId !== recommendationRequestId) return
+  const curatedResponse = curatedResult[0]?.status === 'fulfilled' ? curatedResult[0].value : null
+  const curatedCourses = curatedResponse?.code === '200' && Array.isArray(curatedResponse.data)
+    ? curatedResponse.data.slice(0, 8).map((item, index) => normalizeCuratedCourse(item, index))
+    : []
+
   if (!userStore.isLoggedIn) {
-    courseRecommendations.value = []
-    exerciseRecommendations.value = []
+    courseRecommendations.value = curatedCourses
     paperRecommendations.value = []
     recommendationLoading.value = false
     return
@@ -594,14 +572,13 @@ async function loadHomepageRecommendations() {
 
   recommendationLoading.value = true
   const configs = [
-    { type: 'course', limit: 3 },
-    { type: 'exercise', limit: 3 },
+    { type: 'course', limit: 8 },
     { type: 'paper', limit: 3 }
   ]
   const results = await Promise.allSettled(configs.map(config => getMyRecommendations(config)))
   if (requestId !== recommendationRequestId) return
 
-  const values = { course: [], exercise: [], paper: [] }
+  const values = { course: [], paper: [] }
   results.forEach((result, index) => {
     const type = configs[index].type
     if (result.status === 'fulfilled' && result.value?.code === '200' && Array.isArray(result.value.data?.items)) {
@@ -611,10 +588,36 @@ async function loadHomepageRecommendations() {
     }
   })
 
-  courseRecommendations.value = values.course
-  exerciseRecommendations.value = values.exercise
+  courseRecommendations.value = mergeCourseRecommendations(curatedCourses, values.course)
   paperRecommendations.value = values.paper
   recommendationLoading.value = false
+}
+
+function normalizeCuratedCourse(item, index) {
+  return {
+    id: `curated-course-${item.id || item.courseId || index}`,
+    type: 'course',
+    title: item.courseTitle || '待命名课程',
+    subtitle: item.teacher || item.difficulty || '',
+    reason: item.reason || item.courseDescription || '管理员精选课程',
+    score: 0,
+    coverUrl: item.coverUrl || '',
+    targetUrl: item.targetUrl || `/courses/${item.courseId}`,
+    meta: { courseId: item.courseId, classId: item.classId, difficulty: item.difficulty, curated: true }
+  }
+}
+
+function mergeCourseRecommendations(curated, automatic) {
+  const merged = []
+  const courseIds = new Set()
+  for (const item of [...curated, ...automatic]) {
+    const courseId = String(item?.meta?.courseId || item?.itemId || item?.id || '')
+    if (courseIds.has(courseId)) continue
+    courseIds.add(courseId)
+    merged.push(item)
+    if (merged.length === 8) break
+  }
+  return merged
 }
 
 function normalizeRecommendation(item, fallbackType, index) {
@@ -627,9 +630,16 @@ function normalizeRecommendation(item, fallbackType, index) {
     subtitle: item?.subtitle || '',
     reason: item?.reason || item?.description || '',
     score: Number(item?.score || 0),
+    coverUrl: item?.coverUrl || item?.meta?.coverUrl || '',
     targetUrl: item?.targetUrl || fallbackPath,
     meta: item?.meta || {}
   }
+}
+
+function courseCoverStyle(item) {
+  const url = String(item?.coverUrl || '').trim()
+  if (!url) return undefined
+  return { backgroundImage: `linear-gradient(180deg, rgba(15, 23, 42, .06), rgba(15, 23, 42, .4)), url("${url.replace(/"/g, '\\"')}")` }
 }
 
 function recommendationStatusText(type) {
@@ -1048,13 +1058,35 @@ button { color: inherit; }
 .section-heading p { max-width: 530px; margin: 0 0 4px; color: var(--muted); line-height: 1.8; }
 
 .learning-section { background: #fff; }
-.learning-layout { display: grid; grid-template-columns: minmax(380px, .82fr) minmax(650px, 1.18fr); align-items: stretch; gap: clamp(32px, 5vw, 78px); }
-.learning-figure { position: relative; min-height: 560px; margin: 0; border-radius: 22px; overflow: hidden; background: var(--paper); }
-.learning-figure img { width: 100%; height: 100%; object-fit: cover; display: block; transition: transform 1.1s cubic-bezier(.2, .7, .2, 1); }
-.learning-section.is-visible .learning-figure img { transform: scale(1.035); }
-.learning-figure figcaption { position: absolute; left: 20px; right: 20px; bottom: 20px; display: flex; flex-wrap: wrap; gap: 8px; padding: 13px; border-radius: 13px; background: rgba(255, 255, 255, .86); backdrop-filter: blur(12px); }
-.learning-figure figcaption span { display: flex; align-items: center; gap: 7px; padding: 6px 9px; border-radius: 99px; background: #f3f6fa; color: #59667a; font-size: .68rem; font-weight: 700; }
-.learning-figure figcaption i { width: 6px; height: 6px; border-radius: 50%; background: #2563eb; }
+.course-recommendation-board { min-height: 520px; }
+.course-card-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: clamp(16px, 1.6vw, 26px); }
+.course-recommendation-card { min-width: 0; overflow: hidden; border: 1px solid #dce3ed; border-radius: 18px; background: #fff; box-shadow: 0 8px 24px rgba(15, 23, 42, .055); cursor: pointer; transition: transform .25s ease, border-color .25s ease, box-shadow .25s ease; }
+.course-recommendation-card:hover { transform: translateY(-6px); border-color: rgba(37, 99, 235, .34); box-shadow: 0 20px 44px rgba(25, 52, 94, .13); }
+.course-recommendation-card:focus-visible { outline: 3px solid rgba(37, 99, 235, .24); outline-offset: 3px; }
+.course-recommendation-card.is-placeholder { cursor: default; border-style: dashed; box-shadow: none; opacity: .72; }
+.course-recommendation-card.is-placeholder:hover { transform: none; border-color: #dce3ed; box-shadow: none; }
+.course-recommendation-card.is-placeholder .course-card-cover { filter: saturate(.45); }
+.course-recommendation-card.is-placeholder .course-card-entry { color: #8a96a7; }
+.course-card-cover { position: relative; display: flex; align-items: flex-end; justify-content: space-between; min-height: 154px; padding: 16px; overflow: hidden; color: white; background-position: center; background-size: cover; }
+.course-card-cover::before { content: ''; position: absolute; width: 130px; height: 130px; right: -28px; top: -54px; border: 1px solid rgba(255, 255, 255, .32); border-radius: 50%; box-shadow: 0 0 0 25px rgba(255, 255, 255, .055), 0 0 0 50px rgba(255, 255, 255, .035); }
+.cover-tone-0 { background: linear-gradient(145deg, #244db0, #477af0); }
+.cover-tone-1 { background: linear-gradient(145deg, #087b74, #23a89d); }
+.cover-tone-2 { background: linear-gradient(145deg, #5743a8, #8270d4); }
+.cover-tone-3 { background: linear-gradient(145deg, #a86116, #e29a43); }
+.course-card-order { position: absolute; top: 15px; left: 16px; color: rgba(255, 255, 255, .78); font-size: .65rem; font-weight: 900; letter-spacing: .15em; }
+.course-card-mark { position: relative; display: grid; place-items: center; width: 46px; height: 46px; border: 1px solid rgba(255, 255, 255, .42); border-radius: 14px; background: rgba(255, 255, 255, .16); backdrop-filter: blur(8px); font-size: 23px; }
+.course-card-badge { position: relative; padding: 6px 9px; border-radius: 99px; background: rgba(255, 255, 255, .9); color: #1d4ed8; font-size: .65rem; font-weight: 900; }
+.course-card-body { display: flex; flex-direction: column; min-height: 205px; padding: 18px; }
+.course-card-meta { display: flex; justify-content: space-between; gap: 10px; color: #7b8799; font-size: .65rem; }
+.course-card-meta span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.course-card-meta span:first-child { flex: 1; }
+.course-card-body h3 { display: -webkit-box; min-height: 46px; margin: 13px 0 9px; overflow: hidden; color: #172033; font-size: 1rem; line-height: 1.45; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
+.course-card-body p { display: -webkit-box; margin: 0; overflow: hidden; color: #788599; font-size: .72rem; line-height: 1.65; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
+.course-card-entry { display: flex; align-items: center; justify-content: space-between; margin-top: auto; padding-top: 16px; color: #2563eb; font-size: .7rem; font-weight: 900; }
+.course-grid-empty { display: grid; justify-items: center; min-height: 360px; place-content: center; padding: 50px; border: 1px dashed #cbd5e1; border-radius: 20px; background: #f8fafc; text-align: center; }
+.course-grid-empty > span { display: grid; place-items: center; width: 52px; height: 52px; border-radius: 15px; background: #e8f0ff; color: #2563eb; font-size: 24px; }
+.course-grid-empty h3 { margin: 18px 0 8px; color: #273449; }
+.course-grid-empty p { max-width: 560px; margin: 0; color: #7a8799; font-size: .78rem; line-height: 1.7; }
 
 .recommendation-columns { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; }
 .recommendation-lane { display: flex; flex-direction: column; min-width: 0; padding: 24px; border: 1px solid var(--line); border-radius: 18px; background: #fbfcfe; }
@@ -1183,7 +1215,7 @@ button { color: inherit; }
 
 @media (max-width: 1260px) {
   .hero-shell { grid-template-columns: minmax(380px, .82fr) minmax(550px, 1.18fr); gap: 42px; }
-  .learning-layout { grid-template-columns: minmax(320px, .72fr) minmax(590px, 1.28fr); }
+  .course-card-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
   .research-layout { grid-template-columns: minmax(420px, .86fr) minmax(520px, 1.14fr); }
   .interactive-layout { grid-template-columns: minmax(330px, .72fr) minmax(600px, 1.28fr); }
 }
@@ -1191,7 +1223,6 @@ button { color: inherit; }
 @media (max-width: 1024px) {
   .hero-section { min-height: auto; padding-top: 58px; }
   .hero-shell,
-  .learning-layout,
   .research-layout,
   .interactive-layout { grid-template-columns: 1fr; }
   .hero-copy { max-width: 760px; }
@@ -1199,7 +1230,7 @@ button { color: inherit; }
   .section-heading { grid-template-columns: 150px 1fr; }
   .section-heading > div { display: block; }
   .section-heading p { margin-top: 24px; }
-  .learning-figure { min-height: 450px; }
+  .course-card-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .research-copy { max-width: 760px; }
   .research-figure { max-width: 780px; width: 100%; }
   .interactive-copy { max-width: 700px; }
@@ -1232,8 +1263,8 @@ button { color: inherit; }
   .research-copy h2,
   .interactive-copy h2,
   .prep-heading h2 { font-size: 2.25rem; }
-  .learning-figure { min-height: 330px; }
-  .recommendation-columns { grid-template-columns: 1fr; }
+  .course-card-grid { grid-template-columns: 1fr; }
+  .course-card-cover { min-height: 180px; }
   .rule-ready-state { min-height: 210px; }
   .research-figure,
   .research-figure img { min-height: 380px; }

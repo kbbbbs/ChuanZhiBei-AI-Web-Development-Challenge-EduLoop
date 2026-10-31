@@ -21,5 +21,10 @@ public interface ChatModelClient {
         return call(prompt);
     }
 
+    /** Planning has its own endpoint/model; compatibility defaults support test doubles. */
+    default ChatResponse callPlanning(Prompt prompt, Duration timeout) { return call(prompt, timeout); }
+
+    default ChatResponse callPlanning(Prompt prompt) { return callPlanning(prompt, Duration.ofSeconds(10)); }
+
     Flux<ChatResponse> stream(Prompt prompt);
 }
