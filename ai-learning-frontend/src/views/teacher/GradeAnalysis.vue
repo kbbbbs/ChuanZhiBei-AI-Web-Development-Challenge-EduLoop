@@ -723,8 +723,10 @@ onMounted(loadClasses)
 </script>
 
 <style scoped>
-.class-select { width: min(320px, 100%); }
-.filter-panel :deep(.el-form--inline .class-select) { width: min(320px, 100%); }
+/* Inline form items size to their content, so a percentage width collapses the select;
+   cap it by the viewport instead. */
+.class-select { width: min(320px, calc(100vw - 96px)); }
+.filter-panel :deep(.el-form--inline .class-select) { width: min(320px, calc(100vw - 96px)); }
 
 .metric-tile--attention > strong { color: var(--critical); }
 .tone-positive { color: var(--positive); }
