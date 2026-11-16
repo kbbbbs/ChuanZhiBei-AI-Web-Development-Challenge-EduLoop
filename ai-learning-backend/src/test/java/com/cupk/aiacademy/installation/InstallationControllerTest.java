@@ -49,6 +49,27 @@ class InstallationControllerTest {
         mvc.perform(put("/api/admin/settings/models").contentType("application/json").content("{}"))
                 .andExpect(status().isUnauthorized());
     }
+    // AuthInterceptor skips /api/admin/settings/**, so every handler there must authorize on its own.
+    @Test void everyAdministratorSettingsEndpointRejectsAnonymousAccess() throws Exception {
+        int checked=0;
+        for(var method:InstallationController.class.getDeclaredMethods()) {
+            var get=method.getAnnotation(org.springframework.web.bind.annotation.GetMapping.class);
+            var put=method.getAnnotation(org.springframework.web.bind.annotation.PutMapping.class);
+            var post=method.getAnnotation(org.springframework.web.bind.annotation.PostMapping.class);
+            String[] paths=get!=null?get.value():put!=null?put.value():post!=null?post.value():new String[0];
+            for(String path:paths) {
+                if(!path.startsWith("/api/admin/settings/")) continue;
+                String uri=path.replaceAll("\\{[^}]+}","unknown");
+                // A trusted Origin is forgeable outside browsers; it must not stand in for authorization.
+                var request=(get!=null?get(uri):put!=null?put(uri):post(uri)).header("Origin","http://localhost:5173")
+                        .header("Idempotency-Key","anonymous-check").contentType("application/json").content("{}");
+                int code=mvc.perform(request).andReturn().getResponse().getStatus();
+                assertTrue(code==401||code==403,path+" answered "+code+" to an anonymous request");
+                checked++;
+            }
+        }
+        assertTrue(checked>=5,"expected all administrator settings endpoints to be discovered");
+    }
     @Test void sessionExchangeRequiresTrustedOriginAndConsumesCodeOnce() throws Exception {
         String code=InstallationSessions.issueHostCode(directory,"INSTALL");
         String body=json.writeValueAsString(Map.of("code",code));
