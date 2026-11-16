@@ -46,6 +46,8 @@ public class NativeRagService {
     private static final int MAX_SEARCH_CHUNKS = 20000;
     private RagIngestionService ingestion;
     private RagRetrievalService retrieval;
+    private CourseKnowledgeService courseKnowledge;
+    @Autowired void configureCourseKnowledge(CourseKnowledgeService service) { this.courseKnowledge = service; }
     @Autowired void configureRetrieval(RagRetrievalService retrieval){this.retrieval=retrieval;}
     private final com.cupk.aiacademy.rag.visual.RagVisualService visuals;
 
@@ -160,6 +162,7 @@ public class NativeRagService {
             int user=owner();
             List<String> keys=transaction.execute(status->{
                 writable(id,user);
+                if (courseKnowledge != null && courseKnowledge.courseForBase(id) != null) throw invalid("课程专属资料库随课程归档，请在课程中管理资料");
                 var objects=jdbc.queryForList("SELECT file_key FROM native_rag_document WHERE kb_id=? UNION SELECT v.file_key FROM native_rag_document_version v JOIN native_rag_document d ON d.id=v.document_id WHERE d.kb_id=?",String.class,id,id);
                 objects.forEach(this::enqueueCleanup);
                 jdbc.update("DELETE FROM native_rag_base WHERE id=? AND owner_id=?",id,user);
@@ -380,6 +383,10 @@ public class NativeRagService {
     public Result grantDocument(String id,Integer courseId,int version,boolean readExcerpt,boolean downloadAllowed) {
         return result(() -> {
             int user=owner();var doc=document(id);writable(text(doc,"kb_id"),user);
+            if (courseKnowledge != null) {
+                Integer boundCourse = courseKnowledge.courseForBase(text(doc,"kb_id"));
+                if (boundCourse != null && !boundCourse.equals(courseId)) throw new RagAccessException("403", "课程专属资料不能授权给其他课程");
+            }
             var sourceVersion=version(id,version);
             if(readExcerpt && sourceVersion.get("active_index_version")==null)throw new RagAccessException("409","该版本尚未生成可读索引，请等待解析完成");
             requireCourseMaintenance(courseId,user);
@@ -460,6 +467,24 @@ public class NativeRagService {
         });
     }
 
+    public Result courseChunk(Integer courseId, String chunkId) {
+        return result(() -> {
+            RagActor actor = authorization.currentActor();
+            authorization.requireCourseRead(actor, courseId);
+            var rows = jdbc.queryForList("SELECT c.*,v.file_name AS title FROM native_rag_chunk c "
+                    + "JOIN native_rag_document_version v ON v.document_id=c.document_id AND v.document_version=c.document_version "
+                    + "WHERE c.id=? AND c.index_version=v.active_index_version", checkedId(chunkId));
+            if (rows.isEmpty()) throw new RagAccessException("404", "来源片段不存在或索引已更新，请重新提问或检索");
+            var row = rows.getFirst();
+            String documentId = text(row, "document_id");
+            int version = ((Number)row.get("document_version")).intValue();
+            authorization.requireCourseDocumentRead(actor, courseId, documentId, version, false);
+            RagSearchHit source = hit(row, 0);
+            authorization.requireCourseDocumentRead(actor, courseId, documentId, version, false);
+            return source;
+        });
+    }
+
     public Result contentForOwner(String documentId, Integer ownerId) {
         return result(() -> {
             Map<String,Object> doc = readableDocument(documentId, requireOwner(ownerId));
@@ -489,6 +514,7 @@ public class NativeRagService {
 
     public Result search(RagSearchRequest request) {
         if (request == null) return Result.error("400", "检索参数不能为空");
+        if (request.courseId() != null) return searchForCourse(request.courseId(),request.query(),UserContext.getCurrentUserId(),request.limit() == null ? 6 : request.limit());
         return searchForOwner(request.kbIds(), request.query(), UserContext.getCurrentUserId(), request.limit() == null ? 6 : request.limit());
     }
 
@@ -506,10 +532,15 @@ public class NativeRagService {
         });
     }
 
-    public void requireCourseRead(Integer courseId) { authorization.requireCourseRead(authorization.currentActor(), courseId); }
+    public void requireCourseRead(Integer courseId) {
+        if (courseKnowledge != null && courseKnowledge.isCourseManager(courseId, UserContext.getCurrentUserId())) return;
+        authorization.requireCourseRead(authorization.currentActor(), courseId);
+    }
 
     /** Course members search only documents granted to that course, at the granted version, without seeing the owner's library. */
     public Result searchForCourse(Integer courseId, String query, Integer userId, int limit) {
+        if (courseKnowledge != null && courseKnowledge.isCourseManager(courseId, userId))
+            return searchForOwner(List.of(courseKnowledge.baseId(courseId)), query, userId, limit);
         return result(() -> {
             Runnable allowed=()->authorization.requireCourseRead(authorization.actorForUser(userId),courseId);
             allowed.run();
@@ -586,13 +617,17 @@ public class NativeRagService {
 
     private Map<String,Object> readable(String id, Integer user) {
         Map<String,Object> b = base(id);
-        authorization.requireBaseOwner(authorization.actorForUser(user),((Number)b.get("owner_id")).intValue());
+        Integer boundCourse = courseKnowledge == null ? null : courseKnowledge.courseForBase(id);
+        if (boundCourse == null || !courseKnowledge.isCourseManager(boundCourse, user))
+            authorization.requireBaseOwner(authorization.actorForUser(user),((Number)b.get("owner_id")).intValue());
         return b;
     }
 
     private Map<String,Object> writable(String id, Integer user) {
         Map<String,Object> b = base(id);
-        authorization.requireBaseOwner(authorization.actorForUser(user),((Number)b.get("owner_id")).intValue());
+        Integer boundCourse = courseKnowledge == null ? null : courseKnowledge.courseForBase(id);
+        if (boundCourse == null || !courseKnowledge.isCourseManager(boundCourse, user))
+            authorization.requireBaseOwner(authorization.actorForUser(user),((Number)b.get("owner_id")).intValue());
         return b;
     }
 
@@ -617,6 +652,14 @@ public class NativeRagService {
         Map<String,Object> view = new LinkedHashMap<>();
         for (String key : List.of("id", "name", "description", "owner_id", "created_at")) view.put(key, row.get(key));
         view.put("shared", bool(row.get("shared")));
+        if (courseKnowledge != null) {
+            Integer course = courseKnowledge.courseForBase(text(row,"id"));
+            if (course == null) {
+                var assignments = jdbc.queryForList("SELECT course_id FROM course_library_assignment WHERE legacy_kb_id=?", row.get("id"));
+                if (!assignments.isEmpty()) course = ((Number)assignments.getFirst().get("course_id")).intValue();
+            }
+            if (course != null) view.put("course_id", course);
+        }
         view.put("read_only", !user.equals(((Number)row.get("owner_id")).intValue()));
         view.put("knowledge_count", jdbc.queryForObject("SELECT COUNT(*) FROM native_rag_document WHERE kb_id=?", Integer.class, row.get("id")));
         view.put("provider", "native");

@@ -60,6 +60,9 @@ public class CourseController {
     @Autowired
     private RelatedNoticeService relatedNoticeService;
 
+    @Autowired
+    private com.cupk.aiacademy.rag.CourseKnowledgeService courseKnowledge;
+
     @GetMapping
     public Result pages(@RequestParam(defaultValue = "") String title,
                         @RequestParam(required = false) Integer categoryId,
@@ -112,6 +115,11 @@ public class CourseController {
     @PostMapping
     public Result add(@Valid @RequestBody CourseDto request) {
         permissionService.requireTeacherOrAdmin();
+        if (courseKnowledge != null) {
+            courseKnowledge.lockCreationOwner();
+            Integer existing = courseKnowledge.createdCourse(request.getCreationKey());
+            if (existing != null) return Result.success(courseKnowledge.creationResult(existing));
+        }
         Course course = request.toEntity();
         applyCourseTeacher(course, null);
         Result checkResult = checkCourse(course);
@@ -128,7 +136,9 @@ public class CourseController {
             return Result.error();
         }
         publishCourseNoticeIfRequested(request, course);
-        return Result.success();
+        if (courseKnowledge == null) return Result.success();
+        courseKnowledge.rememberCreation(request.getCreationKey(), course.getId());
+        return Result.success(courseKnowledge.creationResult(course.getId()));
     }
 
     @Transactional
@@ -205,6 +215,7 @@ public class CourseController {
         return Result.success();
     }
 
+    @Transactional
     @DeleteMapping("/{id}")
     public Result delete(@PathVariable Integer id) {
         Course course = courseMapper.selectById(id);
@@ -214,6 +225,7 @@ public class CourseController {
 
         permissionService.requireCourseTeacher(course);
 
+        if (courseKnowledge != null) courseKnowledge.archive(id);
         int row = courseMapper.deleteById(id);
         return row > 0 ? Result.success() : Result.error();
     }

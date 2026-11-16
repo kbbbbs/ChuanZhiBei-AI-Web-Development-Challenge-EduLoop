@@ -218,6 +218,20 @@ public class RagIngestionService {
         ownedDocument(id);return image;
     }
 
+    public byte[] coursePreview(Integer courseId, String id, int unit, int targetVersion) {
+        RagActor actor = auth.currentActor();
+        auth.requireCourseDocumentRead(actor, courseId, id, targetVersion, false);
+        var source = version(id, targetVersion);
+        byte[] image;
+        try (var opened = extractor.open(originalBytes(source), text(source, "file_name"))) {
+            image = opened.renderPng(unit);
+        } catch (java.io.IOException error) {
+            throw failure("500", "原页预览失败");
+        }
+        auth.requireCourseDocumentRead(actor, courseId, id, targetVersion, false);
+        return image;
+    }
+
     /** Used by the bounded background worker and explicit tests. No HTTP endpoint executes this method. */
     public boolean runNext(String workerId) {
         var claimed=jobs.claimNext(workerId,LEASE);if(claimed.isEmpty())return false;

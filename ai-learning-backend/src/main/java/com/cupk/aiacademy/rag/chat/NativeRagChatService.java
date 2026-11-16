@@ -245,6 +245,7 @@ public class NativeRagChatService {
         if (sessionId == null || sessionId.isBlank()) sessionId = (String) createSession(user, scope, query).get("id");
         else {
             var stored = requireSession(sessionId, user);
+            if ("HISTORY".equals(stored.get("mode"))) throw new BusinessException("历史混合资料对话仅供查看，请在课程内开始新对话");
             var bound = readIds((String) stored.get("kb_ids"));
             if (!new HashSet<>(scope).equals(new HashSet<>(bound))) throw new BusinessException("资料范围已改变，请开始新对话");
         }

@@ -2,8 +2,8 @@
   <div class="preparation-page workspace-page">
     <PageHeader
       eyebrow="AI 备课"
-      title="智能备课工作台"
-      description="先生成草稿、逐阶段审核，最后一次性写入课程、课时与题库。"
+      :title="courseId ? '准备课程内容' : '智能备课工作台'"
+      :description="courseId ? '基于本课程资料生成草稿，选择后应用到课程。' : '先生成草稿、逐阶段审核，最后一次性写入课程、课时与题库。'"
     >
       <template #actions>
         <el-select v-model="selectedDraftId" class="draft-select" clearable filterable :disabled="contextBusy" aria-label="继续最近的备课草稿" placeholder="继续最近的备课草稿" @change="resumeDraft">
@@ -19,6 +19,7 @@
       </template>
     </PageHeader>
 
+    <p v-if="courseId && activeStep === 0 && configSave.label.value" class="draft-save-status" role="status">{{ configSave.label.value }}</p>
     <p v-if="contextBusy" class="context-lock-note" role="status">正在提交当前草稿，完成前不能切换草稿或新建备课。</p>
     <p v-if="draftEditable && draftSave.label.value" class="draft-save-status" :class="`is-${draftSave.state.value}`" data-testid="draft-save-status" role="status">{{ draftSave.label.value }}</p>
 
@@ -58,11 +59,11 @@
 
     <section class="content-panel workspace-card" aria-label="备课流程">
       <el-steps :active="activeStep" finish-status="success" align-center class="stage-steps">
-        <el-step title="课程与资料" description="确定生成依据" />
+        <el-step title="生成设置" description="确定生成依据" />
         <el-step title="章节骨架" description="审核课程结构" />
         <el-step title="课时 Markdown" description="审核教学正文" />
         <el-step title="章节题目" :description="config.includeQuestions ? '审核题库内容' : '本次不生成'" />
-        <el-step title="发布草稿" description="集中检查后写入" />
+        <el-step :title="courseId ? '应用草稿' : '发布草稿'" description="集中检查后写入" />
       </el-steps>
 
       <div v-if="isGenerating" class="generation-banner" role="status">
@@ -75,8 +76,8 @@
 
       <section v-if="activeStep === 0" class="stage-panel config-stage">
         <div class="section-title">
-          <div><span>STEP 01</span><h3>定义新课程</h3></div>
-          <p>课程仅在最终发布时创建，当前填写内容都保存在智能备课草稿中。</p>
+          <div><h3>{{ courseId ? '设置生成内容' : '定义新课程' }}</h3></div>
+          <p>{{ courseId ? '课程信息和参考资料已自动带入，可补充本次教学要求。' : '课程仅在最终发布时创建，当前填写内容都保存在智能备课草稿中。' }}</p>
         </div>
 
         <ErrorNotice
@@ -91,10 +92,10 @@
 
         <el-form ref="configFormRef" :model="config" :rules="configRules" label-position="top">
           <div class="form-grid">
-            <el-form-item label="课程名称" prop="title">
+            <el-form-item v-if="!courseId" label="课程名称" prop="title">
               <el-input v-model="config.title" maxlength="200" show-word-limit placeholder="例如：数据结构与算法基础" />
             </el-form-item>
-            <el-form-item label="课程分类" prop="categoryId">
+            <el-form-item v-if="!courseId" label="课程分类" prop="categoryId">
               <el-select v-model="config.categoryId" filterable :loading="categoriesLoading" placeholder="选择课程分类">
                 <el-option v-for="item in categories" :key="item.id" :label="item.name" :value="item.id" />
               </el-select>
@@ -103,7 +104,7 @@
             <el-form-item label="目标对象" prop="audience">
               <el-input v-model="config.audience" placeholder="例如：计算机专业大二本科生" />
             </el-form-item>
-            <el-form-item label="课程难度">
+            <el-form-item v-if="!courseId" label="课程难度">
               <el-select v-model="config.difficulty">
                 <el-option label="初级" value="beginner" />
                 <el-option label="中级" value="intermediate" />
@@ -123,7 +124,7 @@
               <el-input-number v-model="config.questionConfig.countPerChapter" :min="1" :max="20" />
             </el-form-item>
           </div>
-          <el-form-item label="课程简介">
+          <el-form-item v-if="!courseId" label="课程简介">
             <el-input v-model="config.description" type="textarea" :rows="2" placeholder="课程定位与主要内容" />
           </el-form-item>
           <el-form-item label="教学目标">
@@ -166,7 +167,7 @@
             </div>
           </div>
 
-          <div class="subsection source-section">
+          <div v-if="!courseId" class="subsection source-section">
             <div class="subsection-heading"><h4>参考资料与知识库</h4><span>均为可选；不提供资料时按表单信息生成</span></div>
             <ErrorNotice
               v-if="knowledgeBasesFailed"
@@ -202,14 +203,22 @@
               </div>
               <div class="source-links">
                 <el-button size="small" link type="primary" @click="refreshProject">刷新状态</el-button>
-                <el-button v-if="project.ownedKnowledgeBaseId && project.sourceFiles.some(file => ['FAILED', 'PARTIAL'].includes(file.availability))" size="small" link type="primary" @click="router.push({ path: '/teacher-knowledge-base', query: { kbId: project.ownedKnowledgeBaseId } })">到知识库补处理</el-button>
+                <el-button v-if="project.ownedKnowledgeBaseId && project.sourceFiles.some(file => ['FAILED', 'PARTIAL'].includes(file.availability))" size="small" link type="primary" @click="openCourseMaterials">到知识库补处理</el-button>
               </div>
             </div>
           </div>
+          <section v-if="courseId" class="subsection" data-testid="course-preparation-sources">
+            <div class="subsection-heading"><h4>本课程参考资料</h4><el-button link type="primary" @click="openCourseMaterials">管理课程资料</el-button></div>
+            <p v-if="courseSourceLoading">正在读取课程资料…</p>
+            <el-alert v-else-if="courseSourceError" :title="courseSourceError" type="error" :closable="false"><el-button @click="loadCourseContext">重新加载</el-button></el-alert>
+            <p v-else-if="!courseSourceFiles.length" class="field-hint">尚未上传资料，将根据课程信息和教学要求生成。</p>
+            <div v-for="file in courseSourceFiles" :key="file.id" class="course-source-row"><span>{{ file.title || file.file_name }}</span><el-tag :type="file.active_index_version || ['success','partial'].includes(file.parse_status) ? 'success' : 'info'">{{ file.active_index_version || ['success','partial'].includes(file.parse_status) ? '有可用内容' : file.document_state === 'FAILED' || file.parse_status === 'failed' ? '未取得文字' : '处理中' }}</el-tag></div>
+            <el-checkbox v-if="courseSourceFiles.length" v-model="config.useCourseInfoOnly">本次仅根据课程信息生成</el-checkbox>
+          </section>
         </el-form>
 
         <div class="stage-actions">
-          <el-button type="primary" size="large" :loading="submitting" :disabled="isGenerating || categoryUnavailable" @click="saveConfigAndGenerateOutline">
+          <el-button type="primary" size="large" :loading="submitting" :disabled="isGenerating || categoryUnavailable || (courseId && (courseSourceLoading || !!courseSourceError))" @click="saveConfigAndGenerateOutline">
             <el-icon><Lightning /></el-icon> {{ config.generationMode === 'STEP' ? '保存并生成章节骨架' : '保存并生成完整草稿' }}
           </el-button>
         </div>
@@ -310,21 +319,33 @@
       <section v-else class="stage-panel publish-stage">
         <div v-if="project?.projectStatus !== 'PUBLISHED'" class="publish-summary">
           <el-icon><Check /></el-icon>
-          <h3>发布前检查</h3>
-          <p>发布时将一次创建课程草稿、章节和课时{{ config.includeQuestions ? '，以及题库题目' : '；本次未选择生成题目，不会创建题目' }}。任一项失败都会全部回滚。可以返回前面的步骤查看和修改各项草稿。</p>
+          <h3>{{ courseId ? '应用前检查' : '发布前检查' }}</h3>
+          <p v-if="courseId">生成结果将应用到当前课程。默认追加，也可以在预览中明确选择要替换的课时。</p>
+          <p v-else>发布时将一次创建课程草稿、章节和课时{{ config.includeQuestions ? '，以及题库题目' : '；本次未选择生成题目，不会创建题目' }}。可以返回前面的步骤查看和修改各项草稿。</p>
           <div class="summary-grid">
             <div><strong>{{ outline.chapters.length }}</strong><span>章节</span></div>
             <div><strong>{{ lessons.length }}</strong><span>课时</span></div>
             <div><strong>{{ config.includeQuestions ? totalQuestions : '—' }}</strong><span>{{ config.includeQuestions ? '题目' : '题目（未选择）' }}</span></div>
-            <div><strong>草稿</strong><span>课程状态</span></div>
+            <div><strong>{{ courseId && Number(courseInfo?.status) === 1 ? '已发布' : '草稿' }}</strong><span>课程状态</span></div>
           </div>
-          <el-button type="primary" size="large" :loading="publishing" @click="publishCourse">发布到课程管理</el-button>
+          <el-button type="primary" size="large" :loading="publishing" @click="courseId ? previewApplication() : publishCourse()">{{ courseId ? '预览并应用到课程' : '发布到课程管理' }}</el-button>
         </div>
-        <el-result v-else icon="success" title="课程草稿已发布" :sub-title="`课程 ID：${project.publishedCourseId}`">
-          <template #extra><el-button type="primary" @click="openPublishedCourse">查看课程详情</el-button><el-button :disabled="contextBusy" @click="startNewDraft">继续新备课</el-button></template>
+        <el-result v-else icon="success" :title="courseId ? '生成内容已应用' : '课程草稿已发布'" :sub-title="`课程 ID：${project.publishedCourseId}`">
+          <template #extra><el-button type="primary" @click="openPublishedCourse">查看课程内容</el-button><el-button v-if="courseId && lastApplicationId" :loading="publishing" @click="rollbackApplication">回退本次应用</el-button><el-button :disabled="contextBusy" @click="startNewDraft">继续新备课</el-button></template>
         </el-result>
       </section>
     </section>
+
+    <el-dialog v-model="applicationVisible" title="应用生成内容" width="min(900px, 96vw)" :close-on-click-modal="false">
+      <el-alert v-if="Number(courseInfo?.status) === 1" title="课程已经发布，应用后学生会看到更新后的内容。" type="warning" :closable="false" show-icon />
+      <p>默认将生成内容追加到课程。需要替换时，请为对应课时选择明确目标，原课时的视频及学习进度会保留。</p>
+      <el-table :data="applicationLessons" max-height="420">
+        <el-table-column prop="title" label="生成课时" />
+        <el-table-column label="应用方式" min-width="260"><template #default="{row}"><el-select v-model="replacementTargets[row.lessonKey]" clearable placeholder="追加为新课时" style="width:100%"><el-option v-for="lesson in existingCourseLessons" :key="lesson.id" :value="lesson.id" :label="`替换 ${lesson.chapterTitle} / ${lesson.title}`" /></el-select></template></el-table-column>
+      </el-table>
+      <p v-if="config.includeQuestions">本次同时追加 {{ totalQuestions }} 道题目到本课程题库。</p>
+      <template #footer><el-button @click="applicationVisible = false">返回检查</el-button><el-button type="primary" :loading="publishing" @click="applyApplication">确认应用到当前课程</el-button></template>
+    </el-dialog>
 
     <el-dialog v-model="questionDialogVisible" :title="editingQuestionIsNew ? '添加题目' : '编辑题目'" width="760px">
       <el-form v-if="editingQuestion" label-position="top">
@@ -360,15 +381,22 @@ import { useGuardedLoad } from '@/composables/useGuardedLoad'
 import { ROW_SHEET_COLUMN_WIDTH, useNarrowScreen } from '@/composables/useNarrowScreen'
 import { useTheme } from '@/composables/useTheme'
 import { requireSuccess } from '@/utils/apiHelpers'
-import { getCategories } from '@/utils/course.js'
+import { getCategories, getCourseById } from '@/utils/course.js'
 import { listKnowledgeBases } from '@/api/knowledgeBase.js'
+import { getCourseKnowledgeBase, listDocuments, ragList, unwrapRag } from '@/api/rag'
 import {
   createPreparation, generatePreparationLessons, generatePreparationOutline, generatePreparationQuestions,
   getPreparation, listPreparations, publishPreparation, savePreparationLessons, savePreparationOutline,
   savePreparationQuestions, updatePreparationConfig, uploadPreparationSources, generatePreparationAll,
-  markPreparationReady, regeneratePreparationLesson, regeneratePreparationQuestions
+  markPreparationReady, regeneratePreparationLesson, regeneratePreparationQuestions, previewPreparationApplication, applyPreparationToCourse, rollbackPreparationApplication
 } from '@/api/preparation.js'
 
+const props = defineProps({ courseId: Number, embedded: Boolean })
+const emit = defineEmits(['applied'])
+const courseInfo = ref(null), courseSourceFiles = ref([]), courseSourceError = ref(''), courseSourceLoading = ref(false)
+const applicationVisible = ref(false), applicationPreview = ref(null), replacementTargets = reactive({}), lastApplicationId = ref(null)
+const applicationLessons = computed(() => lessons.value.map(lesson => ({ lessonKey: lesson.lessonKey, title: lesson.title })))
+const existingCourseLessons = computed(() => applicationPreview.value?.existingLessons || [])
 const router = useRouter()
 const narrow = useNarrowScreen()
 const { resolvedTheme } = useTheme()
@@ -379,7 +407,7 @@ const STEP_STAGES = { 1: 'OUTLINE_REVIEW', 2: 'LESSON_REVIEW', 3: 'QUESTION_REVI
 // The step on screen decides which draft is saved, so a finished draft can still be revised before publishing.
 const viewedStage = computed(() => STEP_STAGES[activeStep.value] || null)
 const draftEditable = computed(() => !!project.value?.id && project.value.projectStatus === 'DRAFT'
-  && project.value.generationStatus !== 'RUNNING' && !!viewedStage.value
+  && !['RUNNING', 'WAITING'].includes(project.value.generationStatus) && !!viewedStage.value
   && stepFromStage(project.value.currentStage) >= activeStep.value)
 let applyingProject = false
 const waitingForSources = ref(false)
@@ -421,9 +449,29 @@ const defaultConfig = () => ({
   title: '', categoryId: null, description: '', difficulty: 'beginner', audience: '', totalHours: 32,
   chapterCount: 6, lessonsPerChapter: 3, teachingGoals: '', extraInstructions: '', knowledgeBaseIds: [],
   questionConfig: { countPerChapter: 5, types: ['SINGLE_CHOICE', 'TRUE_FALSE', 'SHORT_ANSWER'], difficulty: 'MEDIUM', instructions: '' },
-  includeQuestions: true, generationMode: 'CONTINUOUS'
+  includeQuestions: true, generationMode: 'CONTINUOUS', targetCourseId: props.courseId || null, useCourseInfoOnly: false
 })
 const config = reactive(defaultConfig())
+const configurationReady = ref(false)
+const configurationStorageKey = computed(() => props.courseId ? `eduloop:course-preparation-config:${props.courseId}` : '')
+const configSave = useAutosave({
+  key: () => configurationStorageKey.value,
+  snapshot: () => ({ projectId: project.value?.id || null, config: JSON.parse(JSON.stringify(config)) }),
+  save: async () => {
+    if (!props.courseId || activeStep.value !== 0 || isGenerating.value || contextBusy.value) return true
+    const id = project.value?.id
+    const response = id ? await updatePreparationConfig(id, config) : await createPreparation(config)
+    if (response.code !== '200') return false
+    project.value = { ...project.value, ...response.data }
+    selectedDraftId.value = response.data.id
+    return true
+  }
+})
+watch(config, () => {
+  if (!props.courseId || !configurationReady.value || applyingProject || activeStep.value !== 0 || isGenerating.value) return
+  try { localStorage.setItem(configurationStorageKey.value, JSON.stringify({ at: Date.now(), value: { projectId: project.value?.id || null, config: JSON.parse(JSON.stringify(config)) } })) } catch { /* in-memory editing remains available */ }
+  if (config.audience?.trim() && config.title?.trim() && config.categoryId) configSave.touch()
+}, { deep: true })
 const configRules = {
   title: [{ required: true, message: '请输入课程名称', trigger: 'blur' }],
   categoryId: [{ required: true, message: '请选择课程分类', trigger: 'change' }],
@@ -434,8 +482,9 @@ const questionTypes = [
   { label: '判断题', value: 'TRUE_FALSE' }, { label: '填空题', value: 'FILL_BLANK' }, { label: '简答题', value: 'SHORT_ANSWER' }
 ]
 
-const isGenerating = computed(() => project.value?.generationStatus === 'RUNNING')
+const isGenerating = computed(() => ['RUNNING', 'WAITING'].includes(project.value?.generationStatus))
 const generatingLabel = computed(() => {
+  if (project.value?.generationStatus === 'WAITING') return '等待课程资料处理，有可用内容后自动生成'
   const stage = project.value?.currentStage
   if (stage === 'CONFIG') return '正在设计课程骨架'
   if (stage === 'OUTLINE_REVIEW') return '正在生成课时 Markdown'
@@ -491,18 +540,52 @@ function loadKnowledgeBases() {
 }
 function loadRecentDrafts() {
   return guardedDrafts(async (isCurrent) => {
-    const res = requireSuccess(await listPreparations())
+    const res = requireSuccess(await listPreparations(props.courseId ? { courseId: props.courseId } : {}))
     if (isCurrent()) recentDrafts.value = records(res.data).slice(0, 20)
   })
 }
-function loadInitialData() {
-  return Promise.all([loadCategories(), loadKnowledgeBases(), loadRecentDrafts()])
+async function loadInitialData() {
+  await Promise.all([loadCategories(), props.courseId ? loadCourseContext() : loadKnowledgeBases(), loadRecentDrafts()])
+  if (props.courseId) {
+    applyCourseConfig()
+    const latest = recentDrafts.value.find(draft => draft.projectStatus === 'DRAFT')
+    if (latest) await resumeDraft(latest.id)
+    const local = configSave.readLocal()
+    if (local && (!local.projectId || Number(local.projectId) === Number(project.value?.id)) && activeStep.value === 0) {
+      Object.assign(config, defaultConfig(), local.config || {})
+      applyCourseConfig()
+    }
+    await nextTick()
+    configurationReady.value = true
+  }
 }
+function applyCourseConfig() {
+  if (!props.courseId || !courseInfo.value) return
+  Object.assign(config, { targetCourseId: props.courseId, title: courseInfo.value.title, categoryId: courseInfo.value.categoryId, description: courseInfo.value.description || '', difficulty: courseInfo.value.difficulty || 'beginner' })
+}
+async function loadCourseContext() {
+  courseSourceLoading.value = true; courseSourceError.value = ''
+  try {
+    const [course, kb] = await Promise.all([getCourseById(props.courseId), getCourseKnowledgeBase(props.courseId)])
+    courseInfo.value = requireSuccess(course).data
+    const library = unwrapRag(kb)
+    courseSourceFiles.value = ragList(await listDocuments(library.id))
+    applyCourseConfig()
+  } catch (problem) { courseSourceError.value = problem?.message || '课程资料读取失败' }
+  finally { courseSourceLoading.value = false }
+}
+function openCourseMaterials() {
+  router.push(props.courseId ? { path: `/courses/${props.courseId}`, query: { tab: 'materials' } } : { path: '/teacher-knowledge-base', query: { kbId: project.value?.ownedKnowledgeBaseId } })
+}
+
 function readProject(id) {
   lastProjectReadId = id
   return guardedProject(async (isCurrent) => {
     const res = requireSuccess(await getPreparation(id))
-    if (isCurrent()) applyProject(res.data)
+    if (isCurrent()) {
+      if (props.courseId && Number(res.data.config?.targetCourseId) !== props.courseId) throw new Error('该备课草稿属于其他课程')
+      applyProject(res.data)
+    }
   })
 }
 function retryProject() {
@@ -510,6 +593,8 @@ function retryProject() {
 }
 async function resumeDraft(id) {
   if (!id) return
+  if (props.courseId && configurationReady.value && !await configSave.flush()) return
+  configSave.reset()
   await readProject(id)
   // Keep the picker on the draft actually on screen.
   if (projectFailed.value) selectedDraftId.value = project.value?.id ?? null
@@ -537,9 +622,16 @@ function applyProject(data) {
   applyingProject = true
   if (data.id !== project.value?.id) editingContext += 1
   project.value = data
+  lastApplicationId.value = data.applicationId || null
+  if (props.courseId && data.projectStatus === 'PUBLISHED') {
+    previewPreparationApplication(data.id).then(response => {
+      if (project.value?.id === data.id && response.code === '200' && !response.data.rolledBack) lastApplicationId.value = response.data.applicationId
+    }).catch(() => {})
+  }
   selectedDraftId.value = data.id
   Object.assign(config, defaultConfig(), data.config || {})
   config.questionConfig = { ...defaultConfig().questionConfig, ...(data.config?.questionConfig || {}) }
+  applyCourseConfig()
   config.knowledgeBaseIds = [...(data.knowledgeBaseIds || data.config?.knowledgeBaseIds || [])]
   Object.assign(outline, { courseDescription: data.outline?.courseDescription || '', chapters: structuredClone(data.outline?.chapters || []) })
   lessons.value = structuredClone(data.lessons || [])
@@ -547,7 +639,7 @@ function applyProject(data) {
   activeLessonKey.value = lessons.value[0]?.lessonKey || ''
   openQuestionGroups.value = questionGroups.value.map(group => group.chapterKey)
   activeStep.value = stepFromStage(data.currentStage)
-  if (data.generationStatus === 'RUNNING') {
+  if (['RUNNING', 'WAITING'].includes(data.generationStatus)) {
     lastShownGenerationErrorKey = ''
     schedulePoll()
   }
@@ -606,14 +698,18 @@ const warnBeforeLeave = event => {
   if (['pending', 'saving', 'error', 'offline'].includes(draftSave.state.value)) { event.preventDefault(); event.returnValue = '' }
 }
 window.addEventListener('beforeunload', warnBeforeLeave)
-function startNewDraft() {
+async function startNewDraft() {
   if (contextBusy.value) return
+  if (props.courseId && !await configSave.flush()) return
+  configSave.clearLocal(); configSave.reset()
+  lastApplicationId.value = null
   stopPoll(); stopSourceWait(); resetProjectRead(); project.value = null; selectedDraftId.value = null; activeStep.value = 0
   editingContext += 1
   writeError.value = null
   lastShownGenerationErrorKey = ''
   Object.assign(config, defaultConfig()); Object.assign(outline, { courseDescription: '', chapters: [] })
   lessons.value = []; questionGroups.value = []; uploadFiles.value = []; uploadFileList.value = []
+  applyCourseConfig()
 }
 async function refreshProject() {
   if (project.value?.id) await readProject(project.value.id)
@@ -686,7 +782,8 @@ function handleUploadRemove(file) {
 }
 async function saveConfigAndGenerateOutline() {
   try { await configFormRef.value.validate() } catch { return }
-  if (!config.questionConfig.types.length) return ElMessage.warning('请至少选择一种题型')
+  if (config.includeQuestions && !config.questionConfig.types.length) return ElMessage.warning('请至少选择一种题型')
+  if (props.courseId && !await configSave.flush()) return ElMessage.error('备课设置尚未保存，请稍后重试')
   pinEditingContext()
   submitting.value = true
   try {
@@ -705,7 +802,7 @@ async function saveConfigAndGenerateOutline() {
       catch { return }
       restart = true
     } else restart = config.generationMode !== 'STEP'
-    if (project.value.sourceFiles?.some(file => file.availability === 'PROCESSING')) return waitForSourcesThenGenerate(target, restart)
+    if (!props.courseId && project.value.sourceFiles?.some(file => file.availability === 'PROCESSING')) return waitForSourcesThenGenerate(target, restart)
     res = await startConfiguredGeneration(target.id, restart)
     if (res.code === '200') { applyProject(res.data); schedulePoll() }
   } catch (error) {
@@ -832,6 +929,52 @@ function saveQuestionEdit() {
   questionDialogVisible.value = false
 }
 
+async function previewApplication() {
+  const target = pinEditingContext()
+  if (!target.id) return
+  publishing.value = true
+  try {
+    await draftSave.flush()
+    applicationPreview.value = requireSuccess(await previewPreparationApplication(target.id)).data
+    courseInfo.value = requireSuccess(await getCourseById(props.courseId)).data
+    Object.keys(replacementTargets).forEach(key => delete replacementTargets[key])
+    if (applicationPreview.value.alreadyApplied) {
+      lastApplicationId.value = applicationPreview.value.applicationId
+      await readProject(target.id)
+      return
+    }
+    applicationVisible.value = true
+  } catch (problem) { reportWriteFailure('应用预览未加载', problem) }
+  finally { publishing.value = false }
+}
+async function applyApplication() {
+  const replacements = Object.entries(replacementTargets).filter(([, id]) => id).map(([lessonKey, targetLessonId]) => ({ lessonKey, targetLessonId }))
+  if (new Set(replacements.map(item => item.targetLessonId)).size !== replacements.length) return ElMessage.warning('同一个原课时只能选择一次')
+  publishing.value = true
+  try {
+    const result = requireSuccess(await applyPreparationToCourse(project.value.id, { courseVersion: applicationPreview.value.courseVersion, replacements }))
+    lastApplicationId.value = result.data.applicationId
+    applicationVisible.value = false
+    project.value = { ...project.value, projectStatus: 'PUBLISHED', publishedCourseId: props.courseId }
+    emit('applied', result.data)
+    await readProject(project.value.id)
+    await loadRecentDrafts()
+    ElMessage.success('生成内容已应用到当前课程')
+  } catch (problem) { reportWriteFailure('内容未应用，请重新预览后重试', problem) }
+  finally { publishing.value = false }
+}
+async function rollbackApplication() {
+  try { await ElMessageBox.confirm('恢复应用前的课时内容，并撤回本次新增的内容？', '回退本次应用', { type: 'warning' }) } catch { return }
+  publishing.value = true
+  try {
+    requireSuccess(await rollbackPreparationApplication(project.value.id, lastApplicationId.value))
+    lastApplicationId.value = null
+    emit('applied')
+    ElMessage.success('已回退本次应用')
+  } catch (problem) { reportWriteFailure('回退未完成', problem) }
+  finally { publishing.value = false }
+}
+
 async function publishCourse() {
   if (contextBusy.value) return
   const target = pinEditingContext()
@@ -853,7 +996,7 @@ async function publishCourse() {
     reportWriteFailure('课程草稿发布结果未确认', error)
   } finally { publishing.value = false }
 }
-function openPublishedCourse() { router.push(`/courses/${project.value.publishedCourseId}`) }
+function openPublishedCourse() { router.push({ path: `/courses/${props.courseId || project.value.publishedCourseId}`, query: { tab: 'content' } }) }
 
 onMounted(loadInitialData)
 onBeforeUnmount(() => {

@@ -88,6 +88,11 @@ public class NativeRagController {
     @GetMapping("/documents/{id}/chunks")
     public Result chunks(@PathVariable String id) { return service.chunks(id); }
 
+    @GetMapping("/courses/{courseId}/chunks/{id}")
+    public Result courseChunk(@PathVariable Integer courseId, @PathVariable String id) {
+        return service.courseChunk(courseId, id);
+    }
+
     @GetMapping("/chunks/{id}")
     public Result chunk(@PathVariable String id) { return service.chunk(id); }
 

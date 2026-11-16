@@ -47,6 +47,9 @@ async function fixture(page, { state = 'OCR', empty = false, textSource = false,
     calls.push({ path, method: request.method(), body: isJson && request.postData() ? request.postDataJSON() : null,
       auth: request.headers().authorization, url: request.url() })
     const ok = data => route.fulfill({ json: { code: '200', data } })
+    if (path === '/courses/41') return ok({ id: 41, title: '课程处理测试', teacherId: 7, status: 2 })
+    if (path === '/api/rag/courses/41/knowledge-base') return ok({ id: kbId, name: 'K02处理测试库', owner_id: 7, course_id: 41, read_only: false, knowledge_count: uploaded ? 1 : 0 })
+
     if (path === '/api/rag/knowledge-bases') return ok([{ id: kbId, name: 'K02处理测试库', description: '合成资料', owner_id: 7, read_only: false, shared: false, knowledge_count: uploaded ? 1 : 0 }])
     if (path === `/api/rag/knowledge-bases/${kbId}/documents`) {
       if (request.method() === 'POST') {
@@ -100,8 +103,8 @@ async function fixture(page, { state = 'OCR', empty = false, textSource = false,
     if (path.endsWith('/sessions')) return ok([])
     return ok([])
   })
-  await page.goto('/teacher-knowledge-base')
-  await expect(page.getByRole('tab', { name: '资料与出处' })).toBeVisible()
+  await page.goto('/courses/41?tab=materials')
+  await expect(page.getByRole('tab', { name: '课程资料' })).toBeVisible()
   return calls
 }
 
@@ -109,7 +112,7 @@ test('queued upload shows background work and cancellation never means parsed su
   const calls = await fixture(page, { empty: true })
   await expect(page.getByText('单文件20 MB，PDF/PPTX最多200页')).toBeVisible()
   await page.locator('input[type=file]').setInputFiles({ name: 'scan.pdf', mimeType: 'application/pdf', buffer: Buffer.from('%PDF-UI-fixture-only') })
-  await expect(page.getByText('资料已上传，等待后台处理')).toBeVisible()
+  await expect(page.locator('.upload-queue')).toContainText('已上传')
   const status = page.getByTestId(`processing-status-${docId}`)
   await expect(status).toContainText('正在识别图中文字')
   await expect(status).not.toContainText('解析完成')

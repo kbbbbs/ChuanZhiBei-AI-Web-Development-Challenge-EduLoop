@@ -11,7 +11,7 @@
 <script setup>
 import { ref, watch, onBeforeUnmount } from 'vue'
 import { getDocumentPagePreview } from '@/api/rag'
-const props = defineProps({ documentId: String, page: Number, version: Number })
+const props = defineProps({ documentId: String, page: Number, version: Number, courseId: Number })
 const url = ref(''), loading = ref(false), error = ref('')
 let controller, generation = 0
 function clear() {
@@ -26,13 +26,13 @@ async function load() {
   controller = new AbortController()
   loading.value = true
   try {
-    const blob = await getDocumentPagePreview(props.documentId, props.page, props.version, { signal: controller.signal })
+    const blob = await getDocumentPagePreview(props.documentId, props.page, props.version, { signal: controller.signal, courseId: props.courseId })
     if (current === generation) url.value = URL.createObjectURL(blob)
   } catch (problem) {
     if (current === generation) error.value = problem?.message || '原页图片暂时无法加载，请重试或下载原始文件'
   } finally { if (current === generation) loading.value = false }
 }
-watch(() => [props.documentId, props.page, props.version], load, { immediate: true })
+watch(() => [props.documentId, props.page, props.version, props.courseId], load, { immediate: true })
 onBeforeUnmount(clear)
 </script>
 

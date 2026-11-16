@@ -2,6 +2,7 @@
   <div class="course-list workspace-page">
     <PageHeader eyebrow="课程与班级" title="课程管理" description="创建课程、维护章节内容，并控制课程的上架状态。">
       <template #actions>
+        <el-button @click="router.push('/teacher-knowledge-base')">整理旧资料归属</el-button>
         <el-button type="primary" @click="handleCreate">新建课程</el-button>
       </template>
     </PageHeader>
@@ -51,7 +52,8 @@
         <el-table-column label="操作" :width="narrow ? ROW_SHEET_COLUMN_WIDTH : 320" fixed="right">
           <template #default="{ row }">
             <RowActions :label="row.title">
-              <el-button size="small" @click="handleDetail(row)">详情</el-button>
+              <el-button size="small" @click="handleDetail(row)">进入课程</el-button>
+              <el-button v-if="row.status === 2" size="small" @click="router.push({ path: `/courses/${row.id}`, query: { setup: 'materials' } })">继续准备</el-button>
               <el-button size="small" type="primary" @click="handleEdit(row)">编辑</el-button>
               <el-button v-if="row.status !== 1" size="small" type="success" @click="handleEnable(row)">启用</el-button>
               <el-button size="small" type="danger" @click="handleDelete(row)">删除</el-button>

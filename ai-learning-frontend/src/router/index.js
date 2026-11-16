@@ -116,14 +116,14 @@ export const layoutChildren = [
   {
     path: 'resource-gen',
     name: 'IntelligentResourceGen',
-    component: () => import('../views/teacher/IntelligentResourceGen.vue'),
-    meta: { title: '智能资源生成', icon: 'Lightning', roles: ['admin', 'teacher'], requiresAuth: true }
+    component: () => import('../views/teacher/PreparationCourseEntry.vue'),
+    meta: { title: '课程智能备课', hidden: true, icon: 'Lightning', roles: ['admin', 'teacher'], requiresAuth: true }
   },
   {
     path: 'teacher-knowledge-base',
     name: 'TeacherKnowledgeBase',
-    component: () => import('../views/teacher/TeacherKnowledgeBase.vue'),
-    meta: { title: '知识库管理', icon: 'Collection', roles: ['admin', 'teacher'], requiresAuth: true }
+    component: () => import('../views/teacher/LegacyKnowledgeAssignment.vue'),
+    meta: { title: '资料归属整理', hidden: true, icon: 'Collection', roles: ['admin', 'teacher'], requiresAuth: true }
   },
   {
     path: 'agent-chat',

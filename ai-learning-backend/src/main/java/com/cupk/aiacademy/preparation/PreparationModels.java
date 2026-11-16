@@ -19,6 +19,8 @@ public final class PreparationModels {
     public static class Config {
         @NotBlank
         private String title;
+        private Integer targetCourseId;
+        private Boolean useCourseInfoOnly = false;
         @NotNull
         private Integer categoryId;
         private String description;

@@ -17,6 +17,9 @@ async function fixture(page, { response = {}, chunkResponse = hit, secondFailure
   await page.route('**/backend/**', async route => {
     const request = route.request(), path = new URL(request.url()).pathname.replace(/^\/backend/, '')
     const ok = data => route.fulfill({ json: { code: '200', data } })
+    if (path === '/courses/41') return ok({ id: 41, title: '课程检索测试', teacherId: 7, status: 2 })
+    if (path === '/api/rag/courses/41/knowledge-base') return ok({ id: kb, name: 'K03算法讲义', owner_id: 7, course_id: 41, knowledge_count: 1 })
+
     if (path === '/api/rag/knowledge-bases') return ok([{ id: kb, name: 'K03算法讲义', description: '检索核验', owner_id: 7, knowledge_count: 1 }])
     if (path.endsWith('/documents')) return ok([{ id: doc, title: hit.title, file_name: '讲义.pdf', parse_status: 'success', page_count: 4, chunk_count: 1 }])
     if (path === '/api/rag/search') {
@@ -35,7 +38,7 @@ async function fixture(page, { response = {}, chunkResponse = hit, secondFailure
     }
     return ok([])
   })
-  await page.goto('/teacher-knowledge-base')
+  await page.goto('/courses/41?tab=search')
   await expect(page.getByRole('tab', { name: '检索与验证' })).toBeVisible()
 }
 async function search(page) {
@@ -85,7 +88,7 @@ test('a failed new search clears the previous actual mode and its source snapsho
 
 test('completed answers show only actual returned retrieval mode', async ({ page }) => {
   await fixture(page)
-  await page.getByRole('tab', { name: '知识问答' }).click()
+  await page.getByRole('tab', { name: '智能问答' }).click()
   await page.getByPlaceholder('例如：这节课的核心概念是什么？').fill('二分查找如何工作')
   await page.getByRole('button', { name: '发送', exact: true }).click()
   await expect(page.locator('.chat-message.assistant')).toContainText('本次检索：关键词与语义联合检索')
@@ -174,7 +177,7 @@ test('search results show source pages inline and reveal text only on request', 
 
 test('knowledge chat keeps its source drawer', async ({ page }) => {
   await fixture(page)
-  await page.getByRole('tab', { name: '知识问答' }).click()
+  await page.getByRole('tab', { name: '智能问答' }).click()
   await page.getByPlaceholder('例如：这节课的核心概念是什么？').fill('二分查找')
   await page.getByRole('button', { name: '发送', exact: true }).click()
   await page.getByRole('button', { name: '[1] K03算法讲义 · 第 3 页', exact: true }).click()

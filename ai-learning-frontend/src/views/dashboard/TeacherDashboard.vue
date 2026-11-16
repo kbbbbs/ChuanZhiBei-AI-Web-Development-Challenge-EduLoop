@@ -68,10 +68,10 @@
         <section class="panel feature-panel">
           <span class="feature-icon"><el-icon><Cpu /></el-icon></span>
           <p class="section-kicker">教学智能域</p>
-          <h2>知识库与 Agent</h2>
+          <h2>课程资料与 Agent</h2>
           <p>维护课程知识资产，辅助生成教学任务、检索资料和组织备课内容。</p>
           <div class="stack-actions">
-            <el-button type="primary" @click="go('/teacher-knowledge-base')">知识库管理</el-button>
+            <el-button type="primary" @click="go('/courses')">管理课程资料</el-button>
             <el-button @click="openAgentAssistant()">打开 Agent 助手</el-button>
           </div>
         </section>
@@ -151,7 +151,7 @@ const teachingActions = [
   { label: '课程管理', description: '建设章节、课时与互动内容', path: '/courses', icon: Reading },
   { label: '教学班管理', description: '维护授课班级与学生名单', path: '/teaching-classes', icon: School },
   { label: '通知管理', description: '发布课堂通知和学习提醒', path: '/notices', icon: Bell },
-  { label: '资源生成', description: '生成大纲、讲义与练习', path: '/resource-gen', icon: Lightning },
+  { label: '新建课程', description: '准备资料并按需生成课程内容', path: '/courses/create', icon: Lightning },
 ]
 
 const assessmentActions = [

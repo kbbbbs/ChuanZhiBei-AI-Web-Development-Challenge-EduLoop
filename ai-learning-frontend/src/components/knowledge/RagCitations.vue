@@ -14,7 +14,7 @@
         <p v-if="sourceVersionLabel(selected)" class="source-location" data-testid="source-version">{{ sourceVersionLabel(selected) }}</p>
         <details v-if="selected?.indexVersion" class="source-snapshot"><summary>索引快照</summary><code data-testid="source-index-version">{{ selected.indexVersion }}</code></details>
         <el-alert v-if="loadError" :title="loadError" type="error" :closable="false" show-icon />
-        <OriginalPagePreview v-if="visible && !loading && !loadError && selected" :document-id="selected.documentId" :page="selected.page == null ? undefined : Number(selected.page)" :version="selected.documentVersion == null ? undefined : Number(selected.documentVersion)" />
+        <OriginalPagePreview v-if="visible && !loading && !loadError && selected" :course-id="studentCourseId" :document-id="selected.documentId" :page="selected.page == null ? undefined : Number(selected.page)" :version="selected.documentVersion == null ? undefined : Number(selected.documentVersion)" />
         <template v-if="inline && !loading && !loadError && selected">
           <el-button :aria-expanded="textVisible" @click="textVisible = !textVisible">{{ textVisible ? '收起原文' : '查看原文' }}</el-button>
           <pre v-if="textVisible" class="source-text">{{ selected.content || '暂无文字内容' }}</pre>
@@ -26,12 +26,15 @@
 </template>
 
 <script setup>
-import { ref, watch, onBeforeUnmount } from 'vue'
+import { computed, ref, watch, onBeforeUnmount } from 'vue'
 import { sourceVersionLabel } from '@/utils/retrievalStatus'
 import { ElMessage, ElDrawer } from 'element-plus'
-import { getChunk, downloadDocument, unwrapRag } from '@/api/rag'
+import { getChunk, getCourseChunk, downloadCourseDocument, downloadDocument, unwrapRag } from '@/api/rag'
 import OriginalPagePreview from './OriginalPagePreview.vue'
-const props = defineProps({ citations: { type: Array, default: () => [] }, inline: Boolean })
+import { useUserStore } from '@/store/user'
+const props = defineProps({ citations: { type: Array, default: () => [] }, inline: Boolean, courseId: Number })
+const user = useUserStore()
+const studentCourseId = computed(() => user.roleCode === 'student' ? props.courseId : undefined)
 const textVisible = ref(false)
 const visible = ref(false)
 const loading = ref(false)
@@ -52,7 +55,10 @@ async function openSource(source) {
   if (!source.chunkId) return
   loading.value = true
   try {
-    const chunk = unwrapRag(await getChunk(source.chunkId, { signal: controller.signal, silentError: true }))
+    const config = { signal: controller.signal, silentError: true }
+    const chunk = unwrapRag(await (studentCourseId.value
+      ? getCourseChunk(studentCourseId.value, source.chunkId, config)
+      : getChunk(source.chunkId, config)))
     if (source.indexVersion && chunk.indexVersion && source.indexVersion !== chunk.indexVersion) throw new Error('引用对应的索引版本已改变，请重新检索。')
     if (source.documentVersion != null && chunk.documentVersion != null && source.documentVersion !== chunk.documentVersion) throw new Error('引用对应的资料版本已改变，请重新检索。')
     if (version === sourceVersion) selected.value = { ...source, ...chunk,
@@ -72,7 +78,9 @@ onBeforeUnmount(() => { sourceVersion++; sourceController?.abort() })
 async function download() {
   downloading.value = true
   try {
-    const blob = await downloadDocument(selected.value.documentId)
+    const blob = await (studentCourseId.value
+      ? downloadCourseDocument(studentCourseId.value, selected.value.documentId, selected.value.documentVersion)
+      : downloadDocument(selected.value.documentId))
     if (!(blob instanceof Blob)) throw new Error('原始文件下载失败')
     if (blob.type.includes('application/json')) {
       const payload = JSON.parse(await blob.text())

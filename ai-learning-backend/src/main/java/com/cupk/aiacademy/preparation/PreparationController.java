@@ -30,8 +30,8 @@ public class PreparationController {
     }
 
     @GetMapping
-    public Result list() {
-        return Result.success(preparationService.list());
+    public Result list(@RequestParam(required = false) Integer courseId) {
+        return Result.success(preparationService.list(courseId));
     }
 
     @GetMapping("/{id}")

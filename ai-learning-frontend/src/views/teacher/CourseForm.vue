@@ -3,9 +3,13 @@
     <PageHeader
       eyebrow="课程与班级"
       :title="isEdit ? '编辑课程' : '新建课程'"
-      :description="isEdit ? '修改课程信息。章节和课时在课程详情中维护。' : '填写基本信息；上传课件时会按标题自动生成章节和课时。'"
+      :description="isEdit ? '修改课程信息与发布状态。' : '先保存课程信息，再上传资料并准备课程内容。'"
     />
 
+    <el-steps v-if="!isEdit" :active="0" align-center class="course-steps">
+      <el-step title="基本信息" /><el-step title="课程资料" /><el-step title="课程内容" />
+    </el-steps>
+    <p v-if="!isEdit" class="field-hint" role="status">填写内容自动暂存，课程以草稿保存。</p>
     <ErrorNotice
       v-if="loadFailed"
       title="课程详情未加载"
@@ -54,35 +58,14 @@
           <el-input v-model="form.coverUrl" placeholder="请输入封面URL" />
         </el-form-item>
 
-        <el-form-item v-if="!isEdit" label="导入课件">
-          <el-upload
-            ref="uploadRef"
-            :auto-upload="false"
-            multiple
-            :limit="10"
-            accept=".ppt,.pptx,.pdf"
-            :on-change="handleFileChange"
-            :on-remove="handleFileRemove"
-            :on-exceed="handleFileExceed"
-            :file-list="fileList"
-          >
-            <template #trigger>
-              <el-button>选择文件</el-button>
-            </template>
-            <template #tip>
-              <div class="el-upload__tip">可选，上传 PPT/PPTX/PDF 文件，将根据标题自动生成章节和课时。支持多选。</div>
-            </template>
-          </el-upload>
-        </el-form-item>
-
-        <el-form-item label="状态" prop="status">
+        <el-form-item v-if="isEdit" label="状态" prop="status">
           <el-radio-group v-model="form.status">
             <el-radio :label="2">草稿</el-radio>
             <el-radio :label="1">发布</el-radio>
           </el-radio-group>
         </el-form-item>
 
-        <el-form-item v-if="form.status === 1" label="发布通知">
+        <el-form-item v-if="isEdit && form.status === 1" label="发布通知">
           <div class="notice-option">
             <el-checkbox v-model="form.publishNotice">同时发布一条课程通知</el-checkbox>
             <span>通知将作为全站课程通知展示给学生。</span>
@@ -91,8 +74,9 @@
       </el-form>
 
       <div class="form-actions">
-        <el-button @click="handleCancel">取消</el-button>
-        <el-button type="primary" :loading="submitLoading" :disabled="!canSubmit" @click="handleSubmit">提交</el-button>
+        <el-button @click="handleCancel">{{ isEdit ? '返回课程' : '返回列表' }}</el-button>
+        <el-button v-if="!isEdit" :loading="submitLoading" :disabled="!canSubmit" @click="handleSubmit(true)">保存草稿并退出</el-button>
+        <el-button type="primary" :loading="submitLoading" :disabled="!canSubmit" @click="handleSubmit(false)">{{ isEdit ? '保存课程设置' : '下一步，上传资料' }}</el-button>
       </div>
     </section>
   </div>
@@ -106,14 +90,14 @@ import { useUserStore } from '@/store/user'
 import ErrorNotice from '@/components/ui/ErrorNotice.vue'
 import PageHeader from '@/components/ui/PageHeader.vue'
 import { useGuardedLoad } from '@/composables/useGuardedLoad'
-import { getCourseById, addCourse, addCourseWithOutline, updateCourse, getCategories } from '@/utils/course'
+import { getCourseById, addCourse, updateCourse, getCategories } from '@/utils/course'
 import { currentUserId, requireSuccess } from '@/utils/apiHelpers'
 
 const router = useRouter()
 const route = useRoute()
 const userStore = useUserStore()
 const formRef = ref(null)
-const uploadRef = ref(null)
+
 
 const editingId = computed(() => {
   const id = Number(route.query.id)
@@ -134,8 +118,19 @@ const canSubmit = computed(() => (isEdit.value ? !formLocked.value : !categories
 const submitLoading = ref(false)
 const categories = ref([])
 const categoriesEmpty = computed(() => !categoriesLoading.value && !categoriesFailed.value && !categories.value.length)
-const selectedFiles = ref([])
-const fileList = ref([])
+const draftStorageKey = `eduloop:course-create:${currentUserId(userStore)}`
+const creationKey = ref(crypto.randomUUID())
+function restoreCreateDraft() {
+  try {
+    const saved = JSON.parse(localStorage.getItem(draftStorageKey) || 'null')
+    if (saved?.form) Object.assign(form, saved.form, { status: 2, publishNotice: false })
+    if (saved?.creationKey) creationKey.value = saved.creationKey
+  } catch { /* A new draft remains usable if browser storage is unavailable. */ }
+}
+function persistCreateDraft() {
+  if (isEdit.value) return
+  try { localStorage.setItem(draftStorageKey, JSON.stringify({ form: { ...form }, creationKey: creationKey.value })) } catch { /* Keep the current form available. */ }
+}
 
 const defaultForm = () => ({
   title: '',
@@ -144,7 +139,7 @@ const defaultForm = () => ({
   difficulty: 'beginner',
   description: '',
   coverUrl: '',
-  status: 1,
+  status: 2,
   publishNotice: false
 })
 
@@ -176,7 +171,8 @@ const loadCourse = (id) => guarded(async (isCurrent) => {
 
 const retryCourse = () => loadCourse(editingId.value)
 
-const handleSubmit = async () => {
+const handleSubmit = async (exitAfterSave = false) => {
+  if (submitLoading.value) return
   try {
     await formRef.value.validate()
   } catch (e) {
@@ -186,63 +182,37 @@ const handleSubmit = async () => {
   // Checked after validation, which awaits, so a route change cannot redirect this save.
   if (!canSubmit.value) return
   const courseId = editingId.value
-  const data = { ...form }
+  const data = { ...form, ...(!courseId ? { status: 2, publishNotice: false, creationKey: creationKey.value } : {}) }
   let res
 
   submitLoading.value = true
   try {
     if (courseId) {
       res = await updateCourse(courseId, data)
-    } else if (selectedFiles.value.length) {
-      res = await addCourseWithOutline(data, selectedFiles.value)
     } else {
       res = await addCourse(data)
     }
 
-    if (res.code === '200') {
-      const result = res.data || {}
-      const noticeSuffix = data.publishNotice ? '，通知已同步发布' : ''
-      if (!courseId && selectedFiles.value.length) {
-        const chaptersCreated = result.chaptersCreated || 0
-        const lessonsCreated = result.lessonsCreated || 0
-        const warnings = Array.isArray(result.warnings) ? result.warnings.filter(Boolean) : []
-        ElMessage.success(`创建成功，已生成 ${chaptersCreated} 个章节 / ${lessonsCreated} 个课时${noticeSuffix}`)
-        if (warnings.length) {
-          ElMessage.warning(warnings[0])
-        }
-        router.push(`/courses/${result.courseId || ''}`)
-      } else {
-        ElMessage.success(`${courseId ? '修改成功' : '创建成功'}${noticeSuffix}`)
-        router.push('/courses')
-      }
+    requireSuccess(res)
+    if (courseId) {
+      ElMessage.success(data.publishNotice ? '课程已保存，通知已发布' : '课程设置已保存')
+      router.push({ path: `/courses/${courseId}`, query: { tab: 'settings' } })
+    } else {
+      const id = Number(res.data?.id || res.data?.courseId)
+      if (!id) throw new Error('课程保存结果缺少课程编号，请重试')
+      try { localStorage.removeItem(draftStorageKey) } catch { /* Storage unavailable. */ }
+      ElMessage.success('课程草稿已保存')
+      router.replace(exitAfterSave ? '/courses' : { path: `/courses/${id}`, query: { setup: 'materials' } })
     }
   } catch (e) {
-    // 全局已提示
+    ElMessage.error(e.message || '课程保存失败，填写内容已保留，可重试')
   } finally {
     submitLoading.value = false
   }
 }
 
 const handleCancel = () => {
-  router.back()
-}
-
-const handleFileChange = (uploadFile) => {
-  const raw = uploadFile?.raw
-  if (raw) {
-    selectedFiles.value.push(raw)
-    fileList.value = [...selectedFiles.value].map((f, i) => ({ name: f.name, uid: i }))
-  }
-}
-
-const handleFileRemove = (uploadFile) => {
-  const idx = selectedFiles.value.findIndex(f => f.name === (uploadFile?.name || ''))
-  if (idx >= 0) selectedFiles.value.splice(idx, 1)
-  fileList.value = [...selectedFiles.value].map((f, i) => ({ name: f.name, uid: i }))
-}
-
-const handleFileExceed = () => {
-  ElMessage.warning('最多上传 10 个文件')
+  router.push(isEdit.value ? `/courses/${editingId.value}` : '/courses')
 }
 
 onMounted(() => {
@@ -256,14 +226,13 @@ watch(
     loadedCourseId.value = null
     formRef.value?.clearValidate?.()
     Object.assign(form, defaultForm())
-    selectedFiles.value = []
-    fileList.value = []
-    uploadRef.value?.clearFiles?.()
-
     if (id) loadCourse(id)
+    else restoreCreateDraft()
   },
   { immediate: true }
 )
+
+watch(form, persistCreateDraft, { deep: true })
 
 watch(
   () => form.status,
@@ -276,6 +245,7 @@ watch(
 </script>
 
 <style scoped>
+.course-steps { margin: 12px 0 24px; }
 .field-pair {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));

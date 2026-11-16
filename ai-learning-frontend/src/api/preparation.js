@@ -3,7 +3,7 @@ import request from '@/utils/request.js'
 const base = '/api/preparations'
 
 export const createPreparation = data => request.post(base, data)
-export const listPreparations = () => request.get(base)
+export const listPreparations = (params = {}) => request.get(base, { params })
 export const getPreparation = id => request.get(`${base}/${id}`)
 export const updatePreparationConfig = (id, data) => request.put(`${base}/${id}/config`, data)
 
@@ -26,3 +26,8 @@ export const generatePreparationAll = (id, restart = false) => request.post(`${b
 export const markPreparationReady = id => request.post(`${base}/${id}/ready`)
 export const savePreparationQuestions = (id, data, config = {}) => request.put(`${base}/${id}/questions`, data, config)
 export const publishPreparation = id => request.post(`${base}/${id}/publish`)
+
+export const previewPreparationApplication = id => request.get(`${base}/${id}/apply-preview`)
+export const applyPreparationToCourse = (id, data) => request.post(`${base}/${id}/apply`, data)
+export const rollbackPreparationApplication = (id, applicationId) => request.post(`${base}/${id}/rollback`, { applicationId })
+export const bindPreparationCourse = (id, courseId) => request.post(`${base}/${id}/bind-course`, { courseId })

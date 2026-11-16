@@ -28,6 +28,12 @@ public class RagIngestionController {
         return ResponseEntity.ok().contentType(MediaType.IMAGE_PNG).header(HttpHeaders.CACHE_CONTROL,"private, no-store")
                 .header("X-Content-Type-Options","nosniff").body(service.preview(id,page,version));
     }
+    @GetMapping("/courses/{courseId}/documents/{id}/versions/{version}/pages/{page}/preview")
+    public ResponseEntity<byte[]> coursePreview(@PathVariable Integer courseId, @PathVariable String id,
+            @PathVariable int version, @PathVariable int page) {
+        return ResponseEntity.ok().contentType(MediaType.IMAGE_PNG).header(HttpHeaders.CACHE_CONTROL,"private, no-store")
+                .header("X-Content-Type-Options","nosniff").body(service.coursePreview(courseId,id,page,version));
+    }
     @ExceptionHandler(RagAccessException.class) public ResponseEntity<Result> denied(RagAccessException error){
         return ResponseEntity.status(Integer.parseInt(error.code())).body(Result.error(error.code(),error.getMessage()));
     }

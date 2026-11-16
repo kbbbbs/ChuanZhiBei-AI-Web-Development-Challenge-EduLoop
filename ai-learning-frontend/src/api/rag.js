@@ -9,6 +9,9 @@ const checked = async (promise) => {
   return result
 }
 export const listKnowledgeBases = (params = {}) => checked(request.get(`${BASE}/knowledge-bases`, { params }))
+export const getCourseKnowledgeBase = courseId => checked(request.get(`${BASE}/courses/${courseId}/knowledge-base`))
+export const getCourseDocumentAccess = courseId => checked(request.get(`${BASE}/courses/${courseId}/document-access`))
+export const updateCourseDocumentAccess = (courseId, data) => checked(request.put(`${BASE}/courses/${courseId}/document-access`, data))
 export const createKnowledgeBase = (data) => checked(request.post(`${BASE}/knowledge-bases`, data))
 export const updateKnowledgeBase = (id, data) => checked(request.put(`${BASE}/knowledge-bases/${id}`, data))
 export const deleteKnowledgeBase = (id) => checked(request.delete(`${BASE}/knowledge-bases/${id}`))
@@ -30,8 +33,12 @@ export const getPageEdits = (id, version, config = {}) => checked(request.get(`$
 export const savePageEdits = (id, version, edits) => checked(request.post(`${BASE}/documents/${id}/page-edits`, { version, edits }, { silentError: true }))
 export const applyPageEdits = (id) => checked(request.post(`${BASE}/documents/${id}/page-edits/apply`))
 export const getDocumentPagePreview = async (id, page, version, config = {}) => {
-  const blob = await request.get(`${BASE}/documents/${id}/pages/${page}/preview`, {
-    params: { version }, responseType: 'blob', silentError: true, ...config
+  const { courseId, ...requestConfig } = config
+  const path = courseId
+    ? `${BASE}/courses/${courseId}/documents/${id}/versions/${version}/pages/${page}/preview`
+    : `${BASE}/documents/${id}/pages/${page}/preview`
+  const blob = await request.get(path, {
+    params: courseId ? undefined : { version }, responseType: 'blob', silentError: true, ...requestConfig
   })
   if (!(blob instanceof Blob)) throw new Error('无法读取原页预览')
   if (blob.type.includes('json')) {
@@ -67,6 +74,8 @@ export const getVisualImage = async (id, config = {}) => {
 }
 export const deleteDocument = (id) => checked(request.delete(`${BASE}/documents/${id}`))
 export const getDocumentChunks = (id) => checked(request.get(`${BASE}/documents/${id}/chunks`))
+export const getCourseChunk = (courseId, id, config = {}) => checked(request.get(`${BASE}/courses/${courseId}/chunks/${id}`, config))
+export const downloadCourseDocument = (courseId, id, version) => request.get(`${BASE}/courses/${courseId}/documents/${id}/versions/${version}/download`, { responseType: 'blob' })
 export const getChunk = (id, config = {}) => checked(request.get(`${BASE}/chunks/${id}`, config))
 export const downloadDocument = (id) => request.get(`${BASE}/documents/${id}/download`, { responseType: 'blob' })
 export const uploadDocument = (id, file, config = {}) => {
@@ -75,6 +84,7 @@ export const uploadDocument = (id, file, config = {}) => {
   return checked(request.post(`${BASE}/knowledge-bases/${id}/documents`, body, { timeout: 180000, ...config }))
 }
 export const search = (data, config = {}) => checked(request.post(`${BASE}/search`, {
+  courseId: data.courseId,
   knowledgeBaseIds: data.knowledgeBaseIds || data.kbIds || [],
   query: data.query,
   topK: data.topK || data.limit || 8

@@ -11,7 +11,7 @@ const NAVIGATION = {
     { id: 'overview', title: '概览', items: ['console'] },
     { id: 'course', title: '课程与班级', items: ['courses', 'teaching-classes'] },
     { id: 'assessment', title: '作业与考试', items: ['questions', 'papers', 'homework-papers', 'homeworks', 'exams', 'grade-analysis'] },
-    { id: 'ai-teaching', title: 'AI 备课', items: ['teacher-knowledge-base', 'resource-gen', 'knowledge-base', 'paper-search'] },
+    { id: 'ai-teaching', title: 'AI 备课', items: ['paper-search'] },
     { id: 'work-study', title: '勤工俭学', items: ['work-studies', 'work-study-students'] },
     { id: 'records', title: '通知与记录', items: ['notices', 'operation-logs'] },
   ],
@@ -20,7 +20,7 @@ const NAVIGATION = {
     { id: 'system', title: '系统配置', items: ['settings/models', 'users', 'teacher-applications', 'operation-logs'] },
     { id: 'teaching-ops', title: '教学运营', items: ['courses', 'teaching-classes', 'administrative-classes', 'categories', 'home-course-recommendations', 'notices'] },
     { id: 'assessment', title: '作业与考试', collapsed: true, items: ['questions', 'papers', 'homework-papers', 'homeworks', 'exams', 'grade-analysis'] },
-    { id: 'ai-knowledge', title: '知识与 AI', collapsed: true, items: ['teacher-knowledge-base', 'resource-gen', 'paper-search'] },
+    { id: 'ai-knowledge', title: '知识与 AI', collapsed: true, items: ['paper-search'] },
     { id: 'work-study', title: '勤工俭学', collapsed: true, items: ['work-studies', 'work-study-students'] },
   ],
 }
@@ -29,6 +29,8 @@ const NAVIGATION = {
 const DETAIL_PARENTS = {
   CourseCreate: 'courses',
   CourseDetail: 'courses',
+  TeacherKnowledgeBase: 'courses',
+  IntelligentResourceGen: 'courses',
   ExamGrading: 'exams',
   ExamResults: 'exams',
   HomeworkSubmissions: 'homeworks',

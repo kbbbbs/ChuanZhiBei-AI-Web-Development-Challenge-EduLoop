@@ -1,6 +1,6 @@
 <template>
-  <div class="native-kb-workspace">
-    <aside class="library-panel" v-loading="kbLoading">
+  <div class="native-kb-workspace" :class="{ 'course-workspace': courseId, embedded }">
+    <aside v-if="!courseId" class="library-panel" v-loading="kbLoading">
       <div class="panel-heading"><strong>课程知识库</strong><el-button v-if="manage" size="small" type="primary" @click="openCreate">新建</el-button></div>
       <el-input v-model="keyword" clearable placeholder="搜索名称或描述" aria-label="搜索知识库" />
       <el-radio-group v-model="scope" size="small" class="scope-tabs" @change="loadLibraries">
@@ -18,27 +18,41 @@
     </aside>
 
     <section class="workspace-main" aria-label="知识库内容">
+      <ErrorNotice v-if="courseId && kbError" title="课程资料未加载" :message="kbError" retry-label="重新加载" @retry="loadLibraries" />
       <el-empty v-if="!selected" description="选择知识库，查看资料、检索来源或提问" />
       <template v-else>
-        <div class="workspace-heading">
+        <div v-if="!embedded" class="workspace-heading">
           <div><h3>{{ selected.name }}</h3><p>{{ selected.description || '基于课程资料学习，让每个回答有据可查。' }}</p></div>
           <div class="heading-actions" v-if="manage">
-            <el-button v-if="canWrite" @click="openEdit">编辑资料库</el-button>
+            <el-button v-if="canWrite && !courseId" @click="openEdit">编辑资料库</el-button>
             <el-button v-if="manage" type="success" @click="$emit('generate', selected)">根据资料出题</el-button>
-            <el-button v-if="canWrite" type="danger" plain @click="deleteLibrary">删除</el-button>
+            <el-button v-if="canWrite && !courseId" type="danger" plain @click="deleteLibrary">删除</el-button>
           </div>
         </div>
-        <el-alert title="只有资料所有者可以管理。学生学习资料需另行授权给课程。" type="info" :closable="false" show-icon />
-        <el-tabs v-model="activeTab" class="workspace-tabs">
+        <el-alert v-if="!courseId" title="只有资料所有者可以管理。学生学习资料需另行授权给课程。" type="info" :closable="false" show-icon />
+        <el-tabs v-model="activeTab" class="workspace-tabs" :class="{ 'fixed-tab': workspaceTab }">
           <el-tab-pane label="资料与出处" name="documents">
             <div class="document-toolbar">
-              <el-upload v-if="canWrite" :auto-upload="false" :show-file-list="false" accept=".pdf,.txt,.md,.docx,.pptx" :disabled="uploading" :on-change="chooseUpload">
-                <el-button type="primary" :loading="uploading">{{ uploading ? '正在上传' : '上传资料' }}</el-button>
+              <el-upload v-if="canWrite" :auto-upload="false" :show-file-list="false" multiple accept=".pdf,.txt,.md,.docx,.pptx" :on-change="chooseUpload">
+                <el-button type="primary">上传资料</el-button>
               </el-upload>
               <span>支持PDF、DOCX、PPTX、MD和UTF-8文本；单文件20 MB，PDF/PPTX最多200页</span><el-button :loading="documentLoading" @click="loadDocuments">刷新</el-button>
             </div>
+            <div v-if="uploadQueue.length" class="upload-queue" aria-live="polite">
+              <div v-for="item in uploadQueue" :key="item.key"><span>{{ item.file.name }} · {{ {queued:'等待上传',uploading:'上传中',done:'已上传',failed:'上传失败'}[item.status] }}</span><span v-if="item.error">{{ item.error }}</span><el-button v-if="item.status === 'failed'" size="small" @click="retryUpload(item)">重试</el-button></div>
+            </div>
+            <div v-if="courseId && canWrite" class="access-toolbar">
+              <span>已选 {{ selectedDocuments.length }} 份资料</span>
+              <el-button :disabled="!selectedDocuments.length || accessSaving" @click="setDocumentAccess(false, false)">仅教师使用</el-button>
+              <el-button :disabled="!selectedDocuments.length || accessSaving" @click="setDocumentAccess(true, false)">开放给学生</el-button>
+              <el-button :disabled="!selectedDocuments.length || accessSaving" @click="setDocumentAccess(true, true)">开放并允许下载</el-button>
+              <el-button v-if="embedded" @click="$emit('generate', selected)">根据资料出题</el-button>
+            </div>
+            <el-alert v-if="accessError" :title="accessError" type="error" :closable="false" />
             <ErrorNotice v-if="documentError" class="document-error" title="资料未加载" :message="documentError" retry-label="重新加载" :busy="documentLoading" @retry="loadDocuments" />
-            <el-table :data="documents" v-loading="documentLoading" stripe empty-text="暂无资料">
+            <el-table :data="documents" @selection-change="selectedDocuments = $event" v-loading="documentLoading" stripe empty-text="暂无资料">
+              <el-table-column v-if="courseId && canWrite" type="selection" width="45" />
+              <el-table-column v-if="courseId" label="学生访问" min-width="140"><template #default="{row}"><el-tag :type="accessOf(row)?.read_excerpt ? 'success' : 'info'">{{ accessOf(row)?.read_excerpt ? accessOf(row)?.download_allowed ? '可问答、查看和下载' : '可问答和查看' : '仅教师使用' }}</el-tag></template></el-table-column>
               <el-table-column label="资料" min-width="180"><template #default="{row}"><strong>{{ row.title || row.file_name }}</strong><div class="muted">{{ row.file_name }}</div><div v-if="row.errorMessage || row.error_message" class="error-text">{{ row.errorMessage || row.error_message }}</div><div v-if="row.parse_warning" class="parse-warning">{{ row.parse_warning }}</div></template></el-table-column>
               <el-table-column label="处理状态" min-width="250"><template #default="{row}"><DocumentProcessingStatus :document="row" :job="documentJobs[row.id]" :can-write="canWrite" :busy="!!processingBusy[row.id]" :error="jobErrors[row.id] || ''" @cancel="cancelDocumentProcessing(row)" @retry="retryParsing(row,$event)" @reindex="rebuildIndex(row)" @apply-edits="applyEdits(row)" /></template></el-table-column>
               <el-table-column label="出处片段" width="100"><template #default="{row}">{{ row.chunk_count ?? '—' }}</template></el-table-column>
@@ -58,7 +72,7 @@
                 <p v-if="message.status === 'cancelled'" class="muted">已停止生成，此回答未完成。</p>
                 <p v-if="message.status === 'no_hits'" class="muted">资料中未找到相关内容，可以调整问题或添加资料。</p>
                 <p v-if="message.status === 'extractive' || message.status === 'model_unavailable'" class="muted">模型暂不可用，以下为检索到的原文资料。</p>
-                <RagCitations :citations="message.citations || []" />
+                <RagCitations :course-id="courseId" :citations="message.citations || []" />
                 <RagAnswerStatus :status="message.status" :warning="message.warning" :mode="message.mode" :actual-mode="message.actualMode" :degraded-reason="message.degradedReason" />
               </article>
             </div>
@@ -74,7 +88,7 @@
             <el-alert v-if="searchError" :title="searchError" type="error" :closable="false" show-icon />
             <p v-if="searchCancelled" class="muted">已停止检索，本次未完成。</p>
             <el-empty v-if="searched && !hits.length && !searching && !searchError" description="未检索到相关资料，请调整关键词或上传资料" />
-            <div v-for="(hit,index) in hits" :key="hit.chunkId" class="search-hit"><div class="hit-title"><strong>{{ hit.title }}</strong><el-tag v-if="hit.visuals?.length" size="small" type="info">含图 {{ hit.visuals.length }}</el-tag><el-tag size="small">排序分数 {{ Number(hit.score || 0).toFixed(3) }}</el-tag></div><p class="source-position">{{ hit.page ? `第 ${hit.page} 页 · ` : '' }}片段 {{ hit.ordinal ?? index + 1 }}<span v-if="sourceVersionLabel(hit)"> · {{ sourceVersionLabel(hit) }}</span></p><RagCitations :citations="[hit]" inline /></div>
+            <div v-for="(hit,index) in hits" :key="hit.chunkId" class="search-hit"><div class="hit-title"><strong>{{ hit.title }}</strong><el-tag v-if="hit.visuals?.length" size="small" type="info">含图 {{ hit.visuals.length }}</el-tag><el-tag size="small">排序分数 {{ Number(hit.score || 0).toFixed(3) }}</el-tag></div><p class="source-position">{{ hit.page ? `第 ${hit.page} 页 · ` : '' }}片段 {{ hit.ordinal ?? index + 1 }}<span v-if="sourceVersionLabel(hit)"> · {{ sourceVersionLabel(hit) }}</span></p><RagCitations :course-id="courseId" :citations="[hit]" inline /></div>
           </el-tab-pane>
         </el-tabs>
       </template>
@@ -121,14 +135,17 @@ import DocumentPageReview from './DocumentPageReview.vue'
 import OriginalPagePreview from './OriginalPagePreview.vue'
 import ErrorNotice from '@/components/ui/ErrorNotice.vue'
 import { documentIdOf, jobIdOf, isProcessingActive } from '@/utils/documentProcessing'
-const props = defineProps({ manage: { type: Boolean, default: false } })
+const props = defineProps({ manage: { type: Boolean, default: false }, courseId: Number, workspaceTab: String, embedded: Boolean })
 const emit = defineEmits(['select', 'generate'])
 const route = useRoute()
 const user = useUserStore()
 const libraries = ref([]), selected = ref(null), scope = ref('all'), keyword = ref('')
 const kbLoading = ref(false), kbError = ref(''), documents = ref([]), documentLoading = ref(false), documentError = ref(''), uploading = ref(false)
 const documentPage = ref(1)
-const activeTab = ref('documents'), editVisible = ref(false), editing = ref(false), saving = ref(false)
+const selectedDocuments = ref([]), documentAccess = ref([]), accessError = ref(''), accessSaving = ref(false)
+const uploadQueue = ref([])
+let uploadSequence = 0
+const activeTab = ref(props.workspaceTab || 'documents'), editVisible = ref(false), editing = ref(false), saving = ref(false)
 const form = reactive({ name: '', description: '' })
 const documentJobs = ref({}), jobErrors = ref({}), processingBusy = ref({})
 const pageReviewVisible = ref(false), reviewFile = ref(null)
@@ -141,10 +158,10 @@ const searchModeLabel = computed(() => retrievalModeLabel(searchActualMode.value
 const searchWarningText = computed(() => retrievalWarning(searchDegradedReason.value, searchWarning.value))
 const snapshotTitle = snapshot => hits.value.find(hit => hit.documentId === snapshot.documentId)?.title || '资料'
 const question = ref(''), historyId = ref(''), chatContainer = ref(null)
-const { messages, sessions, generating, currentSessionId, progress, error, cancel, resetKnowledgeContext, createNewSession, loadSessions, restoreSession, removeSession, sendMessage } = useNativeRag()
-const canWrite = computed(() => props.manage && selected.value && !selected.value.read_only && String(selected.value.owner_id) === String(user.userId))
+const { messages, sessions, generating, currentSessionId, progress, error, cancel, resetKnowledgeContext, createNewSession, useCourseContext, createCourseSession, loadSessions, restoreSession, removeSession, sendMessage } = useNativeRag()
+const canWrite = computed(() => props.manage && selected.value && !selected.value.read_only && (String(selected.value.owner_id) === String(user.userId) || user.roleCode === 'admin'))
 const filteredLibraries = computed(() => libraries.value.filter(kb => `${kb.name} ${kb.description || ''}`.toLowerCase().includes(keyword.value.trim().toLowerCase())))
-const currentSessions = computed(() => sessions.value.filter(session => (session.knowledgeBaseId || session.kb_id) === selected.value?.id))
+const currentSessions = computed(() => sessions.value.filter(session => props.courseId ? Number(session.courseId ?? session.course_id) === props.courseId && !(session.lessonId ?? session.lesson_id) : (session.knowledgeBaseId || session.kb_id) === selected.value?.id))
 let documentVersion = 0, libraryVersion = 0, previewVersion = 0, pollTimer = null, searchController = null
 const failure = (e, fallback) => e?.response?.data?.msg || e?.message || fallback
 function cancelSearch() {
@@ -154,12 +171,14 @@ function cancelSearch() {
 }
 onBeforeUnmount(() => { clearTimeout(pollTimer); cancelSearch(); documentVersion++; libraryVersion++; previewVersion++ })
 onMounted(() => { loadLibraries(); loadSessions() })
+watch(() => props.courseId, () => { loadLibraries(); loadSessions() })
+watch(() => props.workspaceTab, value => { if (value) activeTab.value = value })
 watch(messages, async () => { await nextTick(); if (chatContainer.value) chatContainer.value.scrollTop = chatContainer.value.scrollHeight }, { deep:true })
 async function loadLibraries(preferredId) {
   const version = ++libraryVersion
   kbLoading.value = true; kbError.value = ''
   try {
-    const list = rag.ragList(await rag.listKnowledgeBases({ scope:scope.value }))
+    const list = props.courseId ? [rag.unwrapRag(await rag.getCourseKnowledgeBase(props.courseId))] : rag.ragList(await rag.listKnowledgeBases({ scope:scope.value }))
     if (version !== libraryVersion) return
     libraries.value = list
     const desired = typeof preferredId === 'string' ? preferredId : selected.value?.id || route.query.kbId
@@ -173,7 +192,7 @@ async function chooseLibrary(kb) {
   clearTimeout(pollTimer); cancelSearch(); documentVersion++; previewVersion++; previewVisible.value = false; pageReviewVisible.value = false; reviewFile.value = null; documentJobs.value = {}; jobErrors.value = {}; processingBusy.value = {}
   selected.value = kb; documents.value = []; hits.value = []; searched.value = false; searchCancelled.value = false; searchMode.value = ''; searchError.value = ''; searchWarning.value = ''; searchActualMode.value = ''; searchDegradedReason.value = null; searchIndexVersions.value = []
   documentPage.value = 1
-  historyId.value = ''; resetKnowledgeContext(kb?.id)
+  historyId.value = ''; if (props.courseId) useCourseContext(props.courseId); else resetKnowledgeContext(kb?.id)
   emit('select', kb)
   if (kb) await loadDocuments()
 }
@@ -197,6 +216,7 @@ async function loadDocuments() {
     documentJobs.value = Object.fromEntries(states.map(([id,job])=>[id,job]))
     jobErrors.value = Object.fromEntries(states.map(([id,,problem])=>[id,problem]))
     documents.value = list
+    if (props.courseId) await loadDocumentAccess()
     if (reviewFile.value) reviewFile.value = list.find(doc=>documentIdOf(doc)===documentIdOf(reviewFile.value)) || reviewFile.value
     if (list.some(doc => isProcessingActive(doc,documentJobs.value[documentIdOf(doc)]))) pollTimer = setTimeout(loadDocuments,3000)
   } catch (problem) {
@@ -224,19 +244,49 @@ async function deleteLibrary() {
   try { await rag.deleteKnowledgeBase(selected.value.id); await loadLibraries(); ElMessage.success('知识库已删除') }
   catch (e) { ElMessage.error(failure(e,'删除失败')) }
 }
-async function chooseUpload(file) {
-  if (!file.raw || !canWrite.value || uploading.value) return
-  if (file.raw.size>20*1024*1024) { ElMessage.error('单文件不能超过20 MB'); return }
-  if (!/\.(pdf|txt|md|docx|pptx)$/i.test(file.raw.name)) { ElMessage.error('请选择PDF、DOCX、PPTX、MD或UTF-8文本；不支持旧DOC/PPT格式'); return }
-  const kbId = selected.value.id
-  uploading.value = true; documentError.value = ''
-  try {
-    const doc = rag.unwrapRag(await rag.uploadDocument(kbId,file.raw))
-    if (selected.value?.id === kbId) { await loadDocuments(); await loadLibraries(kbId) }
-    ElMessage.success(doc?.duplicate ? '相同资料已存在，保留现有处理结果' : '资料已上传，等待后台处理')
-  } catch (problem) { if (selected.value?.id === kbId) documentError.value = failure(problem,'上传失败，请重试') }
-  finally { uploading.value = false }
+function chooseUpload(file) {
+  if (!file.raw || !canWrite.value) return
+  if (file.raw.size > 20 * 1024 * 1024) { ElMessage.error('单文件不能超过20 MB'); return }
+  if (!/\.(pdf|txt|md|docx|pptx)$/i.test(file.raw.name)) { ElMessage.error('请选择PDF、DOCX、PPTX、MD或UTF-8文本'); return }
+  uploadQueue.value.push({ key: ++uploadSequence, file: file.raw, kbId: selected.value.id, status: 'queued', error: '' })
+  processUploads()
 }
+function retryUpload(item) { item.status = 'queued'; item.error = ''; processUploads() }
+async function processUploads() {
+  if (uploading.value) return
+  uploading.value = true
+  try {
+    for (const item of uploadQueue.value.filter(item => item.status === 'queued')) {
+      item.status = 'uploading'
+      try {
+        await rag.uploadDocument(item.kbId, item.file)
+        item.status = 'done'
+        if (selected.value?.id === item.kbId) { await loadDocuments(); await loadLibraries(item.kbId) }
+      } catch (problem) { item.status = 'failed'; item.error = failure(problem, '上传失败') }
+    }
+  } finally {
+    uploading.value = false
+    if (uploadQueue.value.some(item => item.status === 'queued')) processUploads()
+  }
+}
+async function loadDocumentAccess() {
+  accessError.value = ''
+  try { documentAccess.value = rag.ragList(await rag.getCourseDocumentAccess(props.courseId)) }
+  catch (problem) { accessError.value = failure(problem, '学生访问设置未读取，请重试') }
+}
+function accessOf(doc) {
+  return documentAccess.value.find(access => (access.document_id || access.documentId) === doc.id && Number(access.document_version ?? access.version ?? access.documentVersion) === Number(doc.document_version || doc.documentVersion || 1))
+}
+async function setDocumentAccess(readExcerpt, downloadAllowed) {
+  accessSaving.value = true; accessError.value = ''
+  try {
+    await rag.updateCourseDocumentAccess(props.courseId, { documentIds: selectedDocuments.value.map(doc => doc.id), readExcerpt, downloadAllowed })
+    await loadDocumentAccess()
+    ElMessage.success('学生访问范围已更新')
+  } catch (problem) { accessError.value = failure(problem, '学生访问范围保存失败') }
+  finally { accessSaving.value = false }
+}
+
 function openPageReview(doc) { reviewFile.value = doc; pageReviewVisible.value = true }
 async function processingAction(doc,action,message) {
   const id = documentIdOf(doc), kbId = selected.value?.id
@@ -290,7 +340,7 @@ async function runSearch() {
   const kbId = selected.value.id, controller = new AbortController(); searchController = controller
   searching.value = true; searched.value = false; searchCancelled.value = false; searchError.value = ''; searchWarning.value = ''; hits.value = []; searchMode.value = ''; searchActualMode.value = ''; searchDegradedReason.value = null; searchIndexVersions.value = []
   try {
-    const data = rag.unwrapRag(await rag.search({knowledgeBaseIds:[kbId],query:searchQuery.value.trim(),topK:8},{signal:controller.signal}))
+    const data = rag.unwrapRag(await rag.search({courseId:props.courseId,knowledgeBaseIds:props.courseId ? [] : [kbId],query:searchQuery.value.trim(),topK:8},{signal:controller.signal}))
     if (selected.value?.id === kbId && !controller.signal.aborted) {
       searched.value = true
       hits.value = Array.isArray(data.hits) ? data.hits : []; searchMode.value = data.mode; searchWarning.value = data.warning || ''
@@ -306,7 +356,7 @@ async function ask() {
   try { await sendMessage('knowledge',query); historyId.value = currentSessionId.value; await loadSessions() }
   catch (e) { ElMessage.error(failure(e,'回答生成失败')) }
 }
-async function newConversation() { historyId.value = ''; await createNewSession(selected.value.id,'学习对话'); historyId.value = currentSessionId.value; await loadSessions() }
+async function newConversation() { historyId.value = ''; await (props.courseId ? createCourseSession('课程问答') : createNewSession(selected.value.id,'学习对话')); historyId.value = currentSessionId.value; await loadSessions() }
 async function switchHistory(id) { if (!id) return; const session = currentSessions.value.find(s => s.id === id); if (session) { try { await restoreSession(session) } catch(e) { ElMessage.error(failure(e,'加载对话失败')) } } }
 async function deleteConversation() {
   try { await ElMessageBox.confirm('删除这段对话记录？','删除对话',{type:'warning'}) } catch { return }
@@ -316,6 +366,8 @@ defineExpose({openCreate,loadLibraries})
 </script>
 
 <style scoped>
+.course-workspace { display: block !important; }.embedded .workspace-main { padding: 0; border: 0; box-shadow: none; }.fixed-tab :deep(.el-tabs__header) { display: none; }.upload-queue,.access-toolbar { margin: 12px 0; }.upload-queue>div,.access-toolbar { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }.upload-queue>div { padding: 6px 0; }
+
 .source-page-navigation { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
 .native-kb-workspace { display:grid; grid-template-columns:272px minmax(0,1fr); gap:var(--space-5); align-items:start; }
 .library-panel,.workspace-main { background:var(--surface-base); border:1px solid var(--line-subtle); border-radius:var(--radius-lg); padding:var(--space-5); min-width:0; box-shadow:var(--shadow-1); }

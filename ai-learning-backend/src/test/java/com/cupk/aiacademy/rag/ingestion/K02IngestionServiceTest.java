@@ -343,6 +343,34 @@ class K02IngestionServiceTest {
         } finally {executor.shutdownNow();assertTrue(executor.awaitTermination(5,java.util.concurrent.TimeUnit.SECONDS));}
     }
 
+    @Test void studentsReadOnlyTheExactAuthorizedOriginalPageWithoutDownloadPermission() throws Exception {
+        var uploaded=data(service.submit(base,pdf(false),"course-source.pdf"));
+        String id=value(uploaded,"documentId");
+        db.update("INSERT INTO native_rag_course_grant(id,owner_id,course_id,document_id,document_version,read_excerpt,download_allowed) VALUES(?,1,10,?,1,TRUE,FALSE)",UUID.randomUUID().toString(),id);
+        when(permissions.canReadCourseMaterials(any(),eq(10))).thenReturn(true);
+        login(2);
+        var method=RagIngestionService.class.getMethod("coursePreview",Integer.class,String.class,int.class,int.class);
+        byte[] image=(byte[])method.invoke(service,10,id,1,1);
+        assertTrue(image.length>100);assertEquals((byte)0x89,image[0]);
+        var wrongVersion=assertThrows(java.lang.reflect.InvocationTargetException.class,()->method.invoke(service,10,id,1,2));
+        assertEquals("403",((RagAccessException)wrongVersion.getCause()).code());
+        db.update("UPDATE native_rag_course_grant SET revoked_at=CURRENT_TIMESTAMP");
+        var revoked=assertThrows(java.lang.reflect.InvocationTargetException.class,()->method.invoke(service,10,id,1,1));
+        assertEquals("403",((RagAccessException)revoked.getCause()).code());
+    }
+
+    @Test void membershipRevokedWhileRenderingCannotReturnTheOriginalPage() throws Exception {
+        var uploaded=data(service.submit(base,pdf(false),"course-source.pdf"));
+        String id=value(uploaded,"documentId");
+        db.update("INSERT INTO native_rag_course_grant(id,owner_id,course_id,document_id,document_version,read_excerpt,download_allowed) VALUES(?,1,10,?,1,TRUE,FALSE)",UUID.randomUUID().toString(),id);
+        when(permissions.canReadCourseMaterials(any(),eq(10))).thenReturn(true,false);
+        login(2);
+        var method=RagIngestionService.class.getMethod("coursePreview",Integer.class,String.class,int.class,int.class);
+        var revoked=assertThrows(java.lang.reflect.InvocationTargetException.class,()->method.invoke(service,10,id,1,1));
+        assertEquals("403",((RagAccessException)revoked.getCause()).code());
+        verify(permissions,times(2)).canReadCourseMaterials(any(),eq(10));
+    }
+
     static byte[] pdf(boolean scanOnly) throws Exception {
         try(var document=new PDDocument();var output=new ByteArrayOutputStream()) {
             if(!scanOnly){var page=new PDPage();document.addPage(page);try(var text=new PDPageContentStream(document,page)){

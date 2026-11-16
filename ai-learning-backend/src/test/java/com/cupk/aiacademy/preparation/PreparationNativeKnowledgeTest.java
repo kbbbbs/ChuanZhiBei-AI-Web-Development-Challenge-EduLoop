@@ -289,6 +289,54 @@ class PreparationNativeKnowledgeTest {
         assertUpdateDoesNotContain("PRIVATE_PROVIDER_RESPONSE");
     }
 
+    @Test
+    void courseDraftUsesAvailableSourcesWithoutWaitingForOtherFiles() throws Exception {
+        PreparationProject project = project();
+        when(categories.selectById(1)).thenReturn(new CourseCategory());
+        var config = config(); config.setTargetCourseId(42);
+        project.setConfigJson(json.writeValueAsString(config)); project.setOwnedKnowledgeBaseId("kb-1");
+        requestOwner(project);
+        when(rag.listKnowledgeForOwner("kb-1", 7, 200, 0)).thenReturn(Result.success(List.of(
+                Map.of("id", "ready", "parse_status", "partial", "active_index_version", "index"),
+                Map.of("id", "processing", "parse_status", "ocr"))));
+        service.startAll(1L, false);
+        assertEquals(1, queued.size());
+        assertEquals("RUNNING", project.getGenerationStatus());
+    }
+
+    @Test
+    void pendingCourseSourcesPersistWaitingIntentAndResumeWithoutRequestThread() throws Exception {
+        PreparationProject project = project();
+        when(categories.selectById(1)).thenReturn(new CourseCategory());
+        var config = config(); config.setTargetCourseId(42);
+        project.setConfigJson(json.writeValueAsString(config)); project.setOwnedKnowledgeBaseId("kb-1");
+        requestOwner(project);
+        when(rag.listKnowledgeForOwner("kb-1", 7, 200, 0)).thenReturn(Result.success(List.of(Map.of("id", "pending", "parse_status", "ocr"))));
+        service.startAll(1L, false);
+        assertTrue(queued.isEmpty()); assertEquals("WAITING", project.getGenerationStatus());
+        assertEquals("WAITING_SOURCES_ALL", project.getCurrentStage());
+        when(mapper.selectList(any())).thenReturn(List.of(project));
+        when(mapper.update(isNull(), any(UpdateWrapper.class))).thenReturn(1);
+        when(rag.listKnowledgeForOwner("kb-1", 7, 200, 0)).thenReturn(Result.success(List.of(Map.of("id", "pending", "parse_status", "success"))));
+        service.resumeWaitingSources();
+        assertEquals(1, queued.size());
+    }
+
+    @Test
+    void failedCourseSourcesRequireExplicitCourseInfoFallback() throws Exception {
+        PreparationProject project = project();
+        when(categories.selectById(1)).thenReturn(new CourseCategory());
+        var config = config(); config.setTargetCourseId(42);
+        project.setConfigJson(json.writeValueAsString(config)); project.setOwnedKnowledgeBaseId("kb-1");
+        requestOwner(project);
+        when(rag.listKnowledgeForOwner("kb-1", 7, 200, 0)).thenReturn(Result.success(List.of(Map.of("id", "failed", "parse_status", "failed"))));
+        assertThrows(BusinessException.class, () -> service.startAll(1L, false));
+        assertTrue(queued.isEmpty());
+        config.setUseCourseInfoOnly(true); project.setConfigJson(json.writeValueAsString(config));
+        service.startAll(1L, false);
+        assertEquals(1, queued.size());
+    }
+
     private PreparationProject project() throws Exception {
         PreparationProject project = new PreparationProject();
         project.setId(1L);
@@ -337,6 +385,7 @@ class PreparationNativeKnowledgeTest {
     }
 
     private void requestOwner(PreparationProject project) {
+        org.springframework.test.util.ReflectionTestUtils.setField(service, "courseKnowledgeService", mock(com.cupk.aiacademy.rag.CourseKnowledgeService.class));
         Thread requestThread = Thread.currentThread();
         AuthUtils.LoginUser user = new AuthUtils.LoginUser();
         user.setUserId(7);

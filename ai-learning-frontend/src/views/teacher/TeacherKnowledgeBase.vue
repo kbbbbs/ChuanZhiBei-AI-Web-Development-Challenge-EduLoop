@@ -1,11 +1,11 @@
 <template>
   <div class="teacher-kb-page">
-    <PageHeader
+    <PageHeader v-if="!embedded"
       eyebrow="AI 备课"
       title="知识库管理"
       description="整理教学资料，明确共享范围，查看原文出处并进行问答与出题。"
     />
-    <NativeKnowledgeWorkspace manage @select="selectKb" @generate="openGenerateDialog" />
+    <NativeKnowledgeWorkspace manage :course-id="courseId" :workspace-tab="workspaceTab" :embedded="embedded" @select="selectKb" @generate="openGenerateDialog" />
     <!-- Generate Questions from Knowledge Base Dialog -->
     <el-dialog v-model="genVisible" title="根据知识库出题" width="900px" :close-on-click-modal="false" destroy-on-close>
       <el-steps :active="genStep - 1" finish-status="success" align-center class="gen-steps">
@@ -28,7 +28,7 @@
           <el-form-item label="知识库">
             <el-tag type="info">{{ selectedKb?.name }}</el-tag>
           </el-form-item>
-          <el-form-item label="选择课程" required>
+          <el-form-item v-if="!courseId" label="选择课程" required>
             <el-select v-model="genForm.courseId" placeholder="请选择课程">
               <el-option v-for="c in courses" :key="c.id" :label="c.title" :value="c.id" />
             </el-select>
@@ -208,6 +208,7 @@ import { currentUserId, scopedTeacherParams, getRecords } from '@/utils/apiHelpe
 import { useUserStore } from '@/store/user'
 import { useNativeRag } from '@/composables/useNativeRag'
 
+const props = defineProps({ courseId: Number, workspaceTab: String, embedded: Boolean })
 function unwrapData(data) {
   while (data && typeof data === 'object' && !Array.isArray(data) && data.data !== undefined)
     data = data.data
@@ -529,9 +530,10 @@ const TYPE_TAG = {
 
 const canGenerate = computed(() => selectedKb.value?.id && genForm.courseId && genForm.count > 0 && genForm.types.length > 0)
 
-async function openGenerateDialog() {
+async function openGenerateDialog(kb) {
+  if (kb?.id) selectedKb.value = kb
   genStep.value = 1
-  genForm.courseId = null
+  genForm.courseId = props.courseId || null
   genForm.agentId = null
   genForm.count = 5
   genForm.difficulty = 'MEDIUM'

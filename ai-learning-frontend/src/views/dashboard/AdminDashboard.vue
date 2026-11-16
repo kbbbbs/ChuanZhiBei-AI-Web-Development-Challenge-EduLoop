@@ -91,7 +91,7 @@
           <div class="quick-links">
             <button type="button" @click="go('/work-studies')"><el-icon><Wallet /></el-icon><span>岗位管理</span></button>
             <button type="button" @click="go('/work-study-students')"><el-icon><Money /></el-icon><span>劳务名单</span></button>
-            <button type="button" @click="go('/teacher-knowledge-base')"><el-icon><Collection /></el-icon><span>知识库</span></button>
+            <button type="button" @click="go('/courses')"><el-icon><Collection /></el-icon><span>知识库</span></button>
           </div>
         </section>
       </aside>

@@ -35,7 +35,7 @@
           <p v-if="msg.streaming" class="typing-text">{{ progress }}</p>
           <p v-if="msg.status === 'cancelled'" class="typing-text">已停止生成，回答未完成。</p>
           <p v-if="msg.error" class="error-text">{{ msg.errorMessage }}</p>
-          <RagCitations :citations="msg.citations || []" />
+          <RagCitations :course-id="courseId" :citations="msg.citations || []" />
           <RagAnswerStatus :status="msg.status" :warning="msg.warning" />
         </div>
       </div>

@@ -29,6 +29,10 @@ import jakarta.annotation.PostConstruct;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Qualifier;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.scheduling.annotation.Scheduled;
+import com.cupk.aiacademy.rag.CourseKnowledgeService;
+import com.cupk.aiacademy.rag.LegacyCourseLibraryService;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -71,6 +75,8 @@ public class PreparationService {
     private final ObjectMapper objectMapper;
     private final Executor taskExecutor;
     private final int maxContextSnippets;
+    @Autowired private CourseKnowledgeService courseKnowledgeService;
+    @Autowired private LegacyCourseLibraryService legacyLibraries;
 
     public PreparationService(PreparationMapper preparationMapper,
                               CourseMapper courseMapper,
@@ -107,8 +113,16 @@ public class PreparationService {
                 .set("updated_at", LocalDateTime.now()));
     }
 
+    @Transactional
     public PreparationModels.View create(PreparationModels.Config config) {
         permissionService.requireTeacherOrAdmin();
+        if (config.getTargetCourseId() != null) {
+            courseKnowledgeService.requireCourseManager(config.getTargetCourseId());
+            Course course = permissionService.getCourse(config.getTargetCourseId());
+            config.setTitle(course.getTitle()); config.setCategoryId(course.getCategoryId());
+            config.setDescription(course.getDescription());
+            config.setKnowledgeBaseIds(List.of());
+        }
         validateConfig(config);
         var user = permissionService.currentUser();
         List<String> selectedIds = cleanIds(config.getKnowledgeBaseIds());
@@ -118,6 +132,9 @@ public class PreparationService {
         project.setTitle(config.getTitle().trim());
         project.setConfigJson(write(config));
         project.setKnowledgeBaseIdsJson(write(cleanIds(config.getKnowledgeBaseIds())));
+        if (config.getTargetCourseId() != null) {
+            project.setOwnedKnowledgeBaseId(String.valueOf(courseKnowledgeService.ensureCourseBase(config.getTargetCourseId()).get("id")));
+        }
         project.setSourceFilesJson("[]");
         project.setLessonsJson("[]");
         project.setQuestionsJson("[]");
@@ -132,14 +149,18 @@ public class PreparationService {
         return toView(project, false);
     }
 
-    public List<PreparationModels.View> list() {
+    public List<PreparationModels.View> list() { return list(null); }
+
+    public List<PreparationModels.View> list(Integer courseId) {
         permissionService.requireTeacherOrAdmin();
         Integer userId = permissionService.currentUser().getUserId();
+        if (courseId != null) courseKnowledgeService.requireCourseManager(courseId);
         return preparationMapper.selectList(new QueryWrapper<PreparationProject>()
                         .eq("teacher_id", userId)
                         .ne("project_status", "ABANDONED")
                         .orderByDesc("updated_at"))
-                .stream().map(project -> toView(project, false)).toList();
+                .stream().filter(project -> courseId == null || Objects.equals(readConfig(project).getTargetCourseId(), courseId))
+                .map(project -> toView(project, false)).toList();
     }
 
     public PreparationModels.View get(Long id) {
@@ -150,6 +171,14 @@ public class PreparationService {
         validateConfig(config);
         PreparationProject project = requireEditable(id);
         requireNotRunning(project);
+        Integer target = readConfig(project).getTargetCourseId();
+        if (!Objects.equals(target, config.getTargetCourseId())) throw new BusinessException("请通过课程关联操作修改备课归属");
+        if (target != null) {
+            courseKnowledgeService.requireCourseManager(target);
+            config.setKnowledgeBaseIds(List.of());
+            Course course = permissionService.getCourse(target);
+            config.setTitle(course.getTitle()); config.setCategoryId(course.getCategoryId());
+        }
         List<String> requestedIds = new ArrayList<>(cleanIds(config.getKnowledgeBaseIds()));
         if (project.getOwnedKnowledgeBaseId() != null && !project.getOwnedKnowledgeBaseId().isBlank()) {
             requestedIds.add(project.getOwnedKnowledgeBaseId());
@@ -217,6 +246,7 @@ public class PreparationService {
         PreparationProject project = requireEditable(id);
         requireNotRunning(project);
         requireKnowledgeAccess(project);
+        if (queueForSources(project, "OUTLINE")) return toView(requireOwned(id), true);
         ensureUploadedSourcesReady(project);
         markRunning(project, 5);
         submitGeneration(id, () -> generateOutline(id));
@@ -394,15 +424,74 @@ public class PreparationService {
         requireNotRunning(project);
         validateConfig(readConfig(project));
         requireKnowledgeAccess(project);
+        if (queueForSources(project, "ALL")) return toView(requireOwned(id), true);
         ensureUploadedSourcesReady(project);
         markRunning(project, 0);
         submitGeneration(id, () -> runAll(id, restart));
         return toView(requireOwned(id), false);
     }
 
+
+    @Transactional
+    public PreparationModels.View bindCourse(Long id, Integer courseId) {
+        PreparationProject project = requireEditable(id);
+        requireNotRunning(project);
+        courseKnowledgeService.requireCourseManager(courseId);
+        PreparationModels.Config config = readConfig(project);
+        if (config.getTargetCourseId() != null && !Objects.equals(config.getTargetCourseId(), courseId))
+            throw new BusinessException("此草稿已经属于其他课程");
+        for (String base : allKnowledgeBaseIds(project)) {
+            Integer ownerCourse = courseKnowledgeService.courseForBase(base);
+            if (ownerCourse != null && !Objects.equals(ownerCourse, courseId))
+                throw new BusinessException("草稿资料属于另一门课程，请先整理资料归属");
+            if (ownerCourse == null) legacyLibraries.assign(base, courseId, null);
+        }
+        project = requireOwned(id);
+        config = readConfig(project);
+        config.setTargetCourseId(courseId);
+        config.setKnowledgeBaseIds(List.of());
+        project.setOwnedKnowledgeBaseId(String.valueOf(courseKnowledgeService.ensureCourseBase(courseId).get("id")));
+        project.setKnowledgeBaseIdsJson("[]");
+        project.setConfigJson(write(config));
+        project.setUpdatedAt(LocalDateTime.now());
+        updateOrConflict(project);
+        return toView(project, true);
+    }
+
+    private boolean queueForSources(PreparationProject project, String operation) {
+        if (readConfig(project).getTargetCourseId() == null || Boolean.TRUE.equals(readConfig(project).getUseCourseInfoOnly())) return false;
+        SourceSnapshot sources = sourceSnapshot(project);
+        if (sources.ready || sources.files.isEmpty()) return false;
+        if (sources.files.stream().noneMatch(file -> "PROCESSING".equals(file.getAvailability()))) return false;
+        project.setGenerationStatus("WAITING");
+        project.setCurrentStage("WAITING_SOURCES_" + operation);
+        project.setErrorMessage(null); project.setUpdatedAt(LocalDateTime.now());
+        updateOrConflict(project);
+        return true;
+    }
+
+    @Scheduled(fixedDelay = 10000)
+    public void resumeWaitingSources() {
+        for (PreparationProject project : preparationMapper.selectList(new QueryWrapper<PreparationProject>()
+                .eq("generation_status", "WAITING").eq("project_status", DRAFT))) {
+            try {
+                requireKnowledgeAccess(project);
+                SourceSnapshot sources = sourceSnapshot(project);
+                if (!sources.ready && sources.files.stream().anyMatch(file -> "PROCESSING".equals(file.getAvailability()))) continue;
+                ensureUploadedSourcesReady(project);
+                boolean all = "WAITING_SOURCES_ALL".equals(project.getCurrentStage());
+                int claimed = preparationMapper.update(null, new UpdateWrapper<PreparationProject>()
+                        .eq("id", project.getId()).eq("generation_status", "WAITING")
+                        .set("generation_status", RUNNING).set("progress", 0).set("updated_at", LocalDateTime.now()));
+                if (claimed == 1) submitGeneration(project.getId(), () -> { if (all) runAll(project.getId(), false); else generateOutline(project.getId()); });
+            } catch (Exception error) { failGeneration(project.getId(), error); }
+        }
+    }
+
     @Transactional
     public PreparationModels.PublishResult publish(Long id) {
         PreparationProject project = requireOwned(id);
+        if (readConfig(project).getTargetCourseId() != null) throw new BusinessException("请预览并应用到当前课程");
         if (PUBLISHED.equals(project.getProjectStatus()) && project.getPublishedCourseId() != null) {
             return publishedSummary(project);
         }
@@ -844,6 +933,7 @@ public class PreparationService {
 
     private String knowledgeContext(PreparationProject project, String query) {
         List<String> ids = allKnowledgeBaseIds(project);
+        if (Boolean.TRUE.equals(readConfig(project).getUseCourseInfoOnly())) return "（教师选择仅依据课程配置生成）";
         if (ids.isEmpty()) return "（未绑定资料，请依据课程配置生成）";
         // Background generation does not inherit the request's UserContext. The
         // persisted teacher is the authorization principal, including retries.
@@ -936,8 +1026,10 @@ public class PreparationService {
 
     private void ensureUploadedSourcesReady(PreparationProject project) {
         List<PreparationModels.SourceFile> configured = readList(project.getSourceFilesJson(), new TypeReference<>() {});
-        if (configured.isEmpty()) return;
+        if (Boolean.TRUE.equals(readConfig(project).getUseCourseInfoOnly())) return;
+        if (configured.isEmpty() && readConfig(project).getTargetCourseId() == null) return;
         SourceSnapshot snapshot = sourceSnapshot(project);
+        if (snapshot.files.isEmpty() || snapshot.ready) return;
         List<String> processing = snapshot.files.stream().filter(file -> "PROCESSING".equals(file.getAvailability()))
                 .map(PreparationModels.SourceFile::getName).toList();
         if (!processing.isEmpty()) throw new BusinessException("资料仍在处理：" + String.join("、", processing) + "，完成后即可继续生成");
@@ -951,11 +1043,12 @@ public class PreparationService {
 
     private SourceSnapshot sourceSnapshot(PreparationProject project) {
         List<PreparationModels.SourceFile> configured = readList(project.getSourceFilesJson(), new TypeReference<>() {});
-        if (configured.isEmpty() || project.getOwnedKnowledgeBaseId() == null) return new SourceSnapshot(configured, true);
+        if ((configured.isEmpty() && readConfig(project).getTargetCourseId() == null) || project.getOwnedKnowledgeBaseId() == null) return new SourceSnapshot(configured, true);
         Result result = nativeRagService.listKnowledgeForOwner(project.getOwnedKnowledgeBaseId(), project.getTeacherId(), 200, 0);
         requireNativeSuccess(result, "无法读取备课资料解析状态，请重试");
         List<PreparationModels.SourceFile> current = parseSourceFiles(result.getData());
         List<PreparationModels.SourceFile> tracked = new ArrayList<>();
+        if (readConfig(project).getTargetCourseId() != null) return new SourceSnapshot(current, current.isEmpty() || current.stream().anyMatch(file -> Set.of("USABLE", "PARTIAL").contains(file.getAvailability())));
         for (PreparationModels.SourceFile source : configured) {
             PreparationModels.SourceFile status = current.stream()
                     .filter(file -> Objects.equals(source.getKnowledgeId(), file.getKnowledgeId()))
@@ -1012,7 +1105,7 @@ public class PreparationService {
         view.setConfig(readConfig(project));
         view.setKnowledgeBaseIds(readList(project.getKnowledgeBaseIdsJson(), new TypeReference<>() {}));
         view.setOwnedKnowledgeBaseId(project.getOwnedKnowledgeBaseId());
-        SourceSnapshot sources = refreshSources ? sourceSnapshot(project)
+        SourceSnapshot sources = (refreshSources || view.getConfig().getTargetCourseId() != null) ? sourceSnapshot(project)
                 : new SourceSnapshot(readList(project.getSourceFilesJson(), new TypeReference<>() {}), true);
         view.setSourceFiles(sources.files);
         view.setSourcesReady(sources.ready);
@@ -1035,6 +1128,7 @@ public class PreparationService {
         permissionService.requireTeacherOrAdmin();
         PreparationProject project = requireProject(id);
         if (!Objects.equals(project.getTeacherId(), permissionService.currentUser().getUserId())) throw new BusinessException("无权访问该备课项目");
+        if (readConfig(project).getTargetCourseId() != null) courseKnowledgeService.requireCourseManager(readConfig(project).getTargetCourseId());
         return project;
     }
 
@@ -1051,7 +1145,7 @@ public class PreparationService {
     }
 
     private void requireNotRunning(PreparationProject project) {
-        if (RUNNING.equals(project.getGenerationStatus())) throw new BusinessException("当前阶段正在生成，请稍候");
+        if (Set.of(RUNNING, "WAITING").contains(project.getGenerationStatus())) throw new BusinessException("当前阶段正在生成，请稍候");
     }
 
     private void markRunning(PreparationProject project, int progress) {
