@@ -45,10 +45,21 @@ public final class InstallationLauncher {
             }
             supervise(directory, environment, arguments, Duration.ofSeconds(InstallationLifecycle.READY_SECONDS));
         } catch (Exception failure) {
-            // Exception messages can contain connection strings or credentials.
-            System.err.println("Installation launcher failed; inspect the private installation state.");
+            System.err.println("Installation launcher failed (" + failureSummary(failure)
+                    + "); inspect the private installation state.");
             System.exit(1);
         }
+    }
+
+    /** Exception messages can contain connection strings or credentials; only bare error codes are shown. */
+    static String failureSummary(Throwable failure) {
+        String summary = failure.getClass().getSimpleName();
+        String message = failure.getMessage();
+        if (message != null && message.matches("[A-Z][A-Z0-9_]{2,63}")) summary += ": " + message;
+        Throwable root = failure;
+        while (root.getCause() != null && root.getCause() != root) root = root.getCause();
+        if (root != failure) summary += " (caused by " + root.getClass().getSimpleName() + ")";
+        return summary;
     }
 
     static void supervise(Path directory, Map<String, String> environment, String[] arguments, Duration readyTimeout)
