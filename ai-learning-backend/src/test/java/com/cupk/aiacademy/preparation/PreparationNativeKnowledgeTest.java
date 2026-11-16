@@ -199,6 +199,61 @@ class PreparationNativeKnowledgeTest {
         verifyNoInteractions(model);
     }
 
+    private void ownedSources(PreparationProject project, Map<?, ?>... documents) {
+        project.setOwnedKnowledgeBaseId("kb-owned");
+        StringBuilder configured = new StringBuilder("[");
+        for (Map<?, ?> document : documents) configured.append(configured.length() > 1 ? "," : "")
+                .append("{\"name\":\"").append(document.get("title")).append("\",\"knowledgeId\":\"").append(document.get("id")).append("\"}");
+        project.setSourceFilesJson(configured.append("]").toString());
+        when(rag.listKnowledgeForOwner("kb-owned", 7, 200, 0)).thenReturn(Result.success(List.of(documents)));
+    }
+
+    @Test
+    void partiallyUsableAndFailedSourcesDoNotBlockGenerationFromTheUsableOnes() throws Exception {
+        PreparationProject project = project();
+        requestOwner(project);
+        ownedSources(project,
+                Map.of("id", "doc-1", "title", "教材.pdf", "parse_status", "success", "active_index_version", "i1", "unindexed_pages", List.of()),
+                Map.of("id", "doc-2", "title", "课件.pdf", "parse_status", "partial", "active_index_version", "i2", "unindexed_pages", List.of(3, 5)),
+                Map.of("id", "doc-3", "title", "扫描件.pdf", "parse_status", "failed", "error_message", "识别失败"));
+
+        service.startOutline(1L);
+
+        assertEquals(1, queued.size());
+        PreparationModels.View current = service.get(1L);
+        assertTrue(current.isSourcesReady());
+        assertEquals(List.of("USABLE", "PARTIAL", "FAILED"), current.getSourceFiles().stream().map(PreparationModels.SourceFile::getAvailability).toList());
+        assertEquals(List.of(3, 5), current.getSourceFiles().get(1).getMissingPages());
+    }
+
+    @Test
+    void sourceStillProcessingWithoutAnIndexWaitsInsteadOfGenerating() throws Exception {
+        PreparationProject project = project();
+        requestOwner(project);
+        ownedSources(project,
+                Map.of("id", "doc-1", "title", "教材.pdf", "parse_status", "success", "active_index_version", "i1"),
+                Map.of("id", "doc-2", "title", "课件.pdf", "parse_status", "ocr", "parse_progress", 40));
+
+        BusinessException waiting = assertThrows(BusinessException.class, () -> service.startOutline(1L));
+
+        assertTrue(waiting.getMessage().contains("课件.pdf"));
+        assertTrue(queued.isEmpty());
+        assertFalse(service.get(1L).isSourcesReady());
+        assertEquals("PROCESSING", service.get(1L).getSourceFiles().get(1).getAvailability());
+    }
+
+    @Test
+    void sourceBeingReprocessedKeepsServingItsPublishedIndex() throws Exception {
+        PreparationProject project = project();
+        requestOwner(project);
+        ownedSources(project, Map.of("id", "doc-1", "title", "教材.pdf", "parse_status", "queued", "active_index_version", "i1"));
+
+        service.startOutline(1L);
+
+        assertEquals(1, queued.size());
+        assertEquals("USABLE", service.get(1L).getSourceFiles().getFirst().getAvailability());
+    }
+
     @Test
     void sharingRevokedDuringModelCallPreventsPersistingTheCompletedDraft() throws Exception {
         PreparationProject project = project();

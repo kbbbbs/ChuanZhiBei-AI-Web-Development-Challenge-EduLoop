@@ -658,10 +658,15 @@ public class PreparationService {
         List<PreparationModels.SourceFile> configured = readList(project.getSourceFilesJson(), new TypeReference<>() {});
         if (configured.isEmpty()) return;
         SourceSnapshot snapshot = sourceSnapshot(project);
-        PreparationModels.SourceFile failed = snapshot.files.stream()
-                .filter(file -> "failed".equalsIgnoreCase(file.getParseStatus())).findFirst().orElse(null);
-        if (failed != null) throw new BusinessException("资料解析失败：" + failed.getName() + "；" + safe(failed.getErrorMessage()) + "，请修正资料后重新上传");
-        if (!snapshot.ready) throw new BusinessException("上传资料仍在解析，请等待完成后再生成");
+        List<String> processing = snapshot.files.stream().filter(file -> "PROCESSING".equals(file.getAvailability()))
+                .map(PreparationModels.SourceFile::getName).toList();
+        if (!processing.isEmpty()) throw new BusinessException("资料仍在处理：" + String.join("、", processing) + "，完成后即可继续生成");
+        // Usable and partially usable files are enough; failed ones simply contribute nothing.
+        if (!snapshot.ready) {
+            PreparationModels.SourceFile failed = snapshot.files.getFirst();
+            throw new BusinessException("上传的资料都没有取得可用文字：" + failed.getName() + "；" + safe(failed.getErrorMessage())
+                    + "。可在知识库中重试处理，或移除这些资料后继续");
+        }
     }
 
     private SourceSnapshot sourceSnapshot(PreparationProject project) {
@@ -682,11 +687,12 @@ public class PreparationService {
                 status.setParseStatus("failed");
                 status.setParseProgress(0);
                 status.setErrorMessage("原资料已删除或无法读取，请重新上传");
+                status.setAvailability("FAILED");
             }
             tracked.add(status);
         }
-        boolean ready = tracked.stream().allMatch(file -> "success".equalsIgnoreCase(file.getParseStatus())
-                && current.stream().anyMatch(item -> Objects.equals(item.getKnowledgeId(), file.getKnowledgeId())));
+        boolean ready = tracked.stream().noneMatch(file -> "PROCESSING".equals(file.getAvailability()))
+                && tracked.stream().anyMatch(file -> Set.of("USABLE", "PARTIAL").contains(file.getAvailability()));
         return new SourceSnapshot(tracked, ready);
     }
 
@@ -702,9 +708,20 @@ public class PreparationService {
             file.setParseStatus(text(item, "parseStatus", text(item, "parse_status", "pending")));
             file.setParseProgress(item.path("parseProgress").asInt(item.path("parse_progress").asInt("success".equals(file.getParseStatus()) ? 100 : 0)));
             file.setErrorMessage(text(item, "errorMessage", text(item, "error_message", null)));
+            JsonNode missing = item.path("unindexed_pages");
+            if (missing.isArray()) missing.forEach(page -> file.getMissingPages().add(page.asInt()));
+            file.setAvailability(availability(file.getParseStatus(), text(item, "active_index_version", null) != null, file.getMissingPages()));
             files.add(file);
         }
         return files;
+    }
+
+    /** A published index stays usable while a newer revision is processed; only files without one wait. */
+    private static String availability(String status, boolean indexed, List<Integer> missingPages) {
+        String state = status == null ? "" : status.toLowerCase(Locale.ROOT);
+        if (indexed || "success".equals(state) || "partial".equals(state))
+            return "partial".equals(state) || !missingPages.isEmpty() ? "PARTIAL" : "USABLE";
+        return Set.of("failed", "cancelled").contains(state) ? "FAILED" : "PROCESSING";
     }
 
     private PreparationModels.View toView(PreparationProject project, boolean refreshSources) {

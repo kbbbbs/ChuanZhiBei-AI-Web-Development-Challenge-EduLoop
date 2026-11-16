@@ -176,14 +176,17 @@
               <el-button :icon="Upload">选择教材或课件</el-button>
               <template #tip><div class="el-upload__tip">首次上传时会自动创建本备课项目的专属知识库。</div></template>
             </el-upload>
-            <div v-if="project?.sourceFiles?.length" class="source-status-list">
+            <div v-if="project?.sourceFiles?.length" class="source-status-list" data-testid="source-status-list" aria-live="polite">
+              <p v-if="waitingForSources" class="source-wait">资料处理中，有可用内容后会自动生成章节骨架，可以留在本页等待。</p>
               <div v-for="file in project.sourceFiles" :key="file.knowledgeId || file.name">
                 <span>{{ file.name }}</span>
-                <el-tag size="small" :type="file.parseStatus === 'success' ? 'success' : file.parseStatus === 'failed' ? 'danger' : 'warning'">
-                  {{ sourceStatusLabel(file.parseStatus) }} {{ file.parseProgress || 0 }}%
-                </el-tag>
+                <el-tag size="small" :type="sourceStatus(file).type">{{ sourceStatus(file).label }}</el-tag>
+                <small v-if="file.availability === 'FAILED' && file.errorMessage" class="source-error">{{ file.errorMessage }}</small>
               </div>
-              <el-button size="small" link type="primary" @click="refreshProject">刷新解析状态</el-button>
+              <div class="source-links">
+                <el-button size="small" link type="primary" @click="refreshProject">刷新状态</el-button>
+                <el-button v-if="project.ownedKnowledgeBaseId && project.sourceFiles.some(file => ['FAILED', 'PARTIAL'].includes(file.availability))" size="small" link type="primary" @click="router.push({ path: '/teacher-knowledge-base', query: { kbId: project.ownedKnowledgeBaseId } })">到知识库补处理</el-button>
+              </div>
             </div>
           </div>
         </el-form>
@@ -340,6 +343,8 @@ const { resolvedTheme } = useTheme()
 const configFormRef = ref()
 const activeStep = ref(0)
 const project = ref(null)
+const waitingForSources = ref(false)
+let sourceWaitTimer = null, sourceWaitRun = 0
 const recentDrafts = ref([])
 const selectedDraftId = ref(null)
 const categories = ref([])
@@ -414,7 +419,14 @@ function stageLabel(stage) {
 function stepFromStage(stage) {
   return ({ CONFIG: 0, OUTLINE_REVIEW: 1, LESSON_REVIEW: 2, QUESTION_REVIEW: 3, READY_TO_PUBLISH: 4, PUBLISHED: 4 })[stage] ?? 0
 }
-function sourceStatusLabel(status) { return ({ success: '解析完成', failed: '解析失败', parsing: '解析中', pending: '等待解析' })[status] || '等待解析' }
+function sourceStatus(file) {
+  const missing = file.missingPages?.length ? ` · 第 ${file.missingPages.join('、')} 页未取得文字` : ''
+  return ({
+    USABLE: { label: '可用', type: 'success' },
+    PARTIAL: { label: `部分可用${missing}`, type: 'warning' },
+    FAILED: { label: '未取得文字，生成时不使用', type: 'danger' },
+  })[file.availability] || { label: `处理中 ${file.parseProgress || 0}%`, type: 'info' }
+}
 function typeLabel(type) { return questionTypes.find(item => item.value === type)?.label || type }
 
 function loadCategories() {
@@ -493,7 +505,7 @@ function applyProject(data) {
 }
 function startNewDraft() {
   if (contextBusy.value) return
-  stopPoll(); resetProjectRead(); project.value = null; selectedDraftId.value = null; activeStep.value = 0
+  stopPoll(); stopSourceWait(); resetProjectRead(); project.value = null; selectedDraftId.value = null; activeStep.value = 0
   editingContext += 1
   writeError.value = null
   lastShownGenerationErrorKey = ''
@@ -529,6 +541,34 @@ function schedulePoll() {
   }, 1600)
 }
 function stopPoll() { pollRun += 1; if (pollTimer) window.clearTimeout(pollTimer); pollTimer = null }
+// The teacher already asked for an outline: follow material processing and start once nothing is still pending.
+// Only the source list is refreshed meanwhile, so form edits on screen are never overwritten.
+function waitForSourcesThenGenerate(target) {
+  stopSourceWait()
+  waitingForSources.value = true
+  const run = ++sourceWaitRun
+  const tick = async () => {
+    if (run !== sourceWaitRun || !isSameContext(target)) return
+    try {
+      const res = await getPreparation(target.id)
+      if (run !== sourceWaitRun || !isSameContext(target)) return
+      if (res.code === '200') {
+        project.value = { ...project.value, sourceFiles: res.data.sourceFiles, sourcesReady: res.data.sourcesReady }
+        if (!res.data.sourceFiles?.some(file => file.availability === 'PROCESSING')) {
+          stopSourceWait()
+          if (!res.data.sourcesReady) return ElMessage.error('上传的资料都没有取得可用文字，可到知识库补处理，或移除资料后继续')
+          const started = await generatePreparationOutline(target.id)
+          if (started.code !== '200') return reportWriteFailure('章节骨架未开始生成', started)
+          if (isSameContext(target)) { applyProject(started.data); schedulePoll() }
+          return
+        }
+      }
+    } catch { /* transient: keep following */ }
+    sourceWaitTimer = window.setTimeout(tick, 3000)
+  }
+  sourceWaitTimer = window.setTimeout(tick, 1500)
+}
+function stopSourceWait() { sourceWaitRun += 1; if (sourceWaitTimer) window.clearTimeout(sourceWaitTimer); sourceWaitTimer = null; waitingForSources.value = false }
 
 function handleUploadChange(file) {
   if (file.raw && !uploadFiles.value.some(item => item.uid === file.uid)) uploadFiles.value.push(file.raw)
@@ -551,9 +591,9 @@ async function saveConfigAndGenerateOutline() {
       res = await uploadPreparationSources(project.value.id, uploadFiles.value)
       if (res.code !== '200') return
       applyProject(res.data); uploadFiles.value = []; uploadFileList.value = []
-      if (!res.data.sourcesReady) return ElMessage.warning('资料已上传，待解析完成后刷新状态并继续生成')
     }
-    if (project.value.sourceFiles?.length && !project.value.sourcesReady) return ElMessage.warning('资料仍在解析，请稍后刷新状态')
+    const target = { id: project.value.id, context: editingContext }
+    if (project.value.sourceFiles?.some(file => file.availability === 'PROCESSING')) return waitForSourcesThenGenerate(target)
     res = await generatePreparationOutline(project.value.id)
     if (res.code === '200') { applyProject(res.data); schedulePoll() }
   } catch (error) {
@@ -681,6 +721,7 @@ function openPublishedCourse() { router.push(`/courses/${project.value.published
 onMounted(loadInitialData)
 onBeforeUnmount(() => {
   stopPoll()
+  stopSourceWait()
   editingContext += 1
 })
 </script>
@@ -702,6 +743,8 @@ onBeforeUnmount(() => {
 .subsection-heading h4 { margin: 0; font-size: var(--text-lg); }
 .subsection-heading span { color: var(--text-subtle); font-size: var(--text-sm); }
 .source-status-list { margin-top: var(--space-3); padding: var(--space-3); background: var(--surface-base); border: 1px solid var(--line-subtle); border-radius: var(--radius-md); }
+.source-wait { margin: 0 0 var(--space-2); color: var(--text-subtle); font-size: var(--text-sm); }
+.source-error { flex-basis: 100%; color: var(--critical); }
 .source-status-list > div { display: flex; justify-content: space-between; flex-wrap: wrap; gap: var(--space-2); margin-bottom: var(--space-2); overflow-wrap: anywhere; }
 .stage-actions { display: flex; justify-content: flex-end; flex-wrap: wrap; gap: var(--space-2); padding: var(--space-6) 0 var(--space-2); }
 .between-actions { justify-content: space-between; }

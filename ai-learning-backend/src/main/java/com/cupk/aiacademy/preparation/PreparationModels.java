@@ -92,6 +92,9 @@ public final class PreparationModels {
         private String parseStatus;
         private Integer parseProgress;
         private String errorMessage;
+        /** USABLE, PARTIAL (some pages without text), PROCESSING (no index yet) or FAILED. */
+        private String availability;
+        private List<Integer> missingPages = new ArrayList<>();
     }
 
     @Data
