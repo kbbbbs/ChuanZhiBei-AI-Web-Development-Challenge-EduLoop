@@ -118,6 +118,9 @@
           </div>
         </div>
 
+        <p class="autosave-status" :class="`is-${autosave.state.value}`" data-testid="answer-save-status" aria-live="polite">
+          {{ autosave.label.value || '作答会自动暂存，交卷前不会提交' }}
+        </p>
         <div class="submit-action">
           <el-button :loading="saveLoading" :disabled="loading" @click="handleSaveDraft">暂存答案</el-button>
           <el-button type="primary" :loading="loading" :disabled="saveLoading" @click="handleSubmit()">{{ isHomework ? '提交作业' : '提交试卷' }}</el-button>
@@ -128,7 +131,7 @@
 </template>
 
 <script setup>
-import { computed, ref, reactive, watch, onUnmounted } from 'vue'
+import { computed, nextTick, ref, reactive, watch, onUnmounted } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
 import { Clock } from '@element-plus/icons-vue'
@@ -141,6 +144,7 @@ import { resolveResourceUrl } from '@/utils/backendUrl'
 import { renderMarkdown } from '@/utils/markdown'
 import request from '@/utils/request'
 import { uploadExamAnswerAttachment } from '@/api/exam'
+import { useAutosave } from '@/composables/useAutosave'
 
 const route = useRoute()
 const router = useRouter()
@@ -167,6 +171,20 @@ let examDeadline = 0
 let screenSwitchReporting = false
 let autoSubmitTriggered = false
 let submitInFlight = false
+let answersReady = false
+
+// Autosave uses the same draft endpoint as 「暂存答案」; only the submit buttons hand in the paper.
+const autosave = useAutosave({
+  key: () => submission.value?.id ? `eduloop:answers:${submissionApi.value}:${submission.value.id}` : '',
+  snapshot: () => JSON.parse(JSON.stringify(answers)),
+  save: async () => {
+    if (!submission.value?.id) return false
+    const res = await request.post(`${submissionApi.value}/${submission.value.id}/answers`, buildAnswerPayload(), { silent: true })
+    return res?.code === '200'
+  },
+  delay: 2000
+})
+watch(answers, () => { if (answersReady) autosave.touch() }, { deep: true })
 
 const isAnswered = (question) => {
   const value = answers[question.id]
@@ -349,6 +367,13 @@ const loadExam = async () => {
     }
     questions.value = (detailRes.data.answers || []).map(normalizeQuestion)
     initializeAnswers()
+    // Answers typed before a refresh or while offline outrank the last server draft.
+    const local = autosave.readLocal()
+    const restored = local && questions.value.some(q => q.id in local)
+    if (restored) questions.value.forEach(q => { if (q.id in local) answers[q.id] = local[q.id] })
+    await nextTick()
+    answersReady = true
+    if (restored) { autosave.touch(); ElMessage.info('已恢复上次未保存的作答') }
     startTimer()
     bindAntiCheatEvents()
   } catch (e) {
@@ -409,6 +434,7 @@ const handleSaveDraft = async ({ notify = true } = {}) => {
   saveLoading.value = true
   try {
     const res = await request.post(`${submissionApi.value}/${submission.value.id}/answers`, buildAnswerPayload())
+    if (res.code === '200') autosave.clearLocal()
     if (res.code === '200' && notify) {
       ElMessage.success('答案已暂存')
     }
@@ -430,6 +456,7 @@ const handleSubmit = async (skipConfirm = false) => {
 
   submitInFlight = true
   loading.value = true
+  answersReady = false
   try {
     let res
     if (isHomework.value) {
@@ -440,6 +467,7 @@ const handleSubmit = async (skipConfirm = false) => {
       res = await request.post(`${submissionApi.value}/${submission.value.id}/${action}`, buildAnswerPayload())
     }
     if (res.code === '200') {
+      autosave.finish()
       ElMessage.success('提交成功')
       clearInterval(timer)
       router.push({ name: isHomework.value ? 'MyHomeworkList' : 'MyExamList' })
@@ -449,6 +477,7 @@ const handleSubmit = async (skipConfirm = false) => {
   } finally {
     submitInFlight = false
     loading.value = false
+    answersReady = true
   }
 }
 
@@ -469,6 +498,8 @@ const loadPage = () => {
   examDeadline = 0
   screenSwitchReporting = false
   autoSubmitTriggered = false
+  answersReady = false
+  autosave.reset()
   unbindAntiCheatEvents()
   // Leaving the page also clears the param; that must not start a submission.
   if (route.params.examId) loadExam()
@@ -645,6 +676,18 @@ onUnmounted(() => {
 .legend-dot.is-answered {
   background: var(--surface-accent);
   border-color: var(--line-accent);
+}
+
+.autosave-status {
+  margin: var(--space-3) 0 0;
+  color: var(--text-subtle);
+  font-size: var(--text-xs);
+  line-height: 1.6;
+}
+
+.autosave-status.is-offline,
+.autosave-status.is-error {
+  color: var(--caution);
 }
 
 .submit-action {
