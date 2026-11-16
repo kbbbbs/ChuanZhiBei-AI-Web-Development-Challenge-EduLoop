@@ -1,6 +1,7 @@
 import { createRouter, createWebHistory } from 'vue-router'
 import { useUserStore } from '@/store/user'
 import { ElMessage } from 'element-plus'
+import { getSetupStatus } from '@/api/configuration'
 
 export const layoutChildren = [
   // Login gateway shown at the site root
@@ -240,6 +241,12 @@ export const layoutChildren = [
 
   // Admin routes
   {
+    path: 'settings/models',
+    name: 'ModelSettings',
+    component: () => import('../views/admin/ModelSettings.vue'),
+    meta: { title: '模型设置', icon: 'Cpu', roles: ['admin'], requiresAuth: true }
+  },
+  {
     path: 'users',
     name: 'UserManage',
     component: () => import('../views/admin/UserManage.vue'),
@@ -297,6 +304,18 @@ const routes = [
     meta: { noAuth: true }
   },
   {
+    path: '/setup',
+    name: 'Setup',
+    component: () => import('../views/setup/SetupWizard.vue'),
+    meta: { title: '安装 EduLoop', noAuth: true }
+  },
+  {
+    path: '/setup/recovery',
+    name: 'SetupRecovery',
+    component: () => import('../views/setup/SetupWizard.vue'),
+    meta: { title: '恢复配置', noAuth: true }
+  },
+  {
     path: '/',
     component: () => import('../layout/MainLayout.vue'),
     children: layoutChildren
@@ -341,8 +360,29 @@ router.beforeEach((to, from, next) => {
   next()
 })
 
+// Pages that follow lifecycle state themselves and must not be redirected away from it.
+const LIFECYCLE_AWARE_ROUTES = new Set(['Setup', 'SetupRecovery', 'ModelSettings'])
+const LIFECYCLE_PENDING_STATES = new Set(['UNINITIALIZED', 'CONFIGURING', 'PENDING_RESTART', 'RECOVERY_REQUIRED'])
+let lifecycleChecked = false
+
+// Setup state is backend-owned. An unreachable status endpoint never blocks normal pages:
+// the backend still enforces every route, and the check runs once per page load.
+async function redirectWhenLifecycleRequires() {
+  try {
+    const status = await getSetupStatus({ timeout: 5000 })
+    if (!LIFECYCLE_PENDING_STATES.has(status?.state)) return
+    if (LIFECYCLE_AWARE_ROUTES.has(router.currentRoute.value.name)) return
+    await router.replace({ name: status.state === 'RECOVERY_REQUIRED' ? 'SetupRecovery' : 'Setup' })
+  } catch {
+    // Keep the requested page.
+  }
+}
+
 router.afterEach(to => {
   document.title = to.meta?.title ? `${to.meta.title} · EduLoop 智教云环` : 'EduLoop 智教云环'
+  if (lifecycleChecked) return
+  lifecycleChecked = true
+  void redirectWhenLifecycleRequires()
 })
 
 export default router
