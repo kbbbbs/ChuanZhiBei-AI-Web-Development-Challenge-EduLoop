@@ -8,16 +8,16 @@
         <el-radio-button value="mine" label="mine">我的</el-radio-button>
         
       </el-radio-group>
-      <el-alert v-if="kbError" :title="kbError" type="error" :closable="false" show-icon />
+      <ErrorNotice v-if="kbError" title="知识库未加载" :message="kbError" retry-label="重新加载" :busy="kbLoading" @retry="loadLibraries()" />
       <el-empty v-else-if="!filteredLibraries.length && !kbLoading" description="暂无可用知识库" />
-      <button v-for="kb in filteredLibraries" :key="kb.id" class="library-item" :class="{ active:selected?.id === kb.id }" @click="chooseLibrary(kb)">
+      <button v-for="kb in filteredLibraries" :key="kb.id" type="button" class="library-item" :class="{ active:selected?.id === kb.id }" :aria-current="selected?.id === kb.id ? 'true' : undefined" @click="chooseLibrary(kb)">
         <span class="library-title">{{ kb.name }} <el-tag size="small" type="info">仅所有者管理</el-tag></span>
         <span class="library-description">{{ kb.description || '暂无描述' }}</span>
         <span class="library-count">{{ kb.knowledge_count || 0 }} 份资料{{ kb.read_only ? ' · 只读' : '' }}</span>
       </button>
     </aside>
 
-    <main class="workspace-main">
+    <section class="workspace-main" aria-label="知识库内容">
       <el-empty v-if="!selected" description="选择知识库，查看资料、检索来源或提问" />
       <template v-else>
         <div class="workspace-heading">
@@ -37,7 +37,7 @@
               </el-upload>
               <span>支持PDF、DOCX、PPTX、MD和UTF-8文本；单文件20 MB，PDF/PPTX最多200页</span><el-button :loading="documentLoading" @click="loadDocuments">刷新</el-button>
             </div>
-            <el-alert v-if="documentError" :title="documentError" type="error" :closable="false" show-icon />
+            <ErrorNotice v-if="documentError" class="document-error" title="资料未加载" :message="documentError" retry-label="重新加载" :busy="documentLoading" @retry="loadDocuments" />
             <el-table :data="documents" v-loading="documentLoading" stripe empty-text="暂无资料">
               <el-table-column label="资料" min-width="180"><template #default="{row}"><strong>{{ row.title || row.file_name }}</strong><div class="muted">{{ row.file_name }}</div><div v-if="row.errorMessage || row.error_message" class="error-text">{{ row.errorMessage || row.error_message }}</div><div v-if="row.parse_warning" class="parse-warning">{{ row.parse_warning }}</div></template></el-table-column>
               <el-table-column label="处理状态" min-width="250"><template #default="{row}"><DocumentProcessingStatus :document="row" :job="documentJobs[row.id]" :can-write="canWrite" :busy="!!processingBusy[row.id]" :error="jobErrors[row.id] || ''" @cancel="cancelDocumentProcessing(row)" @retry="retryParsing(row,$event)" @reindex="rebuildIndex(row)" /></template></el-table-column>
@@ -78,7 +78,7 @@
           </el-tab-pane>
         </el-tabs>
       </template>
-    </main>
+    </section>
 
     <el-dialog v-model="editVisible" :title="editing ? '编辑资料库' : '新建知识库'" width="min(520px, 95vw)">
       <el-form label-position="top"><el-form-item label="名称" required><el-input v-model="form.name" maxlength="80" /></el-form-item><el-form-item label="描述"><el-input v-model="form.description" type="textarea" :rows="3" maxlength="500" /></el-form-item></el-form>
@@ -107,6 +107,7 @@ import RagCitations from './RagCitations.vue'
 import RagAnswerStatus from './RagAnswerStatus.vue'
 import DocumentProcessingStatus from './DocumentProcessingStatus.vue'
 import DocumentPageReview from './DocumentPageReview.vue'
+import ErrorNotice from '@/components/ui/ErrorNotice.vue'
 import { documentIdOf, jobIdOf, isProcessingActive } from '@/utils/documentProcessing'
 const props = defineProps({ manage: { type: Boolean, default: false } })
 const emit = defineEmits(['select', 'generate'])
@@ -300,24 +301,26 @@ defineExpose({openCreate,loadLibraries})
 </script>
 
 <style scoped>
-.retrieval-snapshots { color:#64748b; font-size:12px; line-height:1.7; margin:12px 0; }.retrieval-snapshots summary { cursor:pointer; }.retrieval-snapshots code { display:block; overflow-wrap:anywhere; }
-.hit-title .el-tag { color:#475569; background:#f1f5f9; border-color:#cbd5e1; }
-.native-kb-workspace { display:grid; grid-template-columns:280px minmax(0,1fr); gap:20px; align-items:start; }
-.library-panel,.workspace-main { background:#fff; border:1px solid #e4e9f2; border-radius:14px; padding:20px; min-width:0; }
+.native-kb-workspace { display:grid; grid-template-columns:272px minmax(0,1fr); gap:var(--space-5); align-items:start; }
+.library-panel,.workspace-main { background:var(--surface-base); border:1px solid var(--line-subtle); border-radius:var(--radius-lg); padding:var(--space-5); min-width:0; box-shadow:var(--shadow-1); }
 .panel-heading,.workspace-heading,.heading-actions,.document-toolbar,.search-toolbar,.chat-toolbar,.input-footer,.hit-title { display:flex; align-items:center; gap:10px; flex-wrap:wrap; }
 .panel-heading,.workspace-heading,.hit-title { justify-content:space-between; }
-.panel-heading { margin-bottom:16px; }.scope-tabs { display:flex; margin:12px 0 16px; }
-.library-item { display:flex; flex-direction:column; gap:8px; width:100%; text-align:left; padding:15px 12px; border:1px solid #edf1f7; border-radius:10px; background:#fff; cursor:pointer; margin:10px 0; color:#334155; }
-.library-item.active { background:#eef4ff; border-color:#a9c6fb; }.library-title { display:flex; align-items:center; justify-content:space-between; gap:8px; font-weight:600; }
-.library-description,.library-count,.muted,.source-position,.document-toolbar>span { font-size:12px; color:#718096; line-height:1.6; }.library-description { overflow-wrap:anywhere; }
-.workspace-heading { margin-bottom:16px; }.workspace-heading h3 { margin:0 0 8px; font-size:20px; }.workspace-heading p { margin:0; font-size:13px; color:#64748b; }
-.workspace-tabs { margin-top:18px; }.document-toolbar,.chat-toolbar,.search-toolbar { margin-bottom:18px; }.search-toolbar .el-input { flex:1; min-width:180px; }
-.conversation { min-height:220px; max-height:520px; overflow:auto; padding:8px 0 20px; }.chat-message { padding:16px; margin:12px 0; background:#f5f8fd; border-radius:12px; line-height:1.75; overflow-wrap:anywhere; }.chat-message.user { background:#edf3ff; margin-left:32px; }.message-role { display:block; font-size:12px; color:#64748b; margin-bottom:6px; }
-.input-footer { margin:12px 0; }.input-footer .muted { margin-right:auto; }.search-hit,.document-chunk { padding:16px; margin:16px 0; border:1px solid #e6edf5; border-radius:12px; }
-pre { white-space:pre-wrap; overflow-wrap:anywhere; font-family:inherit; line-height:1.8; font-size:14px; }.error-text { color:#dc2626; font-size:12px; }
+.panel-heading { margin-bottom:var(--space-3); color:var(--text-strong); }.scope-tabs { display:flex; margin:var(--space-3) 0 var(--space-2); }
+.library-item { display:flex; flex-direction:column; gap:6px; width:100%; text-align:left; padding:var(--space-3); border:1px solid var(--line-subtle); border-radius:var(--radius-md); background:transparent; cursor:pointer; margin:var(--space-2) 0; color:var(--text-body); transition:background-color .12s var(--ease-standard), border-color .12s var(--ease-standard); }
+.library-item:hover { background:var(--surface-hover); }.library-item.active { background:var(--surface-accent); border-color:var(--line-accent); }
+.library-title { display:flex; align-items:center; justify-content:space-between; gap:8px; color:var(--text-strong); font-weight:600; overflow-wrap:anywhere; }
+.library-description,.library-count,.muted,.source-position,.document-toolbar>span { font-size:var(--text-xs); color:var(--text-subtle); line-height:1.6; }.library-description { overflow-wrap:anywhere; }
+.workspace-heading { margin-bottom:var(--space-4); }.workspace-heading h3 { margin:0 0 6px; font-size:var(--text-xl); overflow-wrap:anywhere; }.workspace-heading p { margin:0; font-size:var(--text-sm); color:var(--text-subtle); }
+.heading-actions .el-button + .el-button { margin-left:0; }
+.workspace-tabs { margin-top:var(--space-4); }.document-toolbar,.chat-toolbar,.search-toolbar { margin-bottom:var(--space-4); }.document-toolbar>span { flex:1 1 220px; }.search-toolbar .el-input { flex:1; min-width:180px; }.chat-toolbar .el-select { flex:1 1 200px; max-width:320px; }
+.document-error { margin-bottom:var(--space-3); }
+.conversation { min-height:220px; max-height:520px; overflow:auto; padding:var(--space-2) 0 var(--space-5); }.chat-message { padding:var(--space-4); margin:var(--space-3) 0; color:var(--text-body); background:var(--surface-canvas); border:1px solid var(--line-subtle); border-radius:var(--radius-lg); line-height:1.75; overflow-wrap:anywhere; }.chat-message.user { background:var(--surface-accent); border-color:var(--line-accent); margin-left:var(--space-8); }.message-role { display:block; font-size:var(--text-xs); color:var(--text-subtle); margin-bottom:6px; }
+.input-footer { margin:var(--space-3) 0; }.input-footer .muted { margin-right:auto; }.search-hit,.document-chunk { padding:var(--space-4); margin:var(--space-4) 0; color:var(--text-body); border:1px solid var(--line-subtle); border-radius:var(--radius-lg); }
+.retrieval-snapshots { color:var(--text-subtle); font-size:var(--text-xs); line-height:1.7; margin:var(--space-3) 0; }.retrieval-snapshots summary { cursor:pointer; }.retrieval-snapshots code { display:block; overflow-wrap:anywhere; }
+pre { white-space:pre-wrap; overflow-wrap:anywhere; font-family:inherit; line-height:1.8; font-size:var(--text-md); }.error-text { color:var(--critical); font-size:var(--text-xs); }
 .document-actions { display:flex; flex-wrap:wrap; gap:6px; }.document-actions .el-button + .el-button { margin-left:0; }
-.parse-warning { color:#a16207; font-size:12px; line-height:1.6; margin-top:4px; }.el-pagination { margin-top:16px; }
-:deep(.chat-message pre) { overflow:auto; padding:12px; background:#fff; border-radius:8px; }:deep(.chat-message table) { border-collapse:collapse; max-width:100%; display:block; overflow:auto; }:deep(.chat-message td),:deep(.chat-message th) { border:1px solid #dfe6ef; padding:8px; }:deep(.chat-message img) { max-width:100%; }
-@media(max-width:1000px) { .native-kb-workspace { grid-template-columns:220px minmax(0,1fr); gap:12px; }.library-panel,.workspace-main { padding:14px; } }
-@media(max-width:760px) { .native-kb-workspace { grid-template-columns:1fr; }.library-panel { max-height:340px; overflow:auto; }.heading-actions { width:100%; }.chat-message.user { margin-left:12px; } }
+.parse-warning { color:var(--caution); font-size:var(--text-xs); line-height:1.6; margin-top:4px; }.el-pagination { margin-top:var(--space-4); }
+:deep(.chat-message pre) { overflow:auto; padding:var(--space-3); background:var(--surface-sunken); border-radius:var(--radius-md); }:deep(.chat-message table) { border-collapse:collapse; max-width:100%; display:block; overflow:auto; }:deep(.chat-message td),:deep(.chat-message th) { border:1px solid var(--line-default); padding:var(--space-2); }:deep(.chat-message img) { max-width:100%; }
+@media(max-width:1000px) { .native-kb-workspace { grid-template-columns:220px minmax(0,1fr); gap:var(--space-3); }.library-panel,.workspace-main { padding:var(--space-4); } }
+@media(max-width:760px) { .native-kb-workspace { grid-template-columns:minmax(0,1fr); }.library-panel { max-height:340px; overflow:auto; }.heading-actions { width:100%; }.chat-message.user { margin-left:var(--space-3); } }
 </style>

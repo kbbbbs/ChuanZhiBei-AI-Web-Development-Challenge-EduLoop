@@ -90,10 +90,10 @@ async function download() {
 </script>
 
 <style scoped>
-.rag-citations { display:flex; align-items:center; flex-wrap:wrap; gap:6px; margin-top:10px; border-top:1px solid #e8edf5; padding-top:10px; }
+.rag-citations { display:flex; align-items:center; flex-wrap:wrap; gap:6px; margin-top:10px; border-top:1px solid var(--line-subtle); padding-top:10px; }
 .rag-citations .el-button { margin-left:0; max-width:100%; height:auto; white-space:normal; text-align:left; padding:7px 9px; line-height:1.4; }
-.source-label, .source-location { color:#64748b; font-size:12px; }
-.source-snapshot { margin:10px 0; color:#64748b; font-size:12px; }.source-snapshot code { display:block; overflow-wrap:anywhere; padding:8px 0; }
-.source-formula { max-width:100%; overflow-x:auto; line-height:1.8; padding:12px 0; } summary { cursor:pointer; color:#475569; }
-.source-text { white-space:pre-wrap; overflow-wrap:anywhere; line-height:1.8; padding:16px; background:#f8fafc; border-radius:10px; font-family:inherit; font-size:14px; }
+.source-label, .source-location { color:var(--text-subtle); font-size:var(--text-xs); }
+.source-snapshot { margin:10px 0; color:var(--text-subtle); font-size:var(--text-xs); }.source-snapshot code { display:block; overflow-wrap:anywhere; padding:8px 0; }
+.source-formula { max-width:100%; overflow-x:auto; line-height:1.8; padding:12px 0; } summary { cursor:pointer; color:var(--text-body); }
+.source-text { white-space:pre-wrap; overflow-wrap:anywhere; line-height:1.8; padding:var(--space-4); color:var(--text-body); background:var(--surface-canvas); border-radius:var(--radius-md); font-family:inherit; font-size:var(--text-md); }
 </style>

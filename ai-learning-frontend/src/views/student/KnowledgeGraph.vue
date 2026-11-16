@@ -1,17 +1,18 @@
 <template>
-  <div class="knowledge-graph-page">
-    <div class="page-header">
-      <div>
-        <h2>知识图谱</h2>
-        <p>查看知识库中已构建的节点与关系，并支持拖拽、缩放与节点联动。</p>
-      </div>
-      <div class="header-actions">
+  <div class="knowledge-graph-page workspace-page">
+    <PageHeader
+      eyebrow="AI 学伴"
+      title="知识图谱"
+      description="查看知识库中已构建的节点与关系，并支持拖拽、缩放与节点联动。"
+    >
+      <template #actions>
         <el-select
           v-model="selectedKbId"
+          class="kb-picker"
           placeholder="请选择知识库"
+          aria-label="选择知识库"
           filterable
           clearable
-          style="width: 260px"
           @change="handleKbChange"
         >
           <el-option
@@ -21,22 +22,37 @@
             :value="kb.id"
           />
         </el-select>
-      </div>
-    </div>
+      </template>
+    </PageHeader>
 
-    <el-card shadow="never" v-loading="loading" class="summary-card">
+    <ErrorNotice
+      v-if="kbFailed"
+      title="知识库列表未加载"
+      message="请确认网络后重试。"
+      retry-label="重新加载"
+      :busy="loading"
+      @retry="loadKnowledgeBases"
+    />
+    <ErrorNotice
+      v-if="graphFailed"
+      title="知识图谱未加载"
+      message="这不代表该知识库没有图谱，请重试。"
+      retry-label="重新加载"
+      :busy="loading"
+      @retry="loadGraph(selectedKbId)"
+    />
+
+    <section v-if="!kbFailed" v-loading="loading" class="content-panel" aria-label="知识库概览">
       <template v-if="selectedKb">
         <div class="summary-row">
           <div class="summary-main">
             <div class="kb-title-row">
-              <h3>{{ selectedKb.name }}</h3>
-              <el-tag :type="graphEnabled ? 'success' : 'info'" effect="light">
-                {{ graphEnabled ? '图谱已启用' : '未启用图谱' }}
-              </el-tag>
+              <h2>{{ selectedKb.name }}</h2>
+              <StatusBadge v-if="!graphFailed" :label="graphEnabled ? '图谱已启用' : '未启用图谱'" :tone="graphEnabled ? 'positive' : 'neutral'" />
             </div>
             <p class="kb-desc">{{ selectedKb.description || '暂无知识库描述' }}</p>
           </div>
-          <div class="summary-stats">
+          <div v-if="!graphFailed" class="summary-stats">
             <div class="stat-card">
               <span class="stat-label">节点数</span>
               <span class="stat-value">{{ normalizedNodes.length }}</span>
@@ -48,22 +64,18 @@
           </div>
         </div>
       </template>
-      <el-empty v-else description="请选择一个知识库查看图谱" />
-    </el-card>
+      <AppEmpty v-else description="请选择一个知识库查看图谱" />
+    </section>
 
-    <div v-if="selectedKb && !isAlgoBilingual" class="graph-layout">
-      <el-card shadow="never" class="graph-card">
-        <template #header>
-          <div class="card-header">
-            <span>关系图</span>
-            <div class="graph-header-tags">
-              <el-tag size="small" effect="plain">可拖拽 / 缩放</el-tag>
-              <el-tag v-if="selectedNode" size="small" type="primary" effect="light">
-                已选节点：{{ selectedNode.label }}
-              </el-tag>
-            </div>
+    <div v-if="selectedKb && !isAlgoBilingual && !graphFailed" class="graph-layout">
+      <section class="content-panel graph-card" aria-labelledby="graph-heading">
+        <div class="section-head">
+          <h2 id="graph-heading">关系图</h2>
+          <div class="toolbar">
+            <StatusBadge label="可拖拽 / 缩放" />
+            <StatusBadge v-if="selectedNode" :label="`已选节点：${selectedNode.label}`" tone="accent" />
           </div>
-        </template>
+        </div>
 
         <div v-if="!graphEnabled" class="empty-wrap">
           <el-empty description="当前知识库暂无可用的资料关系视图" />
@@ -94,20 +106,16 @@
             @pane-click="clearSelection"
           />
         </div>
-      </el-card>
+      </section>
 
-      <el-card shadow="never" class="relation-card">
-        <template #header>
-          <div class="card-header">
-            <span>关系明细</span>
-            <div class="graph-header-tags">
-              <el-tag v-if="selectedNode" size="small" type="primary" effect="light">
-                {{ selectedNode.label }} 相关
-              </el-tag>
-              <el-tag size="small" effect="plain">{{ displayedRelations.length }} 条</el-tag>
-            </div>
+      <section class="content-panel relation-card" aria-labelledby="relation-heading">
+        <div class="section-head">
+          <h2 id="relation-heading">关系明细</h2>
+          <div class="toolbar">
+            <StatusBadge v-if="selectedNode" :label="`${selectedNode.label} 相关`" tone="accent" />
+            <StatusBadge :label="`${displayedRelations.length} 条`" />
           </div>
-        </template>
+        </div>
 
         <div v-if="!graphEnabled" class="empty-wrap">
           <el-empty description="当前知识库暂无可用的资料关系视图" />
@@ -128,20 +136,16 @@
             <div v-if="relation.rawText" class="relation-raw">{{ relation.rawText }}</div>
           </div>
         </div>
-      </el-card>
+      </section>
     </div>
 
-    <el-card v-if="selectedKb && isAlgoBilingual" shadow="never" class="algo-graph-card">
-      <template #header>
-        <div class="card-header">
-          <span>预设算法概念示例</span>
-          <div class="graph-header-tags">
-            <el-tag type="primary" effect="light" size="small">中英双语</el-tag>
-          </div>
-        </div>
-      </template>
+    <section v-if="selectedKb && isAlgoBilingual" class="content-panel" aria-labelledby="algo-graph-heading">
+      <div class="section-head">
+        <h2 id="algo-graph-heading">预设算法概念示例</h2>
+        <StatusBadge label="中英双语" tone="accent" />
+      </div>
       <AlgorithmBilingualGraph />
-    </el-card>
+    </section>
   </div>
 </template>
 
@@ -152,7 +156,13 @@ import { VueFlow } from '@vue-flow/core'
 import '@vue-flow/core/dist/style.css'
 import '@vue-flow/core/dist/theme-default.css'
 import * as kbApi from '@/api/knowledgeBase'
+import AppEmpty from '@/components/AppEmpty.vue'
 import AlgorithmBilingualGraph from '@/components/knowledge/AlgorithmBilingualGraph.vue'
+import ErrorNotice from '@/components/ui/ErrorNotice.vue'
+import PageHeader from '@/components/ui/PageHeader.vue'
+import StatusBadge from '@/components/ui/StatusBadge.vue'
+import { useGuardedLoad } from '@/composables/useGuardedLoad'
+import { requireSuccess } from '@/utils/apiHelpers'
 
 function unwrapData(data) {
   while (data && typeof data === 'object' && !Array.isArray(data) && data.data !== undefined)
@@ -168,11 +178,17 @@ function unwrapList(data) {
 
 const route = useRoute()
 const router = useRouter()
-const loading = ref(false)
 const knowledgeBases = ref([])
 const selectedKbId = ref('')
 const selectedNodeId = ref('')
 const graphData = ref({ enabled: false, nodes: [], relations: [] })
+const { loading: kbLoading, loadFailed: kbFailed, guarded: guardedKb } = useGuardedLoad(() => {
+  knowledgeBases.value = []
+})
+const { loading: graphLoading, loadFailed: graphFailed, guarded: guardedGraph } = useGuardedLoad(() => {
+  graphData.value = { enabled: false, nodes: [], relations: [] }
+})
+const loading = computed(() => kbLoading.value || graphLoading.value)
 
 const selectedKb = computed(() => knowledgeBases.value.find(kb => kb.id === selectedKbId.value) || null)
 const isAlgoBilingual = computed(() => selectedKb.value?.name === '算法双语')
@@ -298,12 +314,12 @@ const flowEdges = computed(() => {
       label: edge.label,
       class: !selectedNodeId.value || edge.source === selectedNodeId.value || edge.target === selectedNodeId.value ? 'is-active' : 'is-dimmed',
       labelStyle: {
-        fill: '#475569',
+        fill: 'var(--text-body)',
         fontSize: '11px',
         fontWeight: 600
       },
       style: {
-        stroke: !selectedNodeId.value || edge.source === selectedNodeId.value || edge.target === selectedNodeId.value ? '#3b82f6' : '#cbd5e1',
+        stroke: !selectedNodeId.value || edge.source === selectedNodeId.value || edge.target === selectedNodeId.value ? 'var(--accent)' : 'var(--line-default)',
         strokeWidth: !selectedNodeId.value || edge.source === selectedNodeId.value || edge.target === selectedNodeId.value ? 2 : 1.4
       }
     }))
@@ -331,51 +347,40 @@ function clearSelection() {
   selectedNodeId.value = ''
 }
 
-async function loadGraph(kbId) {
+function loadGraph(kbId) {
   selectedNodeId.value = ''
 
-  if (!kbId) {
-    graphData.value = { enabled: false, nodes: [], relations: [] }
-    return
-  }
-
-  loading.value = true
-  try {
-    const res = await kbApi.getKnowledgeGraph(kbId)
-    if (res.code === '200') {
-      const data = unwrapData(res.data) || {}
-      graphData.value = {
-        enabled: Boolean(data.enabled),
-        nodes: Array.isArray(data.nodes) ? data.nodes : [],
-        relations: Array.isArray(data.relations) ? data.relations : []
-      }
+  return guardedGraph(async (isCurrent) => {
+    if (!kbId) {
+      graphData.value = { enabled: false, nodes: [], relations: [] }
       return
     }
-    graphData.value = { enabled: false, nodes: [], relations: [] }
-  } finally {
-    loading.value = false
-  }
+    const res = requireSuccess(await kbApi.getKnowledgeGraph(kbId))
+    if (!isCurrent()) return
+    const data = unwrapData(res.data) || {}
+    graphData.value = {
+      enabled: Boolean(data.enabled),
+      nodes: Array.isArray(data.nodes) ? data.nodes : [],
+      relations: Array.isArray(data.relations) ? data.relations : []
+    }
+  })
 }
 
-async function loadKnowledgeBases() {
-  loading.value = true
-  try {
-    const res = await kbApi.listKnowledgeBases()
-    if (res.code === '200') {
-      knowledgeBases.value = unwrapList(res.data)
-      const queryKbId = typeof route.query.kbId === 'string' ? route.query.kbId : ''
-      if (queryKbId && knowledgeBases.value.some(kb => kb.id === queryKbId)) {
-        selectedKbId.value = queryKbId
-      } else if (knowledgeBases.value.length > 0) {
-        selectedKbId.value = knowledgeBases.value[0].id
-        syncRoute(selectedKbId.value)
-      } else {
-        graphData.value = { enabled: false, nodes: [], relations: [] }
-      }
+function loadKnowledgeBases() {
+  return guardedKb(async (isCurrent) => {
+    const res = requireSuccess(await kbApi.listKnowledgeBases())
+    if (!isCurrent()) return
+    knowledgeBases.value = unwrapList(res.data)
+    const queryKbId = typeof route.query.kbId === 'string' ? route.query.kbId : ''
+    if (queryKbId && knowledgeBases.value.some(kb => kb.id === queryKbId)) {
+      selectedKbId.value = queryKbId
+    } else if (knowledgeBases.value.length > 0) {
+      selectedKbId.value = knowledgeBases.value[0].id
+      syncRoute(selectedKbId.value)
+    } else {
+      graphData.value = { enabled: false, nodes: [], relations: [] }
     }
-  } finally {
-    loading.value = false
-  }
+  })
 }
 
 watch(selectedKbId, kbId => {
@@ -400,183 +405,147 @@ onMounted(loadKnowledgeBases)
 </script>
 
 <style scoped>
-.knowledge-graph-page {
-  display: flex;
-  flex-direction: column;
-  gap: 16px;
-}
-
-.page-header {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 16px;
-}
-
-.page-header h2 {
-  margin: 0;
-  font-size: 24px;
-  color: #1f2937;
-}
-
-.page-header p {
-  margin: 8px 0 0;
-  color: #6b7280;
-}
-
-.summary-card,
-.graph-card,
-.relation-card,
-.algo-graph-card {
-  border-radius: 18px;
-}
-
-.algo-graph-card {
-  margin-top: 16px;
+.kb-picker {
+  width: min(260px, 100%);
 }
 
 .summary-row {
   display: flex;
   justify-content: space-between;
   align-items: flex-start;
-  gap: 16px;
+  flex-wrap: wrap;
+  gap: var(--space-4);
+}
+
+.summary-main {
+  flex: 1 1 280px;
+  min-width: 0;
 }
 
 .kb-title-row {
   display: flex;
   align-items: center;
-  gap: 10px;
-  margin-bottom: 8px;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  margin-bottom: var(--space-2);
 }
 
-.kb-title-row h3 {
+.kb-title-row h2 {
   margin: 0;
-  font-size: 20px;
-  color: #111827;
+  font-size: var(--text-xl);
+  overflow-wrap: anywhere;
 }
 
 .kb-desc {
   margin: 0;
-  color: #6b7280;
+  color: var(--text-subtle);
   line-height: 1.6;
 }
 
 .summary-stats {
   display: flex;
-  gap: 12px;
+  gap: var(--space-3);
 }
 
 .stat-card {
-  min-width: 112px;
-  padding: 14px 18px;
-  border-radius: 14px;
-  background: #f8fafc;
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: 6px;
+  gap: 2px;
+  min-width: 104px;
+  padding: var(--space-3) var(--space-4);
+  background: var(--surface-canvas);
+  border-radius: var(--radius-md);
 }
 
 .stat-label {
-  font-size: 13px;
-  color: #64748b;
+  color: var(--text-subtle);
+  font-size: var(--text-xs);
 }
 
 .stat-value {
-  font-size: 24px;
-  font-weight: 700;
-  color: #0f172a;
+  color: var(--text-strong);
+  font-size: var(--text-2xl);
+  font-weight: 650;
 }
 
 .graph-layout {
   display: grid;
-  grid-template-columns: minmax(0, 2fr) minmax(320px, 1fr);
-  gap: 16px;
-}
-
-.card-header {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-}
-
-.graph-header-tags {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  flex-wrap: wrap;
+  grid-template-columns: minmax(0, 2fr) minmax(300px, 1fr);
+  gap: var(--space-5);
 }
 
 .graph-stage {
-  width: 100%;
-  min-height: 560px;
-  border-radius: 16px;
-  background: linear-gradient(180deg, #f8fbff 0%, #f3f6fb 100%);
-  overflow: hidden;
   display: flex;
   flex-direction: column;
+  width: 100%;
+  min-height: 520px;
+  overflow: hidden;
+  background: var(--surface-canvas);
+  border: 1px solid var(--line-subtle);
+  border-radius: var(--radius-md);
 }
 
 .graph-toolbar {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 12px;
-  padding: 12px 16px 0;
-  color: #64748b;
-  font-size: 13px;
   flex-wrap: wrap;
+  gap: var(--space-3);
+  padding: var(--space-3) var(--space-4) 0;
+  color: var(--text-subtle);
+  font-size: var(--text-sm);
 }
 
 .interactive-graph {
   width: 100%;
-  height: 520px;
+  height: 480px;
 }
 
 .relation-list {
   display: flex;
   flex-direction: column;
-  gap: 12px;
-  max-height: 560px;
+  gap: var(--space-2);
+  max-height: 520px;
   overflow: auto;
 }
 
 .relation-item {
-  border: 1px solid #e5e7eb;
-  border-radius: 14px;
-  padding: 12px;
-  background: #fff;
+  padding: var(--space-3);
+  background: var(--surface-canvas);
+  border: 1px solid var(--line-subtle);
+  border-radius: var(--radius-md);
 }
 
 .relation-top {
   display: flex;
   align-items: center;
-  gap: 8px;
   flex-wrap: wrap;
+  gap: var(--space-2);
 }
 
 .relation-node {
+  color: var(--text-strong);
   font-weight: 600;
-  color: #1f2937;
+  overflow-wrap: anywhere;
 }
 
 .relation-node.active {
-  color: #2563eb;
+  color: var(--accent);
 }
 
 .relation-raw {
-  margin-top: 8px;
-  color: #6b7280;
-  font-size: 12px;
+  margin-top: var(--space-2);
+  color: var(--text-subtle);
+  font-size: var(--text-xs);
   line-height: 1.5;
 }
 
 .empty-wrap {
-  min-height: 320px;
   display: flex;
   align-items: center;
   justify-content: center;
+  min-height: 320px;
 }
 
 :deep(.vue-flow__pane) {
@@ -590,25 +559,24 @@ onMounted(loadKnowledgeBases)
 :deep(.vue-flow__node) {
   min-width: 88px;
   max-width: 180px;
-  border: 1px solid #bfdbfe;
-  border-radius: 999px;
   padding: 10px 16px;
-  background: #2563eb;
-  color: #ffffff;
-  font-size: 12px;
+  color: #fff;
+  font-size: var(--text-xs);
   font-weight: 600;
   text-align: center;
-  box-shadow: 0 10px 24px rgba(37, 99, 235, 0.18);
+  background: var(--accent-solid);
+  border: 1px solid var(--line-accent);
+  border-radius: var(--radius-pill);
+  box-shadow: var(--shadow-1);
 }
 
 :deep(.vue-flow__node.is-selected) {
-  background: #1d4ed8;
-  border-color: #93c5fd;
-  box-shadow: 0 0 0 4px rgba(59, 130, 246, 0.18);
+  background: var(--accent-solid-hover);
+  box-shadow: 0 0 0 3px var(--line-accent);
 }
 
 :deep(.vue-flow__edge-textbg) {
-  fill: rgba(255, 255, 255, 0.92);
+  fill: var(--surface-base);
 }
 
 :deep(.vue-flow__edge.is-dimmed path) {
@@ -621,13 +589,7 @@ onMounted(loadKnowledgeBases)
 
 @media (max-width: 1100px) {
   .graph-layout {
-    grid-template-columns: 1fr;
-  }
-
-  .summary-row,
-  .page-header {
-    flex-direction: column;
-    align-items: stretch;
+    grid-template-columns: minmax(0, 1fr);
   }
 
   .summary-stats {
@@ -639,7 +601,7 @@ onMounted(loadKnowledgeBases)
   }
 
   .interactive-graph {
-    height: 460px;
+    height: 420px;
   }
 }
 </style>

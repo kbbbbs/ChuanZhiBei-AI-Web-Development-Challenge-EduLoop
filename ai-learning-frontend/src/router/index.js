@@ -211,7 +211,7 @@ export const layoutChildren = [
     path: 'paper-search',
     name: 'PaperSearch',
     component: () => import('../views/student/PaperSearch.vue'),
-    meta: { title: '论文查询', icon: 'Search', roles: ['admin', 'teacher', 'student'] }
+    meta: { title: '论文查询', icon: 'Search', roles: ['admin', 'teacher', 'student'], requiresAuth: true }
   },
   {
     path: 'knowledge-base',
@@ -339,6 +339,10 @@ router.beforeEach((to, from, next) => {
   }
 
   next()
+})
+
+router.afterEach(to => {
+  document.title = to.meta?.title ? `${to.meta.title} · EduLoop 智教云环` : 'EduLoop 智教云环'
 })
 
 export default router

@@ -1,14 +1,13 @@
 <template>
-  <div class="course-list">
-    <el-card>
-      <template #header>
-        <div class="card-header">
-          <span>课程管理</span>
-          <el-button type="primary" @click="handleCreate">新建课程</el-button>
-        </div>
+  <div class="course-list workspace-page">
+    <PageHeader eyebrow="课程与班级" title="课程管理" description="创建课程、维护章节内容，并控制课程的上架状态。">
+      <template #actions>
+        <el-button type="primary" @click="handleCreate">新建课程</el-button>
       </template>
+    </PageHeader>
 
-      <el-form :inline="true" :model="searchForm">
+    <section class="filter-panel" aria-label="筛选课程">
+      <el-form :inline="true" :model="searchForm" @submit.prevent>
         <el-form-item label="课程名称">
           <el-input v-model="searchForm.title" placeholder="请输入课程名称" clearable @keyup.enter="handleSearch" />
         </el-form-item>
@@ -22,10 +21,23 @@
           <el-button @click="handleReset">重置</el-button>
         </el-form-item>
       </el-form>
+    </section>
 
-      <el-table :data="courses" border stripe v-loading="loading">
+    <ErrorNotice
+      v-if="loadFailed"
+      title="课程列表未加载"
+      message="请确认网络后重试。"
+      retry-label="重新加载"
+      :busy="loading"
+      @retry="loadCourses"
+    />
+
+    <section v-else class="table-panel" aria-label="课程列表">
+      <el-table :data="courses" stripe v-loading="loading">
         <el-table-column prop="id" label="ID" width="80" />
-        <el-table-column prop="title" label="课程名称" />
+        <el-table-column prop="title" label="课程名称" min-width="220">
+          <template #default="{ row }"><span class="row-title">{{ row.title }}</span></template>
+        </el-table-column>
         <el-table-column prop="difficulty" label="难度" width="130" />
         <el-table-column prop="studentCount" label="学生数" width="100" />
         <el-table-column prop="viewCount" label="浏览量" width="100" />
@@ -36,12 +48,14 @@
             <el-tag v-else type="danger">下架</el-tag>
           </template>
         </el-table-column>
-        <el-table-column label="操作" width="320" fixed="right">
+        <el-table-column label="操作" :width="narrow ? ROW_SHEET_COLUMN_WIDTH : 320" fixed="right">
           <template #default="{ row }">
-            <el-button size="small" @click="handleDetail(row)">详情</el-button>
-            <el-button size="small" type="primary" @click="handleEdit(row)">编辑</el-button>
-            <el-button v-if="row.status !== 1" size="small" type="success" @click="handleEnable(row)">启用</el-button>
-            <el-button size="small" type="danger" @click="handleDelete(row)">删除</el-button>
+            <RowActions :label="row.title">
+              <el-button size="small" @click="handleDetail(row)">详情</el-button>
+              <el-button size="small" type="primary" @click="handleEdit(row)">编辑</el-button>
+              <el-button v-if="row.status !== 1" size="small" type="success" @click="handleEnable(row)">启用</el-button>
+              <el-button size="small" type="danger" @click="handleDelete(row)">删除</el-button>
+            </RowActions>
           </template>
         </el-table-column>
         <template #empty>
@@ -57,9 +71,8 @@
         layout="total, sizes, prev, pager, next, jumper"
         @current-change="loadCourses"
         @size-change="handleSizeChange"
-        class="pagination-bar"
       />
-    </el-card>
+    </section>
   </div>
 </template>
 
@@ -69,14 +82,23 @@ import { useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
 import { useConfirm } from '@/composables/useConfirm'
 import AppEmpty from '@/components/AppEmpty.vue'
+import ErrorNotice from '@/components/ui/ErrorNotice.vue'
+import PageHeader from '@/components/ui/PageHeader.vue'
+import RowActions from '@/components/ui/RowActions.vue'
+import { useGuardedLoad } from '@/composables/useGuardedLoad'
+import { ROW_SHEET_COLUMN_WIDTH, useNarrowScreen } from '@/composables/useNarrowScreen'
 import { enableCourse, getCourses, deleteCourse } from '@/utils/course'
 import { getCategories } from '@/utils/course'
-import { getRecords, getTotal } from '@/utils/apiHelpers'
+import { getRecords, getTotal, requireSuccess } from '@/utils/apiHelpers'
 
 const router = useRouter()
 const { confirmDelete } = useConfirm()
+const narrow = useNarrowScreen()
 
-const loading = ref(false)
+const { loading, loadFailed, guarded } = useGuardedLoad(() => {
+  courses.value = []
+  pagination.total = 0
+})
 const deleteLoading = ref(false)
 const searchForm = reactive({
   title: '',
@@ -92,25 +114,17 @@ const pagination = reactive({
 const courses = ref([])
 const categories = ref([])
 
-const loadCourses = async () => {
-  loading.value = true
-  try {
-    const params = {
-      ...searchForm,
-      pageNum: pagination.pageNum,
-      pageSize: pagination.pageSize
-    }
-    const res = await getCourses(params)
-    if (res.code === '200') {
-      courses.value = getRecords(res.data)
-      pagination.total = getTotal(res.data)
-    }
-  } catch (e) {
-    // 全局已提示
-  } finally {
-    loading.value = false
+const loadCourses = () => guarded(async (isCurrent) => {
+  const params = {
+    ...searchForm,
+    pageNum: pagination.pageNum,
+    pageSize: pagination.pageSize
   }
-}
+  const res = requireSuccess(await getCourses(params))
+  if (!isCurrent()) return
+  courses.value = getRecords(res.data)
+  pagination.total = getTotal(res.data)
+})
 
 const handleSizeChange = () => {
   pagination.pageNum = 1
@@ -186,16 +200,3 @@ onMounted(() => {
   loadCourses()
 })
 </script>
-
-<style scoped>
-.card-header {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-}
-
-.pagination-bar {
-  margin-top: 20px;
-  justify-content: center;
-}
-</style>

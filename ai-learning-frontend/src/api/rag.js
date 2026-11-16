@@ -1,5 +1,6 @@
 import request from '@/utils/request'
 import { useUserStore } from '@/store/user'
+import { backendUrl } from '@/utils/backendUrl'
 
 const BASE = '/api/rag'
 const checked = async (promise) => {
@@ -82,7 +83,7 @@ export const deleteSession = (id) => checked(request.delete(`${BASE}/sessions/${
 export function streamChat(data, callbacks = {}) {
   const controller = new AbortController()
   const token = useUserStore().token
-  const endpoint = `${import.meta.env.VITE_API_BASE_URL || 'http://localhost:8080'}${BASE}/chat/stream`
+  const endpoint = backendUrl(`${BASE}/chat/stream`)
   const finished = (async () => {
     let complete = false
     try {

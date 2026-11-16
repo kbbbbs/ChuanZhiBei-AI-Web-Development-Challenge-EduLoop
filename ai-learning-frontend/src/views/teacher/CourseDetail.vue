@@ -1,18 +1,39 @@
 <template>
-  <div class="course-detail" v-loading="loading">
-    <el-card>
-      <template #header>
-        <div class="card-header">
-          <span>课程详情：{{ course?.title }}</span>
-          <el-button @click="$router.back()">返回</el-button>
-        </div>
+  <div class="course-detail workspace-page" v-loading="loading">
+    <PageHeader
+      eyebrow="课程详情"
+      :title="course?.title || '课程详情'"
+      :description="course?.description || ''"
+    >
+      <template #actions>
+        <el-button @click="$router.back()">返回</el-button>
       </template>
+    </PageHeader>
 
-      <el-descriptions :column="2" border v-if="course.id">
-        <el-descriptions-item label="课程名称">{{ course.title }}</el-descriptions-item>
-        <el-descriptions-item label="难度">{{ course.difficulty }}</el-descriptions-item>
-        <el-descriptions-item label="课程简介" :span="2">{{ course.description }}</el-descriptions-item>
-      </el-descriptions>
+    <ErrorNotice
+      v-if="contentFailed"
+      title="课程内容未完整加载"
+      message="课程或章节读取失败，下方内容可能不完整，这不代表课程没有内容。"
+      retry-label="重新加载"
+      :busy="loading"
+      @retry="reloadContent"
+    />
+
+    <section v-if="course.id" class="content-panel" aria-label="课程信息">
+      <dl class="definition-grid">
+        <div>
+          <dt>课程名称</dt>
+          <dd>{{ course.title }}</dd>
+        </div>
+        <div>
+          <dt>难度</dt>
+          <dd>{{ course.difficulty || '—' }}</dd>
+        </div>
+        <div>
+          <dt>章节</dt>
+          <dd>{{ chapters.length }} 章</dd>
+        </div>
+      </dl>
 
       <div v-if="isStudent && publicCourse" class="student-course-actions">
         <div>
@@ -28,15 +49,16 @@
           {{ joinedClassId ? '进入学习' : publicCourse.joinable ? '加入课程并开始学习' : '暂未开放教学班' }}
         </el-button>
       </div>
-    </el-card>
+    </section>
 
-    <el-card class="mt-20">
-      <template #header>
-        <div class="card-header">
-          <span>章节与课时</span>
-          <el-button v-if="canManageCourse" type="primary" size="small" @click="handleAddChapter">新增章节</el-button>
+    <section class="content-panel" aria-labelledby="chapter-heading">
+      <div class="section-head">
+        <div>
+          <h2 id="chapter-heading">章节与课时</h2>
+          <p>{{ canManageCourse ? '维护章节结构、课时资源，并查看视频下载与知识点处理状态。' : '按章节查看课时内容。' }}</p>
         </div>
-      </template>
+        <el-button v-if="canManageCourse" type="primary" @click="handleAddChapter">新增章节</el-button>
+      </div>
 
       <el-collapse v-model="activeChapters">
         <el-collapse-item v-for="chapter in chapters" :key="chapter.id" :name="chapter.id">
@@ -51,8 +73,8 @@
             </div>
           </template>
 
-          <el-table :data="chapter.lessons" border size="small" v-loading="loading">
-            <el-table-column prop="title" label="课时名称" />
+          <el-table :data="chapter.lessons" size="small" v-loading="loading">
+            <el-table-column prop="title" label="课时名称" min-width="180" />
             <el-table-column label="资源类型" width="120">
               <template #default="{ row }">
                 {{ resourceTypeLabel(row.resourceType) }}
@@ -98,20 +120,18 @@
           </el-table>
         </el-collapse-item>
       </el-collapse>
-    </el-card>
+      <AppEmpty v-if="!chapters.length && !loading && !contentFailed" description="暂无章节" />
+    </section>
 
     <!-- Chapter Dialog -->
     <el-dialog v-model="chapterDialogVisible" :title="chapterForm.id ? '编辑章节' : '新增章节'" width="500px">
-      <el-form :model="chapterForm" :rules="chapterRules" ref="chapterFormRef" label-width="100px">
+      <el-form :model="chapterForm" :rules="chapterRules" ref="chapterFormRef" label-position="top">
         <el-form-item label="章节标题">
           <el-input v-model="chapterForm.title" />
         </el-form-item>
         <el-form-item label="章节简介">
           <el-input v-model="chapterForm.description" type="textarea" :rows="3" />
         </el-form-item>
-<!--        <el-form-item label="排序">-->
-<!--          <el-input-number v-model="chapterForm.sortOrder" :min="1" />-->
-<!--        </el-form-item>-->
       </el-form>
       <template #footer>
         <el-button @click="chapterDialogVisible = false">取消</el-button>
@@ -121,7 +141,7 @@
 
     <!-- Lesson Dialog -->
     <el-dialog v-model="lessonDialogVisible" :title="lessonForm.id ? '编辑课时' : '新增课时'" width="760px">
-      <el-form :model="lessonForm" :rules="lessonRules" ref="lessonFormRef" label-width="100px">
+      <el-form :model="lessonForm" :rules="lessonRules" ref="lessonFormRef" label-position="top">
         <el-form-item label="课时标题">
           <el-input v-model="lessonForm.title" />
         </el-form-item>
@@ -278,6 +298,9 @@ import { ElMessage } from 'element-plus'
 import { useUserStore } from '@/store/user'
 import { useConfirm } from '@/composables/useConfirm'
 import AppEmpty from '@/components/AppEmpty.vue'
+import ErrorNotice from '@/components/ui/ErrorNotice.vue'
+import PageHeader from '@/components/ui/PageHeader.vue'
+import { requireSuccess } from '@/utils/apiHelpers'
 import { getCourseById } from '@/utils/course'
 import {
   getVideoResource,
@@ -297,6 +320,8 @@ const canManageCourse = computed(() => userStore.isAdmin || userStore.isTeacher)
 const isStudent = computed(() => userStore.roleCode === 'student')
 
 const loading = ref(false)
+const contentFailed = ref(false)
+let contentRun = 0
 const submitLoading = ref(false)
 const uploadLoading = ref(false)
 const retryingResourceId = ref(null)
@@ -391,12 +416,13 @@ const currentVideoResource = computed(() => {
 })
 
 const loadCourse = async () => {
+  const id = courseId.value
   try {
-    const res = await getCourseById(courseId.value)
-    if (res.code === '200') {
-      course.value = res.data
-    }
-  } catch {}
+    const res = requireSuccess(await getCourseById(id))
+    if (id === courseId.value) course.value = res.data
+  } catch {
+    if (id === courseId.value) contentFailed.value = true
+  }
 }
 
 const loadPublicCourseState = async () => {
@@ -450,33 +476,37 @@ const loadTemplateLibrary = async () => {
 }
 
 const loadChapters = async () => {
+  const run = ++contentRun
   loading.value = true
   try {
-    const res = await request.get(`/courses/${courseId.value}/chapters`)
-    if (res.code === '200') {
-      chapters.value = res.data
-      for (const chapter of chapters.value) {
-        try {
-          const lessonsRes = await request.get(`/chapters/${chapter.id}/lessons`, { silentError: true })
-          if (lessonsRes.code === '200') {
-            chapter.lessons = lessonsRes.data
-          } else {
-            console.warn(`Failed to load lessons for chapter ${chapter.id}: ${lessonsRes.msg}`)
-            chapter.lessons = []
-          }
-        } catch (error) {
-          console.error(`Error loading lessons for chapter ${chapter.id}:`, error)
-          chapter.lessons = []
-        }
+    const res = requireSuccess(await request.get(`/courses/${courseId.value}/chapters`))
+    if (run !== contentRun) return
+    chapters.value = res.data
+    for (const chapter of chapters.value) {
+      try {
+        const lessonsRes = requireSuccess(await request.get(`/chapters/${chapter.id}/lessons`, { silentError: true }))
+        chapter.lessons = lessonsRes.data
+      } catch {
+        // Keep the chapter, but an unread lesson list must not pass as an empty chapter.
+        chapter.lessons = []
+        contentFailed.value = true
       }
-      await loadVideoResources()
+      if (run !== contentRun) return
     }
-  } catch (error) {
-    console.error('Error loading chapters:', error)
-    ElMessage.error('加载章节失败')
+    await loadVideoResources()
+  } catch {
+    if (run !== contentRun) return
+    chapters.value = []
+    contentFailed.value = true
   } finally {
-    loading.value = false
+    if (run === contentRun) loading.value = false
   }
+}
+
+const reloadContent = () => {
+  contentFailed.value = false
+  loadCourse()
+  return loadChapters()
 }
 
 const loadVideoResources = async () => {
@@ -737,6 +767,9 @@ const loadPage = () => {
   chapters.value = []
   activeChapters.value = []
   videoResources.value = new Map()
+  contentFailed.value = false
+  // The instance also sees navigation away from this route; that must load nothing.
+  if (!route.params.id) return
   loadCourse()
   loadPublicCourseState()
   loadTemplateLibrary()
@@ -963,40 +996,30 @@ onUnmounted(() => {
 </script>
 
 <style scoped>
-.card-header {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-}
-
-.mt-20 {
-  margin-top: 20px;
-}
-
 .student-course-actions {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 24px;
-  margin-top: 18px;
-  padding: 16px 18px;
-  border: 1px solid #cfe0ff;
-  border-radius: 12px;
-  background: #f4f8ff;
+  gap: var(--space-6);
+  margin-top: var(--space-4);
+  padding: var(--space-4);
+  border: 1px solid var(--line-accent);
+  border-radius: var(--radius-lg);
+  background: var(--surface-accent);
 }
 
 .student-course-actions > div {
   display: grid;
-  gap: 6px;
+  gap: 2px;
 }
 
 .student-course-actions strong {
-  color: #1f3d72;
+  color: var(--text-strong);
 }
 
 .student-course-actions span {
-  color: #6b7b93;
-  font-size: 13px;
+  color: var(--text-body);
+  font-size: var(--text-sm);
 }
 
 @media (max-width: 680px) {
@@ -1010,13 +1033,23 @@ onUnmounted(() => {
   display: flex;
   justify-content: space-between;
   align-items: center;
+  flex-wrap: wrap;
+  gap: var(--space-2);
   width: 100%;
-  padding-right: 20px;
+  min-width: 0;
+  padding-right: var(--space-4);
+  color: var(--text-strong);
+  font-weight: 600;
 }
 
 .chapter-actions {
   display: flex;
-  gap: 8px;
+  flex-wrap: wrap;
+  gap: var(--space-1);
+}
+
+.chapter-actions .el-button + .el-button {
+  margin-left: 0;
 }
 
 .resource-upload {
@@ -1038,28 +1071,28 @@ onUnmounted(() => {
 }
 
 .template-option span {
-  color: #909399;
-  font-size: 12px;
+  color: var(--text-subtle);
+  font-size: var(--text-xs);
 }
 
 .template-preview {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: var(--space-2);
   flex-wrap: wrap;
-  padding: 10px 12px;
-  border: 1px solid #dbeafe;
-  border-radius: 12px;
-  background: #f8fbff;
+  padding: var(--space-3);
+  border: 1px solid var(--line-accent);
+  border-radius: var(--radius-md);
+  background: var(--surface-accent);
 }
 
 .template-preview span {
-  color: #606266;
+  color: var(--text-body);
   line-height: 1.5;
 }
 
 .text-muted {
-  color: #909399;
+  color: var(--text-subtle);
 }
 
 .video-process-status {
@@ -1077,20 +1110,20 @@ onUnmounted(() => {
 
 .status-label {
   width: 48px;
-  color: #606266;
+  color: var(--text-body);
   font-weight: 600;
 }
 
 .status-time,
 .status-note,
 .status-extra {
-  color: #909399;
-  font-size: 12px;
+  color: var(--text-subtle);
+  font-size: var(--text-xs);
 }
 
 .status-error {
-  color: #f56c6c;
-  font-size: 12px;
+  color: var(--critical);
+  font-size: var(--text-xs);
   line-height: 1.5;
 }
 </style>

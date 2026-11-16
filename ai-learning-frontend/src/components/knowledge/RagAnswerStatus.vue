@@ -17,5 +17,5 @@ const text = computed(() => ({
 }[props.status] || ''))
 </script>
 <style scoped>
-.answer-status { font-size:12px; color:#64748b; line-height:1.6; }.answer-warning { margin-top:10px; }
+.answer-status { font-size:var(--text-xs); color:var(--text-subtle); line-height:1.6; }.answer-warning { margin-top:10px; }
 </style>

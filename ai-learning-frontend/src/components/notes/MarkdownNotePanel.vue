@@ -24,6 +24,7 @@
       v-model="content"
       language="zh-CN"
       class="note-editor"
+      :theme="resolvedTheme"
       :preview="false"
       :html-preview="false"
       :toolbars-exclude="noteEditorToolbarsExclude"
@@ -39,6 +40,7 @@ import { MdEditor } from 'md-editor-v3'
 import 'md-editor-v3/lib/style.css'
 import AiNoteAssistant from '@/components/ai/AiNoteAssistant.vue'
 import { downloadLessonNote, getLessonNote, saveLessonNote } from '@/api/note'
+import { useTheme } from '@/composables/useTheme'
 
 const props = defineProps({
   lessonId: {
@@ -64,6 +66,8 @@ const props = defineProps({
 })
 
 const emit = defineEmits(['update:content'])
+
+const { resolvedTheme } = useTheme()
 
 const loading = ref(false)
 const saving = ref(false)

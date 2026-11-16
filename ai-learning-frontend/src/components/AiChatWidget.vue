@@ -3,7 +3,6 @@
     <!-- Header -->
     <div class="chat-header" v-if="inline">
       <div class="header-title">
-        <span class="icon-pulse"></span>
         <el-icon class="ai-logo"><Cpu /></el-icon>
         <span>AI 智能伴学与教学助手</span>
       </div>
@@ -50,12 +49,12 @@
         <p v-else-if="selectedKbId">您可以问我任何关于课程内容、习题解答，或让我帮您搜索文献、编写大纲。</p>
         <p v-else>在顶部下拉菜单中选择要使用的知识库</p>
         <div class="quick-prompts" v-if="canUseAssistant && isAgentMode">
-          <span class="prompt-chip" @click="sendQuick('帮我创建一门课程，先给出待确认操作计划。')">创建课程计划</span>
-          <span class="prompt-chip" @click="sendQuick('帮我发布一条课程通知，先生成待确认操作。')">发布通知计划</span>
+          <button type="button" class="prompt-chip" @click="sendQuick('帮我创建一门课程，先给出待确认操作计划。')">创建课程计划</button>
+          <button type="button" class="prompt-chip" @click="sendQuick('帮我发布一条课程通知，先生成待确认操作。')">发布通知计划</button>
         </div>
         <div class="quick-prompts" v-else-if="canUseAssistant && selectedKbId">
-          <span class="prompt-chip" @click="sendQuick('请帮我总结一下本课程的核心知识点。')">总结核心知识点</span>
-          <span class="prompt-chip" @click="sendQuick('本课程的重点和难点是什么？')">重点和难点是什么</span>
+          <button type="button" class="prompt-chip" @click="sendQuick('请帮我总结一下本课程的核心知识点。')">总结核心知识点</button>
+          <button type="button" class="prompt-chip" @click="sendQuick('本课程的重点和难点是什么？')">重点和难点是什么</button>
         </div>
       </div>
 
@@ -751,11 +750,11 @@ const handleSend = async () => {
 .ai-widget-container {
   display: flex;
   flex-direction: column;
-  background: white;
-  border-radius: 16px;
+  background: var(--surface-base);
+  border-radius: var(--radius-lg);
   overflow: hidden;
-  box-shadow: 0 10px 25px -5px rgba(0, 0, 0, 0.08), 0 8px 10px -6px rgba(0, 0, 0, 0.04);
-  border: 1px solid rgba(0, 0, 0, 0.06);
+  box-shadow: var(--shadow-1);
+  border: 1px solid var(--line-subtle);
 }
 
 .inline-mode {
@@ -773,13 +772,16 @@ const handleSend = async () => {
 
 /* Header */
 .chat-header {
-  height: 56px;
-  padding: 0 20px;
+  min-height: 56px;
+  padding: var(--space-2) var(--space-4);
   display: flex;
+  flex-wrap: wrap;
   justify-content: space-between;
   align-items: center;
-  background: linear-gradient(135deg, #4F46E5, #3B82F6);
-  color: white;
+  gap: var(--space-2);
+  background: var(--surface-base);
+  border-bottom: 1px solid var(--line-subtle);
+  color: var(--text-strong);
 }
 
 .header-title {
@@ -787,62 +789,36 @@ const handleSend = async () => {
   align-items: center;
   gap: 8px;
   font-weight: 600;
-  font-size: 1rem;
+  font-size: var(--text-md);
 }
 
 .header-controls {
   display: flex;
+  flex-wrap: wrap;
   gap: 8px;
 }
 
-.kb-select :deep(.el-input__wrapper),
-.mode-select :deep(.el-input__wrapper) {
-  background: rgba(255,255,255,0.2);
-  border: 1px solid rgba(255,255,255,0.3);
-  box-shadow: none;
-}
-
-.kb-select :deep(.el-input__inner),
-.mode-select :deep(.el-input__inner) {
-  color: #fff;
-}
-
-.kb-select :deep(.el-select__caret),
-.mode-select :deep(.el-select__caret) {
-  color: rgba(255,255,255,0.7);
-}
-
 .ai-logo {
+  color: var(--accent);
   font-size: 20px;
-}
-
-.icon-pulse {
-  width: 8px;
-  height: 8px;
-  background: #10B981;
-  border-radius: 50%;
-  box-shadow: 0 0 0 0 rgba(16, 185, 129, 0.7);
-  animation: pulse 1.5s infinite;
-}
-
-@keyframes pulse {
-  0% { transform: scale(0.95); box-shadow: 0 0 0 0 rgba(16, 185, 129, 0.7); }
-  70% { transform: scale(1); box-shadow: 0 0 0 6px rgba(16, 185, 129, 0); }
-  100% { transform: scale(0.95); box-shadow: 0 0 0 0 rgba(16, 185, 129, 0); }
 }
 
 .dialog-top-bar {
   display: flex;
+  flex-wrap: wrap;
   justify-content: space-between;
   align-items: center;
+  gap: var(--space-2);
   padding: 8px 16px;
-  background: #F8FAFC;
+  background: var(--surface-canvas);
   border-bottom: 1px solid var(--border-color);
 }
 
 .dialog-left {
   display: flex;
   align-items: center;
+  flex-wrap: wrap;
+  gap: var(--space-2);
 }
 
 /* Messages */
@@ -850,7 +826,7 @@ const handleSend = async () => {
   flex: 1;
   overflow-y: auto;
   padding: 20px;
-  background: #F9FAFB;
+  background: var(--surface-canvas);
   display: flex;
   flex-direction: column;
   gap: 16px;
@@ -888,21 +864,20 @@ const handleSend = async () => {
 }
 
 .prompt-chip {
-  background: white;
+  background: var(--surface-base);
   border: 1px solid var(--border-color);
   padding: 8px 16px;
-  border-radius: 20px;
+  border-radius: var(--radius-pill);
   font-size: 0.85rem;
   color: var(--text-primary);
   cursor: pointer;
-  transition: all 0.2s ease;
-  box-shadow: 0 1px 2px rgba(0,0,0,0.02);
+  transition: background .15s var(--ease-standard), border-color .15s var(--ease-standard), color .15s var(--ease-standard);
 }
 
 .prompt-chip:hover {
-  background: #EEF2FF;
-  border-color: #C7D2FE;
-  color: var(--primary-color);
+  background: var(--surface-accent);
+  border-color: var(--line-accent);
+  color: var(--accent);
 }
 
 /* Rows */
@@ -929,8 +904,8 @@ const handleSend = async () => {
   width: 32px;
   height: 32px;
   border-radius: 50%;
-  background: linear-gradient(135deg, #4F46E5, #8B5CF6);
-  color: white;
+  background: var(--accent-solid);
+  color: var(--text-on-accent);
   display: flex;
   align-items: center;
   justify-content: center;
@@ -938,7 +913,7 @@ const handleSend = async () => {
 }
 
 .user-avt {
-  background: #4B5563;
+  background: var(--neutral);
 }
 
 .msg-bubble {
@@ -950,16 +925,15 @@ const handleSend = async () => {
 }
 
 .user-row .msg-bubble {
-  background: var(--primary-color);
-  color: white;
+  background: var(--accent-solid);
+  color: var(--text-on-accent);
   border-top-right-radius: 4px;
 }
 
 .assistant-row .msg-bubble {
-  background: white;
+  background: var(--surface-base);
   color: var(--text-primary);
-  border: 1px solid rgba(0,0,0,0.05);
-  box-shadow: 0 1px 2px rgba(0,0,0,0.02);
+  border: 1px solid var(--line-subtle);
   border-top-left-radius: 4px;
 }
 
@@ -972,7 +946,7 @@ const handleSend = async () => {
 .typing-indicator span {
   width: 6px;
   height: 6px;
-  background: #9CA3AF;
+  background: var(--text-subtle);
   border-radius: 50%;
   animation: bounce 1.4s infinite ease-in-out both;
 }
@@ -986,14 +960,14 @@ const handleSend = async () => {
 }
 
 .error-text {
-  color: #EF4444;
+  color: var(--critical);
   font-size: 0.85rem;
 }
 
 .action-confirm-panel {
   margin-top: 10px;
   padding-top: 10px;
-  border-top: 1px solid #E5E7EB;
+  border-top: 1px solid var(--line-subtle);
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -1003,14 +977,14 @@ const handleSend = async () => {
 .action-confirm-title {
   font-size: 0.86rem;
   font-weight: 600;
-  color: #111827;
+  color: var(--text-strong);
 }
 
 .action-confirm-desc {
   margin-top: 2px;
   font-size: 0.76rem;
   line-height: 1.4;
-  color: #6B7280;
+  color: var(--text-subtle);
 }
 
 .action-warning {
@@ -1023,9 +997,9 @@ const handleSend = async () => {
   gap: 10px;
   margin-bottom: 14px;
   padding: 14px;
-  border: 1px solid #E5E7EB;
+  border: 1px solid var(--line-subtle);
   border-radius: 8px;
-  background: #F8FAFC;
+  background: var(--surface-canvas);
 }
 
 .action-summary-row {
@@ -1037,11 +1011,11 @@ const handleSend = async () => {
 }
 
 .action-summary-row span {
-  color: #6B7280;
+  color: var(--text-subtle);
 }
 
 .action-summary-row strong {
-  color: #111827;
+  color: var(--text-strong);
   font-weight: 600;
   word-break: break-word;
 }
@@ -1049,9 +1023,9 @@ const handleSend = async () => {
 .action-parameter-card {
   margin-bottom: 14px;
   padding: 12px;
-  border: 1px solid #E5E7EB;
+  border: 1px solid var(--line-subtle);
   border-radius: 8px;
-  background: #FFFFFF;
+  background: var(--surface-base);
 }
 
 .action-parameter-header {
@@ -1061,11 +1035,11 @@ const handleSend = async () => {
   margin-bottom: 10px;
   font-size: 0.86rem;
   font-weight: 600;
-  color: #111827;
+  color: var(--text-strong);
 }
 
 .action-parameter-header span:last-child {
-  color: #6B7280;
+  color: var(--text-subtle);
   font-size: 0.76rem;
   font-weight: 500;
 }
@@ -1077,7 +1051,7 @@ const handleSend = async () => {
   gap: 6px;
   margin-bottom: 10px;
   font-size: 0.78rem;
-  color: #92400E;
+  color: var(--caution);
 }
 
 .action-parameter-form {
@@ -1094,11 +1068,11 @@ const handleSend = async () => {
   padding-bottom: 4px;
   line-height: 1.3;
   font-size: 0.78rem;
-  color: #374151;
+  color: var(--text-body);
 }
 
 .action-parameter-form :deep(.el-form-item.is-missing .el-form-item__label) {
-  color: #B45309;
+  color: var(--caution);
   font-weight: 700;
 }
 
@@ -1109,7 +1083,7 @@ const handleSend = async () => {
 
 .action-parameter-help {
   margin-top: 4px;
-  color: #6B7280;
+  color: var(--text-subtle);
   font-size: 0.74rem;
   line-height: 1.35;
 }
@@ -1121,29 +1095,29 @@ const handleSend = async () => {
 .action-result-card {
   margin-top: 12px;
   padding: 12px;
-  border: 1px solid #E5E7EB;
+  border: 1px solid var(--line-subtle);
   border-radius: 8px;
-  background: #F8FAFC;
+  background: var(--surface-canvas);
 }
 
 .action-result-card.success {
-  border-color: #A7F3D0;
-  background: #ECFDF5;
+  border-color: var(--positive-line);
+  background: var(--positive-surface);
 }
 
 .action-result-card.error {
-  border-color: #FECACA;
-  background: #FEF2F2;
+  border-color: var(--critical-line);
+  background: var(--critical-surface);
 }
 
 .action-result-title {
   font-weight: 700;
-  color: #111827;
+  color: var(--text-strong);
 }
 
 .action-result-message {
   margin-top: 6px;
-  color: #6B7280;
+  color: var(--text-subtle);
   line-height: 1.5;
 }
 
@@ -1151,43 +1125,40 @@ const handleSend = async () => {
   display: inline-flex;
   margin-top: 10px;
   font-weight: 600;
-  color: #4F46E5;
+  color: var(--accent);
 }
 
 /* Markdown rendered content */
 :deep(.bubble-content .md-editor-preview) { background: transparent; padding: 0; }
-:deep(.bubble-content .md-editor-preview a) { color: #4F46E5; }
+:deep(.bubble-content .md-editor-preview a) { color: var(--accent); }
+.user-row .msg-bubble :deep(.markdown-body) { color: inherit; }
+.user-row .msg-bubble :deep(.markdown-body a) { color: inherit; text-decoration: underline; }
 
 /* Input Area */
 .chat-input-area {
   padding: 12px 16px;
-  background: white;
+  background: var(--surface-base);
   border-top: 1px solid var(--border-color);
 }
 
 :deep(.chat-input-area .el-textarea__inner) {
-  border: 1px solid #E2E8F0;
   border-radius: 8px;
   padding: 8px 12px;
   font-size: 0.95rem;
-  transition: all 0.2s ease;
-}
-
-:deep(.chat-input-area .el-textarea__inner:focus) {
-  border-color: var(--primary-color);
-  box-shadow: 0 0 0 2px rgba(79, 70, 229, 0.1);
 }
 
 .input-actions {
   display: flex;
+  flex-wrap: wrap;
   justify-content: space-between;
   align-items: center;
+  gap: var(--space-2);
   margin-top: 8px;
 }
 
 .tip-text {
   font-size: 0.75rem;
-  color: #9CA3AF;
+  color: var(--text-subtle);
 }
 
 .send-btn {

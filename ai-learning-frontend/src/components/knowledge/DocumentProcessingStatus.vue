@@ -51,6 +51,6 @@ const tagType = computed(() => phase.value === 'FAILED' ? 'danger' : phase.value
 .document-processing-status { min-width: 190px; padding: 4px 0; }
 .document-processing-status .el-progress { margin-top: 10px; max-width: 230px; }
 .processing-detail,.processing-warning,.processing-error { margin: 6px 0; font-size: 12px; line-height: 1.6; white-space: normal; }
-.processing-detail { color: #64748b; }.processing-warning { color: #a16207; }.processing-error { color: #b91c1c; }
+.processing-detail { color: var(--text-subtle); }.processing-warning { color: var(--caution); }.processing-error { color: var(--critical); }
 .processing-actions { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }.processing-actions .el-button + .el-button { margin-left: 0; }
 </style>

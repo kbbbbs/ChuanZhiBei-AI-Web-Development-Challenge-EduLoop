@@ -248,29 +248,33 @@ const readSelectedText = () => {
 .message-bubble {
   max-width: 88%;
   padding: 8px 10px;
-  border-radius: 6px;
-  color: #303133;
+  border-radius: var(--radius-md);
+  color: var(--text-body);
   line-height: 1.6;
-  font-size: 13px;
+  font-size: var(--text-sm);
   word-break: break-word;
 }
 
 .user-row .message-bubble {
-  background: #ecf5ff;
-  border: 1px solid #d9ecff;
+  background: var(--surface-accent);
+  border: 1px solid var(--line-accent);
 }
 
 .assistant-row .message-bubble {
-  background: #f5f7fa;
-  border: 1px solid #ebeef5;
+  background: var(--surface-canvas);
+  border: 1px solid var(--line-subtle);
 }
 
 .message-bubble.error {
-  border-color: #f56c6c;
+  border-color: var(--critical-line);
 }
 
 .typing-text {
-  color: #909399;
+  color: var(--text-subtle);
+}
+
+.error-text {
+  color: var(--critical);
 }
 
 .chat-input {

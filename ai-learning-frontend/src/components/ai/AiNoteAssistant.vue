@@ -186,11 +186,11 @@ const taskLabel = (task) => {
 
 <style scoped>
 .ai-note-assistant {
-  border: 1px solid #ebeef5;
-  border-radius: 6px;
+  border: 1px solid var(--line-subtle);
+  border-radius: var(--radius-md);
   padding: 10px;
   margin-bottom: 10px;
-  background: #fafcff;
+  background: var(--surface-canvas);
 }
 
 .assistant-toolbar,
@@ -210,7 +210,7 @@ const taskLabel = (task) => {
 
 .assistant-title {
   gap: 6px;
-  color: #303133;
+  color: var(--text-strong);
   font-weight: 600;
   white-space: nowrap;
 }
@@ -240,15 +240,15 @@ const taskLabel = (task) => {
 .assistant-result {
   margin-top: 10px;
   padding-top: 10px;
-  border-top: 1px solid #ebeef5;
+  border-top: 1px solid var(--line-subtle);
 }
 
 .result-content {
   max-height: 220px;
   overflow: auto;
-  color: #303133;
+  color: var(--text-body);
   line-height: 1.6;
-  font-size: 13px;
+  font-size: var(--text-sm);
 }
 
 .result-actions {

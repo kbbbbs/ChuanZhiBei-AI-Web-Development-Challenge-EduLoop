@@ -14,9 +14,11 @@ export default defineConfig({
     port: 24678,
     strictPort: true,
     proxy: {
-      '/api': {
+      // Matches the nginx contract: the /backend prefix is stripped exactly once.
+      '/backend/': {
         target: 'http://localhost:8080',
         changeOrigin: true,
+        rewrite: path => path.replace(/^\/backend/, ''),
       },
     },
   },

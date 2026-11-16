@@ -1,14 +1,13 @@
 <template>
-  <div class="teaching-class-list">
-    <el-card>
-      <template #header>
-        <div class="card-header">
-          <span>教学班管理</span>
-          <el-button type="primary" @click="handleCreate">创建教学班</el-button>
-        </div>
+  <div class="teaching-class-list workspace-page">
+    <PageHeader eyebrow="课程与班级" title="教学班管理" description="为课程开设教学班并维护学生名单，作业、考试和通知都以教学班为范围。">
+      <template #actions>
+        <el-button type="primary" @click="handleCreate">创建教学班</el-button>
       </template>
+    </PageHeader>
 
-      <el-form :inline="true" :model="searchForm" class="search-form" @submit.prevent>
+    <section class="filter-panel" aria-label="筛选教学班">
+      <el-form :inline="true" :model="searchForm" @submit.prevent>
         <el-form-item label="班级名称">
           <el-input v-model="searchForm.className" placeholder="请输入班级名称" clearable @keyup.enter="handleSearch" />
         </el-form-item>
@@ -22,10 +21,21 @@
           <el-button @click="handleReset">重置</el-button>
         </el-form-item>
       </el-form>
+    </section>
 
-      <el-table :data="classList" border stripe v-loading="loading">
+    <ErrorNotice
+      v-if="loadFailed"
+      title="教学班列表未加载"
+      message="请确认网络后重试。"
+      retry-label="重新加载"
+      :busy="loading"
+      @retry="loadClasses"
+    />
+
+    <section v-else class="table-panel" aria-label="教学班列表">
+      <el-table :data="classList" stripe v-loading="loading">
         <el-table-column prop="id" label="ID" width="80" />
-        <el-table-column prop="className" label="班级名称" />
+        <el-table-column prop="className" label="班级名称" min-width="200" />
         <el-table-column prop="semester" label="学期" width="120" />
         <el-table-column label="状态" width="100">
           <template #default="{ row }">
@@ -33,11 +43,13 @@
             <el-tag v-else type="info">已结束</el-tag>
           </template>
         </el-table-column>
-        <el-table-column label="操作" width="280" fixed="right">
+        <el-table-column label="操作" :width="narrow ? ROW_SHEET_COLUMN_WIDTH : 280" fixed="right">
           <template #default="{ row }">
-            <el-button size="small" @click="handleStudents(row)">学生管理</el-button>
-            <el-button size="small" type="primary" @click="handleEdit(row)">编辑</el-button>
-            <el-button size="small" type="danger" @click="handleDelete(row)">删除</el-button>
+            <RowActions :label="row.className || `教学班 ${row.id}`">
+              <el-button size="small" @click="handleStudents(row)">学生管理</el-button>
+              <el-button size="small" type="primary" @click="handleEdit(row)">编辑</el-button>
+              <el-button size="small" type="danger" @click="handleDelete(row)">删除</el-button>
+            </RowActions>
           </template>
         </el-table-column>
         <template #empty>
@@ -53,13 +65,12 @@
         layout="total, sizes, prev, pager, next, jumper"
         @current-change="loadClasses"
         @size-change="handleSizeChange"
-        class="pagination-bar"
       />
-    </el-card>
+    </section>
 
     <!-- Form Dialog -->
     <el-dialog v-model="dialogVisible" :title="form.id ? '编辑教学班' : '创建教学班'" width="500px">
-      <el-form :model="form" :rules="rules" ref="formRef" label-width="100px">
+      <el-form :model="form" :rules="rules" ref="formRef" label-position="top">
         <el-form-item label="课程" prop="courseId">
           <el-select v-model="form.courseId" placeholder="请选择课程">
             <el-option v-for="course in courses" :key="course.id" :label="course.title" :value="course.id" />
@@ -90,17 +101,17 @@
     <!-- Student Management Dialog -->
     <el-dialog v-model="studentDialogVisible" title="学生管理" width="700px">
       <div class="student-toolbar">
-        <el-input v-model="studentUsername" placeholder="输入学生用户名" class="student-input" />
+        <el-input v-model="studentUsername" aria-label="学生用户名" placeholder="输入学生用户名" class="student-input" />
         <el-button type="primary" :loading="studentLoading" @click="handleAddStudent">添加学生</el-button>
       </div>
-      <el-table :data="classStudents" border v-loading="studentLoading">
+      <el-table :data="classStudents" v-loading="studentLoading">
         <el-table-column prop="studentId" label="学生ID" width="100" />
         <el-table-column label="学生姓名" width="150">
           <template #default="{ row }">
             {{ row.studentName || '学生' + row.studentId }}
           </template>
         </el-table-column>
-        <el-table-column prop="joinTime" label="加入时间" />
+        <el-table-column prop="joinTime" label="加入时间" min-width="170" />
         <el-table-column label="操作" width="120">
           <template #default="{ row }">
             <el-button size="small" type="danger" :loading="deleteLoading" @click="handleRemoveStudent(row)">移除</el-button>
@@ -120,17 +131,26 @@ import { ElMessage } from 'element-plus'
 import { useUserStore } from '@/store/user'
 import { useConfirm } from '@/composables/useConfirm'
 import AppEmpty from '@/components/AppEmpty.vue'
+import ErrorNotice from '@/components/ui/ErrorNotice.vue'
+import PageHeader from '@/components/ui/PageHeader.vue'
+import RowActions from '@/components/ui/RowActions.vue'
+import { useGuardedLoad } from '@/composables/useGuardedLoad'
+import { ROW_SHEET_COLUMN_WIDTH, useNarrowScreen } from '@/composables/useNarrowScreen'
 import { getTeachingClasses, createTeachingClass, updateTeachingClass, deleteTeachingClass, getClassStudents } from '@/api/teachingClass'
 import { addClassStudent, removeClassStudent } from '@/api/teachingClass'
 import { getCourses } from '@/utils/course'
-import { currentUserId, getRecords, getTotal, scopedTeacherParams } from '@/utils/apiHelpers'
+import { currentUserId, getRecords, getTotal, requireSuccess, scopedTeacherParams } from '@/utils/apiHelpers'
 import request from '@/utils/request'
 
 const userStore = useUserStore()
 const { confirmDelete } = useConfirm()
 const formRef = ref(null)
+const narrow = useNarrowScreen()
 
-const loading = ref(false)
+const { loading, loadFailed, guarded } = useGuardedLoad(() => {
+  classList.value = []
+  pagination.total = 0
+})
 const submitLoading = ref(false)
 const deleteLoading = ref(false)
 const studentLoading = ref(false)
@@ -170,30 +190,22 @@ const rules = {
   semester: [{ required: true, message: '请输入学期', trigger: 'blur' }],
 }
 
-const loadClasses = async () => {
-  loading.value = true
-  try {
-    const params = scopedTeacherParams(userStore, {
-      pageNum: pagination.pageNum,
-      pageSize: pagination.pageSize
-    })
-    if (searchForm.className && searchForm.className.trim()) {
-      params.className = searchForm.className.trim()
-    }
-    if (searchForm.courseId) {
-      params.courseId = searchForm.courseId
-    }
-    const res = await getTeachingClasses(params)
-    if (res.code === '200') {
-      classList.value = getRecords(res.data)
-      pagination.total = getTotal(res.data)
-    }
-  } catch (e) {
-    // 全局已提示
-  } finally {
-    loading.value = false
+const loadClasses = () => guarded(async (isCurrent) => {
+  const params = scopedTeacherParams(userStore, {
+    pageNum: pagination.pageNum,
+    pageSize: pagination.pageSize
+  })
+  if (searchForm.className && searchForm.className.trim()) {
+    params.className = searchForm.className.trim()
   }
-}
+  if (searchForm.courseId) {
+    params.courseId = searchForm.courseId
+  }
+  const res = requireSuccess(await getTeachingClasses(params))
+  if (!isCurrent()) return
+  classList.value = getRecords(res.data)
+  pagination.total = getTotal(res.data)
+})
 
 const handleSearch = () => {
   pagination.pageNum = 1
@@ -297,30 +309,31 @@ const handleDelete = async (row) => {
 const handleStudents = async (row) => {
   currentClassId.value = row.id
   studentLoading.value = true
+  let loaded = false
   try {
-    const res = await getClassStudents(row.id)
-    if (res.code === '200') {
-      const memberships = getRecords(res.data)
-      classStudents.value = await Promise.all(memberships.map(async (membership) => {
-        if (membership.studentName || !membership.studentId) return membership
-        try {
-          const userRes = await request.get(`/users/${membership.studentId}`)
-          const user = userRes.code === '200' ? userRes.data : null
-          return {
-            ...membership,
-            studentName: user?.nickname || user?.username || `学生${membership.studentId}`
-          }
-        } catch (e) {
-          return membership
+    const res = requireSuccess(await getClassStudents(row.id))
+    const memberships = getRecords(res.data)
+    classStudents.value = await Promise.all(memberships.map(async (membership) => {
+      if (membership.studentName || !membership.studentId) return membership
+      try {
+        const userRes = await request.get(`/users/${membership.studentId}`)
+        const user = userRes.code === '200' ? userRes.data : null
+        return {
+          ...membership,
+          studentName: user?.nickname || user?.username || `学生${membership.studentId}`
         }
-      }))
-    }
+      } catch (e) {
+        return membership
+      }
+    }))
+    loaded = true
   } catch (e) {
-    // 全局已提示
+    // 全局已提示；不打开名单，避免把读取失败或上一个班级的名单当作当前名单
+    classStudents.value = []
   } finally {
     studentLoading.value = false
   }
-  studentDialogVisible.value = true
+  studentDialogVisible.value = loaded
 }
 
 const handleAddStudent = async () => {
@@ -384,27 +397,15 @@ onMounted(() => {
 </script>
 
 <style scoped>
-.card-header {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-}
-
-.pagination-bar {
-  margin-top: 20px;
-  justify-content: center;
-}
-
-.search-form {
-  margin-bottom: 16px;
-}
-
 .student-toolbar {
-  margin-bottom: 10px;
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  margin-bottom: var(--space-3);
 }
 
 .student-input {
-  width: 200px;
-  margin-right: 10px;
+  flex: 1 1 200px;
+  max-width: 280px;
 }
 </style>

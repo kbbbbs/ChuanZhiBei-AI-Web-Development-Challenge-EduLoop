@@ -1,13 +1,12 @@
 <template>
-  <div class="preparation-page">
-    <div class="page-heading">
-      <div>
-        <span class="eyebrow">AI COURSE STUDIO</span>
-        <h2>智能备课工作台</h2>
-        <p>先生成草稿、逐阶段审核，最后一次性写入课程、课时与题库。</p>
-      </div>
-      <div class="draft-switcher">
-        <el-select v-model="selectedDraftId" clearable filterable placeholder="继续最近的备课草稿" @change="resumeDraft">
+  <div class="preparation-page workspace-page">
+    <PageHeader
+      eyebrow="AI 备课"
+      title="智能备课工作台"
+      description="先生成草稿、逐阶段审核，最后一次性写入课程、课时与题库。"
+    >
+      <template #actions>
+        <el-select v-model="selectedDraftId" class="draft-select" clearable filterable :disabled="contextBusy" aria-label="继续最近的备课草稿" placeholder="继续最近的备课草稿" @change="resumeDraft">
           <el-option
             v-for="draft in recentDrafts"
             :key="draft.id"
@@ -15,10 +14,36 @@
             :value="draft.id"
           />
         </el-select>
-        <el-button :icon="Refresh" @click="loadRecentDrafts">刷新</el-button>
-        <el-button @click="startNewDraft">新备课</el-button>
-      </div>
-    </div>
+        <el-button :icon="Refresh" :loading="draftsLoading" @click="loadRecentDrafts">刷新</el-button>
+        <el-button :disabled="contextBusy" @click="startNewDraft">新备课</el-button>
+      </template>
+    </PageHeader>
+
+    <p v-if="contextBusy" class="context-lock-note" role="status">正在提交当前草稿，完成前不能切换草稿或新建备课。</p>
+
+    <ErrorNotice
+      v-if="visibleWriteError"
+      :title="visibleWriteError.title"
+      :message="visibleWriteError.message"
+    >
+      <template #actions><el-button size="small" @click="writeError = null">知道了</el-button></template>
+    </ErrorNotice>
+    <ErrorNotice
+      v-if="draftsFailed"
+      title="备课草稿列表未加载"
+      :message="recentDrafts.length ? '下拉列表显示的是上次读取的草稿，当前编辑内容不受影响。' : '这不代表没有草稿，当前编辑内容不受影响。'"
+      retry-label="重新加载"
+      :busy="draftsLoading"
+      @retry="loadRecentDrafts"
+    />
+    <ErrorNotice
+      v-if="projectFailed"
+      title="备课草稿未读取"
+      message="当前页面内容已保留，没有被替换。"
+      retry-label="重新读取"
+      :busy="projectLoading"
+      @retry="retryProject"
+    />
 
     <el-alert
       v-if="project?.generationStatus === 'FAILED'"
@@ -26,11 +51,10 @@
       type="error"
       show-icon
       :closable="false"
-      class="status-alert"
     />
 
-    <el-card class="workspace-card" shadow="never">
-      <el-steps :active="activeStep" finish-status="success" align-center>
+    <section class="content-panel workspace-card" aria-label="备课流程">
+      <el-steps :active="activeStep" finish-status="success" align-center class="stage-steps">
         <el-step title="课程与资料" description="确定生成依据" />
         <el-step title="章节骨架" description="审核课程结构" />
         <el-step title="课时 Markdown" description="审核教学正文" />
@@ -38,7 +62,7 @@
         <el-step title="发布草稿" description="事务化写入" />
       </el-steps>
 
-      <div v-if="isGenerating" class="generation-banner">
+      <div v-if="isGenerating" class="generation-banner" role="status">
         <div>
           <strong>{{ generatingLabel }}</strong>
           <span>可以离开页面，生成进度会保存在草稿中。</span>
@@ -52,15 +76,26 @@
           <p>课程仅在最终发布时创建，当前填写内容都保存在智能备课草稿中。</p>
         </div>
 
+        <ErrorNotice
+          v-if="categoriesFailed"
+          class="stage-notice"
+          title="课程分类未加载"
+          :message="config.categoryId ? '已选分类保持不变，可以继续生成。' : '课程分类是必填项，加载成功后才能生成。当前填写内容已保留。'"
+          retry-label="重新加载"
+          :busy="categoriesLoading"
+          @retry="loadCategories"
+        />
+
         <el-form ref="configFormRef" :model="config" :rules="configRules" label-position="top">
           <div class="form-grid">
             <el-form-item label="课程名称" prop="title">
               <el-input v-model="config.title" maxlength="200" show-word-limit placeholder="例如：数据结构与算法基础" />
             </el-form-item>
             <el-form-item label="课程分类" prop="categoryId">
-              <el-select v-model="config.categoryId" filterable placeholder="选择课程分类">
+              <el-select v-model="config.categoryId" filterable :loading="categoriesLoading" placeholder="选择课程分类">
                 <el-option v-for="item in categories" :key="item.id" :label="item.name" :value="item.id" />
               </el-select>
+              <p v-if="categoriesEmpty" class="field-hint">暂无课程分类，请先在分类管理中创建。</p>
             </el-form-item>
             <el-form-item label="目标对象" prop="audience">
               <el-input v-model="config.audience" placeholder="例如：计算机专业大二本科生" />
@@ -116,8 +151,17 @@
 
           <div class="subsection source-section">
             <div class="subsection-heading"><h4>参考资料与知识库</h4><span>均为可选；不提供资料时按表单信息生成</span></div>
+            <ErrorNotice
+              v-if="knowledgeBasesFailed"
+              class="stage-notice"
+              title="知识库列表未加载"
+              message="知识库是可选项，可以不选直接生成；已选的知识库不会被清除。"
+              retry-label="重新加载"
+              :busy="knowledgeBasesLoading"
+              @retry="loadKnowledgeBases"
+            />
             <el-form-item label="已有知识库">
-              <el-select v-model="config.knowledgeBaseIds" multiple filterable collapse-tags placeholder="选择一个或多个已有知识库">
+              <el-select v-model="config.knowledgeBaseIds" multiple filterable collapse-tags :loading="knowledgeBasesLoading" placeholder="选择一个或多个已有知识库">
                 <el-option v-for="kb in knowledgeBases" :key="kb.id" :label="kb.name || kb.title || kb.id" :value="String(kb.id)" />
               </el-select>
             </el-form-item>
@@ -145,7 +189,7 @@
         </el-form>
 
         <div class="stage-actions">
-          <el-button type="primary" size="large" :loading="submitting" :disabled="isGenerating" @click="saveConfigAndGenerateOutline">
+          <el-button type="primary" size="large" :loading="submitting" :disabled="isGenerating || categoryUnavailable" @click="saveConfigAndGenerateOutline">
             <el-icon><Lightning /></el-icon> 保存并生成章节骨架
           </el-button>
         </div>
@@ -179,7 +223,7 @@
         <el-empty v-else description="尚未生成章节骨架" />
         <div class="stage-actions between-actions">
           <el-button @click="activeStep = 0">返回配置</el-button>
-          <div><el-button @click="retryOutline">重新生成</el-button><el-button type="primary" :loading="submitting" @click="approveOutlineAndGenerateLessons">确认骨架并生成课时</el-button></div>
+          <div><el-button :loading="regenerating" :disabled="submitting" @click="retryOutline">重新生成</el-button><el-button type="primary" :loading="submitting" :disabled="regenerating" @click="approveOutlineAndGenerateLessons">确认骨架并生成课时</el-button></div>
         </div>
       </section>
 
@@ -191,13 +235,13 @@
               <el-input v-model="lesson.title" placeholder="课时名称" />
               <el-tag>{{ lesson.durationMinutes || 45 }} 分钟</el-tag>
             </div>
-            <MdEditor v-model="lesson.contentMd" language="zh-CN" :toolbars-exclude="['github']" class="markdown-editor" />
+            <MdEditor v-model="lesson.contentMd" language="zh-CN" :theme="resolvedTheme" :toolbars-exclude="['github']" class="markdown-editor" />
           </el-tab-pane>
         </el-tabs>
         <el-empty v-else description="尚未生成课时内容" />
         <div class="stage-actions between-actions">
           <el-button @click="activeStep = 1">返回骨架</el-button>
-          <div><el-button @click="retryLessons">重新生成全部课时</el-button><el-button type="primary" :loading="submitting" @click="approveLessonsAndGenerateQuestions">确认课时并生成题目</el-button></div>
+          <div><el-button :loading="regenerating" :disabled="submitting" @click="retryLessons">重新生成全部课时</el-button><el-button type="primary" :loading="submitting" :disabled="regenerating" @click="approveLessonsAndGenerateQuestions">确认课时并生成题目</el-button></div>
         </div>
       </section>
 
@@ -206,13 +250,18 @@
         <el-collapse v-if="questionGroups.length" v-model="openQuestionGroups">
           <el-collapse-item v-for="group in questionGroups" :key="group.chapterKey" :name="group.chapterKey">
             <template #title><strong>{{ group.chapterTitle }}</strong><el-tag size="small" class="question-count">{{ group.questions.length }} 题</el-tag></template>
-            <el-table :data="group.questions" border stripe>
+            <el-table :data="group.questions" stripe>
               <el-table-column prop="type" label="题型" width="130"><template #default="{ row }">{{ typeLabel(row.type) }}</template></el-table-column>
               <el-table-column prop="content" label="题干" min-width="320" show-overflow-tooltip />
               <el-table-column prop="difficulty" label="难度" width="90" />
               <el-table-column prop="knowledgePoint" label="知识点" width="160" show-overflow-tooltip />
-              <el-table-column label="操作" width="150" fixed="right">
-                <template #default="{ row, $index }"><el-button size="small" @click="editQuestion(group, row)">编辑</el-button><el-button size="small" type="danger" @click="group.questions.splice($index, 1)">删除</el-button></template>
+              <el-table-column label="操作" :width="narrow ? ROW_SHEET_COLUMN_WIDTH : 150" fixed="right">
+                <template #default="{ row, $index }">
+                  <RowActions :label="row.content || `第 ${$index + 1} 题`">
+                    <el-button size="small" @click="editQuestion(group, row)">编辑</el-button>
+                    <el-button size="small" type="danger" @click="group.questions.splice($index, 1)">删除</el-button>
+                  </RowActions>
+                </template>
               </el-table-column>
             </el-table>
             <el-button text type="primary" :icon="Plus" @click="addQuestion(group)">添加题目</el-button>
@@ -221,7 +270,7 @@
         <el-empty v-else description="尚未生成题目" />
         <div class="stage-actions between-actions">
           <el-button @click="activeStep = 2">返回课时</el-button>
-          <div><el-button @click="retryQuestions">重新生成全部章节题目</el-button><el-button type="primary" :loading="submitting" @click="approveQuestions">确认题目并进入发布</el-button></div>
+          <div><el-button :loading="regenerating" :disabled="submitting" @click="retryQuestions">重新生成全部章节题目</el-button><el-button type="primary" :loading="submitting" :disabled="regenerating" @click="approveQuestions">确认题目并进入发布</el-button></div>
         </div>
       </section>
 
@@ -239,10 +288,10 @@
           <el-button type="primary" size="large" :loading="publishing" @click="publishCourse">发布到课程管理</el-button>
         </div>
         <el-result v-else icon="success" title="课程草稿已发布" :sub-title="`课程 ID：${project.publishedCourseId}`">
-          <template #extra><el-button type="primary" @click="openPublishedCourse">查看课程详情</el-button><el-button @click="startNewDraft">继续新备课</el-button></template>
+          <template #extra><el-button type="primary" @click="openPublishedCourse">查看课程详情</el-button><el-button :disabled="contextBusy" @click="startNewDraft">继续新备课</el-button></template>
         </el-result>
       </section>
-    </el-card>
+    </section>
 
     <el-dialog v-model="questionDialogVisible" :title="editingQuestionIsNew ? '添加题目' : '编辑题目'" width="760px">
       <el-form v-if="editingQuestion" label-position="top">
@@ -270,6 +319,13 @@ import { ElMessage } from 'element-plus'
 import { Check, Delete, Lightning, Plus, Refresh, Upload } from '@element-plus/icons-vue'
 import { MdEditor } from 'md-editor-v3'
 import 'md-editor-v3/lib/style.css'
+import ErrorNotice from '@/components/ui/ErrorNotice.vue'
+import PageHeader from '@/components/ui/PageHeader.vue'
+import RowActions from '@/components/ui/RowActions.vue'
+import { useGuardedLoad } from '@/composables/useGuardedLoad'
+import { ROW_SHEET_COLUMN_WIDTH, useNarrowScreen } from '@/composables/useNarrowScreen'
+import { useTheme } from '@/composables/useTheme'
+import { requireSuccess } from '@/utils/apiHelpers'
 import { getCategories } from '@/utils/course.js'
 import { listKnowledgeBases } from '@/api/knowledgeBase.js'
 import {
@@ -279,6 +335,8 @@ import {
 } from '@/api/preparation.js'
 
 const router = useRouter()
+const narrow = useNarrowScreen()
+const { resolvedTheme } = useTheme()
 const configFormRef = ref()
 const activeStep = ref(0)
 const project = ref(null)
@@ -295,8 +353,25 @@ const activeLessonKey = ref('')
 const openQuestionGroups = ref([])
 const submitting = ref(false)
 const publishing = ref(false)
+const regenerating = ref(false)
+const writeError = ref(null)
 let pollTimer = null
+let pollRun = 0
 let lastShownGenerationErrorKey = ''
+let lastProjectReadId = null
+// Changes whenever the page moves to another draft, so A -> B -> A does not look unchanged.
+let editingContext = 0
+
+// Read failures here only add a notice: none of them may touch the draft being edited.
+const { loading: categoriesLoading, loadFailed: categoriesFailed, guarded: guardedCategories } = useGuardedLoad()
+const { loading: knowledgeBasesLoading, loadFailed: knowledgeBasesFailed, guarded: guardedKnowledgeBases } = useGuardedLoad()
+const { loading: draftsLoading, loadFailed: draftsFailed, guarded: guardedDrafts } = useGuardedLoad()
+const {
+  loading: projectLoading,
+  loadFailed: projectFailed,
+  guarded: guardedProject,
+  reset: resetProjectRead,
+} = useGuardedLoad()
 
 const defaultConfig = () => ({
   title: '', categoryId: null, description: '', difficulty: 'beginner', audience: '', totalHours: 32,
@@ -322,6 +397,14 @@ const generatingLabel = computed(() => {
   return '正在按章节生成题目'
 })
 const totalQuestions = computed(() => questionGroups.value.reduce((sum, group) => sum + (group.questions?.length || 0), 0))
+// A draft that already has a category can still generate; only a required, unknown choice blocks.
+const categoryUnavailable = computed(() => categoriesFailed.value && !config.categoryId)
+const categoriesEmpty = computed(() => !categoriesLoading.value && !categoriesFailed.value && !categories.value.length)
+// While a write is out, the page stays on the draft it belongs to.
+const contextBusy = computed(() => submitting.value || publishing.value || regenerating.value)
+const visibleWriteError = computed(() => (
+  writeError.value?.projectId === (project.value?.id ?? null) ? writeError.value : null
+))
 
 function records(data) { return Array.isArray(data) ? data : data?.records || data?.items || data?.list || [] }
 function newKey(prefix) { return `${prefix}-${Date.now()}-${Math.random().toString(16).slice(2)}` }
@@ -334,21 +417,64 @@ function stepFromStage(stage) {
 function sourceStatusLabel(status) { return ({ success: '解析完成', failed: '解析失败', parsing: '解析中', pending: '等待解析' })[status] || '等待解析' }
 function typeLabel(type) { return questionTypes.find(item => item.value === type)?.label || type }
 
-async function loadInitialData() {
-  const [categoryRes, kbRes] = await Promise.allSettled([getCategories(), listKnowledgeBases()])
-  if (categoryRes.status === 'fulfilled' && categoryRes.value.code === '200') categories.value = records(categoryRes.value.data)
-  if (kbRes.status === 'fulfilled' && kbRes.value.code === '200') knowledgeBases.value = records(kbRes.value.data)
-  await loadRecentDrafts()
+function loadCategories() {
+  return guardedCategories(async (isCurrent) => {
+    const res = requireSuccess(await getCategories())
+    if (isCurrent()) categories.value = records(res.data)
+  })
 }
-async function loadRecentDrafts() {
-  try { const res = await listPreparations(); if (res.code === '200') recentDrafts.value = records(res.data).slice(0, 20) } catch {}
+function loadKnowledgeBases() {
+  return guardedKnowledgeBases(async (isCurrent) => {
+    const res = requireSuccess(await listKnowledgeBases())
+    if (isCurrent()) knowledgeBases.value = records(res.data)
+  })
+}
+function loadRecentDrafts() {
+  return guardedDrafts(async (isCurrent) => {
+    const res = requireSuccess(await listPreparations())
+    if (isCurrent()) recentDrafts.value = records(res.data).slice(0, 20)
+  })
+}
+function loadInitialData() {
+  return Promise.all([loadCategories(), loadKnowledgeBases(), loadRecentDrafts()])
+}
+function readProject(id) {
+  lastProjectReadId = id
+  return guardedProject(async (isCurrent) => {
+    const res = requireSuccess(await getPreparation(id))
+    if (isCurrent()) applyProject(res.data)
+  })
+}
+function retryProject() {
+  return readProject(lastProjectReadId)
 }
 async function resumeDraft(id) {
   if (!id) return
-  const res = await getPreparation(id)
-  if (res.code === '200') applyProject(res.data)
+  await readProject(id)
+  // Keep the picker on the draft actually on screen.
+  if (projectFailed.value) selectedDraftId.value = project.value?.id ?? null
+}
+// Called before a write. A draft read still in flight would swap the page under that write,
+// so it is dropped, and the returned target stays fixed for the whole request.
+function pinEditingContext() {
+  resetProjectRead()
+  selectedDraftId.value = project.value?.id ?? null
+  writeError.value = null
+  return { id: project.value?.id ?? null, context: editingContext }
+}
+function isSameContext(target) {
+  return target.context === editingContext
+}
+function reportWriteFailure(title, failure) {
+  // Business failures arrive as resolved responses; only a thrown error can lack an answer.
+  const answer = failure?.response?.data ?? (failure instanceof Error ? null : failure)
+  const outcome = answer
+    ? answer.msg || answer.message || '请求失败'
+    : '没有收到服务器结果，操作可能已完成，也可能没有完成，系统不会自动重试'
+  writeError.value = { projectId: project.value?.id ?? null, title, message: `${outcome}。当前页面内容已保留。` }
 }
 function applyProject(data) {
+  if (data.id !== project.value?.id) editingContext += 1
   project.value = data
   selectedDraftId.value = data.id
   Object.assign(config, defaultConfig(), data.config || {})
@@ -366,36 +492,43 @@ function applyProject(data) {
   }
 }
 function startNewDraft() {
-  stopPoll(); project.value = null; selectedDraftId.value = null; activeStep.value = 0
+  if (contextBusy.value) return
+  stopPoll(); resetProjectRead(); project.value = null; selectedDraftId.value = null; activeStep.value = 0
+  editingContext += 1
+  writeError.value = null
   lastShownGenerationErrorKey = ''
   Object.assign(config, defaultConfig()); Object.assign(outline, { courseDescription: '', chapters: [] })
   lessons.value = []; questionGroups.value = []; uploadFiles.value = []; uploadFileList.value = []
 }
 async function refreshProject() {
-  if (!project.value?.id) return
-  const res = await getPreparation(project.value.id)
-  if (res.code === '200') applyProject(res.data)
+  if (project.value?.id) await readProject(project.value.id)
 }
 function schedulePoll() {
   stopPoll()
+  const id = project.value?.id
+  const run = pollRun
   pollTimer = window.setTimeout(async () => {
     try {
-      const res = await getPreparation(project.value.id)
-      if (res.code === '200') {
-        applyProject(res.data)
-        if (res.data.generationStatus === 'FAILED') {
-          const message = res.data.errorMessage || '生成失败'
-          const errorKey = `${res.data.id}:${res.data.updatedAt || ''}:${message}`
-          if (errorKey !== lastShownGenerationErrorKey) {
-            lastShownGenerationErrorKey = errorKey
-            ElMessage.error(message)
-          }
+      const res = await getPreparation(id)
+      // A poll already in flight must not bring back a draft the user has left.
+      if (run !== pollRun) return
+      if (res.code !== '200') {
+        schedulePoll()
+        return
+      }
+      applyProject(res.data)
+      if (res.data.generationStatus === 'FAILED') {
+        const message = res.data.errorMessage || '生成失败'
+        const errorKey = `${res.data.id}:${res.data.updatedAt || ''}:${message}`
+        if (errorKey !== lastShownGenerationErrorKey) {
+          lastShownGenerationErrorKey = errorKey
+          ElMessage.error(message)
         }
       }
-    } catch { schedulePoll() }
+    } catch { if (run === pollRun) schedulePoll() }
   }, 1600)
 }
-function stopPoll() { if (pollTimer) window.clearTimeout(pollTimer); pollTimer = null }
+function stopPoll() { pollRun += 1; if (pollTimer) window.clearTimeout(pollTimer); pollTimer = null }
 
 function handleUploadChange(file) {
   if (file.raw && !uploadFiles.value.some(item => item.uid === file.uid)) uploadFiles.value.push(file.raw)
@@ -408,6 +541,7 @@ function handleUploadRemove(file) {
 async function saveConfigAndGenerateOutline() {
   try { await configFormRef.value.validate() } catch { return }
   if (!config.questionConfig.types.length) return ElMessage.warning('请至少选择一种题型')
+  pinEditingContext()
   submitting.value = true
   try {
     let res = project.value?.id ? await updatePreparationConfig(project.value.id, config) : await createPreparation(config)
@@ -422,41 +556,68 @@ async function saveConfigAndGenerateOutline() {
     if (project.value.sourceFiles?.length && !project.value.sourcesReady) return ElMessage.warning('资料仍在解析，请稍后刷新状态')
     res = await generatePreparationOutline(project.value.id)
     if (res.code === '200') { applyProject(res.data); schedulePoll() }
+  } catch (error) {
+    reportWriteFailure('配置未保存或骨架未开始生成', error)
   } finally { submitting.value = false; loadRecentDrafts() }
 }
+// Regeneration is always a click: a failed or unanswered request is reported, never re-sent.
+async function regenerate(generate, title) {
+  if (contextBusy.value) return
+  const target = pinEditingContext()
+  if (!target.id) return
+  regenerating.value = true
+  try {
+    const res = await generate(target.id)
+    if (res.code !== '200') reportWriteFailure(title, res)
+    else if (isSameContext(target)) { applyProject(res.data); schedulePoll() }
+  } catch (error) {
+    reportWriteFailure(title, error)
+  } finally { regenerating.value = false }
+}
+const retryOutline = () => regenerate(generatePreparationOutline, '课程骨架未重新生成')
+const retryLessons = () => regenerate(generatePreparationLessons, '课时未重新生成')
+const retryQuestions = () => regenerate(generatePreparationQuestions, '章节题目未重新生成')
 
 function addChapter() { outline.chapters.push({ chapterKey: newKey('chapter'), title: '新章节', description: '', lessons: [{ lessonKey: newKey('lesson'), title: '新课时', objectives: '', knowledgePoints: [], durationMinutes: 45 }] }) }
 function removeChapter(index) { if (outline.chapters.length <= 1) return ElMessage.warning('至少保留一个章节'); outline.chapters.splice(index, 1) }
 function addLesson(chapter) { chapter.lessons.push({ lessonKey: newKey('lesson'), title: '新课时', objectives: '', knowledgePoints: [], durationMinutes: 45 }) }
 function removeLesson(chapter, index) { if (chapter.lessons.length <= 1) return ElMessage.warning('每章至少保留一个课时'); chapter.lessons.splice(index, 1) }
-async function retryOutline() { const res = await generatePreparationOutline(project.value.id); if (res.code === '200') { applyProject(res.data); schedulePoll() } }
 async function approveOutlineAndGenerateLessons() {
   if (!outline.chapters.length || outline.chapters.some(chapter => !chapter.title?.trim() || !chapter.lessons?.length || chapter.lessons.some(lesson => !lesson.title?.trim()))) return ElMessage.warning('请补全章节和课时名称')
+  const target = pinEditingContext()
   submitting.value = true
   try {
-    let res = await savePreparationOutline(project.value.id, outline)
+    let res = await savePreparationOutline(target.id, outline)
     if (res.code !== '200') return
-    res = await generatePreparationLessons(project.value.id)
-    if (res.code === '200') { applyProject(res.data); schedulePoll() }
+    res = await generatePreparationLessons(target.id)
+    if (res.code === '200' && isSameContext(target)) { applyProject(res.data); schedulePoll() }
+  } catch (error) {
+    reportWriteFailure('骨架未保存或课时未开始生成', error)
   } finally { submitting.value = false }
 }
-async function retryLessons() { const res = await generatePreparationLessons(project.value.id); if (res.code === '200') { applyProject(res.data); schedulePoll() } }
 async function approveLessonsAndGenerateQuestions() {
   if (!lessons.value.length || lessons.value.some(lesson => !lesson.contentMd?.trim())) return ElMessage.warning('请确保每个课时都有 Markdown 内容')
+  const target = pinEditingContext()
   submitting.value = true
   try {
-    let res = await savePreparationLessons(project.value.id, lessons.value)
+    let res = await savePreparationLessons(target.id, lessons.value)
     if (res.code !== '200') return
-    res = await generatePreparationQuestions(project.value.id)
-    if (res.code === '200') { applyProject(res.data); schedulePoll() }
+    res = await generatePreparationQuestions(target.id)
+    if (res.code === '200' && isSameContext(target)) { applyProject(res.data); schedulePoll() }
+  } catch (error) {
+    reportWriteFailure('课时未保存或题目未开始生成', error)
   } finally { submitting.value = false }
 }
-async function retryQuestions() { const res = await generatePreparationQuestions(project.value.id); if (res.code === '200') { applyProject(res.data); schedulePoll() } }
 async function approveQuestions() {
   if (!questionGroups.value.length || questionGroups.value.some(group => !group.questions?.length)) return ElMessage.warning('每个章节至少保留一道题')
+  const target = pinEditingContext()
   submitting.value = true
-  try { const res = await savePreparationQuestions(project.value.id, questionGroups.value); if (res.code === '200') applyProject(res.data) }
-  finally { submitting.value = false }
+  try {
+    const res = await savePreparationQuestions(target.id, questionGroups.value)
+    if (res.code === '200' && isSameContext(target)) applyProject(res.data)
+  } catch (error) {
+    reportWriteFailure('题目未保存', error)
+  } finally { submitting.value = false }
 }
 
 const questionDialogVisible = ref(false)
@@ -495,51 +656,102 @@ function saveQuestionEdit() {
 }
 
 async function publishCourse() {
+  if (contextBusy.value) return
+  const target = pinEditingContext()
+  if (!target.id) return
   publishing.value = true
   try {
-    const res = await publishPreparation(project.value.id)
-    if (res.code === '200') { await refreshProject(); ElMessage.success(`课程草稿已发布：${res.data.chaptersCreated}章 / ${res.data.lessonsCreated}课时 / ${res.data.questionsCreated}题`) }
+    const res = await publishPreparation(target.id)
+    if (res.code !== '200') {
+      reportWriteFailure('课程草稿未发布', res)
+      return
+    }
+    ElMessage.success(`课程草稿已发布：${res.data.chaptersCreated}章 / ${res.data.lessonsCreated}课时 / ${res.data.questionsCreated}题`)
+    // This result belongs to the target draft, so it may only change the page if that is still shown.
+    if (!isSameContext(target)) return
+    // Recorded before the re-read: if that fails, the publish button must not invite a second publish.
+    project.value = { ...project.value, projectStatus: 'PUBLISHED', publishedCourseId: res.data.courseId ?? project.value.publishedCourseId }
+    await readProject(target.id)
+  } catch (error) {
+    reportWriteFailure('课程草稿发布结果未确认', error)
   } finally { publishing.value = false }
 }
 function openPublishedCourse() { router.push(`/courses/${project.value.publishedCourseId}`) }
 
 onMounted(loadInitialData)
-onBeforeUnmount(stopPoll)
+onBeforeUnmount(() => {
+  stopPoll()
+  editingContext += 1
+})
 </script>
 
 <style scoped>
-.preparation-page { max-width: 1480px; margin: 0 auto; }
-.page-heading { display: flex; justify-content: space-between; align-items: flex-end; gap: 24px; margin-bottom: 22px; }
-.eyebrow, .section-title span { color: var(--primary-color); font-size: 12px; font-weight: 800; letter-spacing: .14em; }
-.page-heading h2 { margin: 5px 0 6px; font-size: 30px; color: var(--text-primary); }
-.page-heading p, .section-title p { margin: 0; color: var(--text-secondary); }
-.draft-switcher { display: flex; gap: 10px; align-items: center; }
-.draft-switcher .el-select { width: 300px; }
-.workspace-card { border: 1px solid #e8edf5; border-radius: 18px; }
-.status-alert { margin-bottom: 16px; }
-.stage-panel { margin-top: 34px; min-height: 520px; padding: 8px 10px 0; }
-.section-title { display: flex; justify-content: space-between; align-items: flex-end; gap: 20px; margin-bottom: 24px; }
-.section-title h3 { margin: 5px 0 0; font-size: 23px; }
+.draft-select { width: min(280px, 100%); }
+.context-lock-note { margin: 0; color: var(--text-subtle); font-size: var(--text-sm); }
+.stage-panel { margin-top: var(--space-6); min-height: 480px; }
+.stage-notice { margin-bottom: var(--space-4); }
+.section-title { display: flex; justify-content: space-between; align-items: flex-end; flex-wrap: wrap; gap: var(--space-4); margin-bottom: var(--space-5); }
+.section-title span { color: var(--accent); font-size: var(--text-xs); font-weight: 650; }
+.section-title h3 { margin: var(--space-1) 0 0; font-size: var(--text-xl); }
+.section-title p { margin: 0; color: var(--text-subtle); }
 .inline-title { align-items: center; }
-.form-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 0 18px; }
+.form-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 0 var(--space-4); }
 .form-grid.two-columns { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-.subsection { margin-top: 18px; padding: 20px; border: 1px solid #e8edf5; border-radius: 14px; background: #fafcff; }
-.subsection-heading { display: flex; align-items: baseline; gap: 12px; margin-bottom: 18px; }
-.subsection-heading h4 { margin: 0; font-size: 17px; }.subsection-heading span { color: var(--text-secondary); font-size: 13px; }
-.source-status-list { margin-top: 14px; padding: 12px; background: white; border-radius: 10px; }
-.source-status-list > div { display: flex; justify-content: space-between; margin-bottom: 8px; }
-.stage-actions { display: flex; justify-content: flex-end; padding: 28px 0 8px; }
-.between-actions { justify-content: space-between; }.between-actions > div { display: flex; gap: 10px; }
-.generation-banner { margin: 26px 0 0; padding: 16px 20px; border-radius: 12px; background: #eff6ff; display: grid; grid-template-columns: minmax(250px, .7fr) 1.3fr; align-items: center; gap: 25px; }
-.generation-banner strong, .generation-banner span { display: block; }.generation-banner span { margin-top: 4px; color: #64748b; font-size: 13px; }
-.outline-list { display: grid; gap: 14px; }.chapter-card { border-radius: 14px; }
-.chapter-editor { display: flex; gap: 12px; align-items: center; margin-bottom: 12px; }.chapter-title-input { max-width: 520px; }
-.order-badge { width: 32px; height: 32px; display: grid; place-items: center; border-radius: 9px; color: white; background: var(--primary-color); font-weight: 700; }
-.lesson-skeleton-list { margin-top: 14px; padding-left: 44px; }.lesson-skeleton { display: grid; grid-template-columns: 55px 1fr 1.3fr 130px 40px; gap: 10px; align-items: center; margin-bottom: 9px; }
-.lesson-tabs { min-height: 590px; }.lesson-tabs :deep(.el-tabs__header) { width: 230px; }.lesson-editor-heading { display: flex; gap: 12px; align-items: center; margin-bottom: 14px; }.markdown-editor { height: 560px; }
-.question-count { margin-left: 10px; }.publish-stage { display: grid; place-items: center; }.publish-summary { max-width: 760px; text-align: center; }.publish-summary > .el-icon { font-size: 64px; color: #16a34a; }.publish-summary h3 { font-size: 28px; margin: 14px 0 8px; }.publish-summary p { color: var(--text-secondary); line-height: 1.7; }
-.summary-grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 12px; margin: 28px 0; }.summary-grid div { padding: 20px 12px; background: #f8fafc; border-radius: 12px; }.summary-grid strong, .summary-grid span { display: block; }.summary-grid strong { font-size: 25px; }.summary-grid span { margin-top: 5px; color: #64748b; }
-.option-editor { width: 100%; }.option-editor > div { display: flex; gap: 8px; margin-bottom: 8px; }.option-key { width: 70px; }
-@media (max-width: 1100px) { .form-grid { grid-template-columns: repeat(2, minmax(0,1fr)); }.page-heading { align-items: flex-start; flex-direction: column; }.lesson-skeleton { grid-template-columns: 45px 1fr 1fr; }.lesson-skeleton > :nth-child(n+4) { grid-column: auto; } }
-@media (max-width: 720px) { .form-grid, .form-grid.two-columns { grid-template-columns: 1fr; }.draft-switcher { width: 100%; flex-wrap: wrap; }.draft-switcher .el-select { width: 100%; }.generation-banner { grid-template-columns: 1fr; }.summary-grid { grid-template-columns: repeat(2, 1fr); }.lesson-tabs :deep(.el-tabs__header) { width: 130px; } }
+.subsection { margin-top: var(--space-4); padding: var(--space-5); border: 1px solid var(--line-subtle); border-radius: var(--radius-lg); background: var(--surface-canvas); }
+.subsection-heading { display: flex; align-items: baseline; flex-wrap: wrap; gap: var(--space-2) var(--space-3); margin-bottom: var(--space-4); }
+.subsection-heading h4 { margin: 0; font-size: var(--text-lg); }
+.subsection-heading span { color: var(--text-subtle); font-size: var(--text-sm); }
+.source-status-list { margin-top: var(--space-3); padding: var(--space-3); background: var(--surface-base); border: 1px solid var(--line-subtle); border-radius: var(--radius-md); }
+.source-status-list > div { display: flex; justify-content: space-between; flex-wrap: wrap; gap: var(--space-2); margin-bottom: var(--space-2); overflow-wrap: anywhere; }
+.stage-actions { display: flex; justify-content: flex-end; flex-wrap: wrap; gap: var(--space-2); padding: var(--space-6) 0 var(--space-2); }
+.between-actions { justify-content: space-between; }
+.between-actions > div { display: flex; flex-wrap: wrap; gap: var(--space-2); }
+.between-actions :deep(.el-button + .el-button) { margin-left: 0; }
+.generation-banner { display: grid; grid-template-columns: minmax(250px, .7fr) 1.3fr; align-items: center; gap: var(--space-6); margin-top: var(--space-5); padding: var(--space-4) var(--space-5); background: var(--surface-accent); border: 1px solid var(--line-accent); border-radius: var(--radius-lg); }
+.generation-banner strong, .generation-banner span { display: block; }
+.generation-banner strong { color: var(--text-strong); }
+.generation-banner span { margin-top: 2px; color: var(--text-body); font-size: var(--text-sm); }
+.outline-list { display: grid; gap: var(--space-3); }
+.chapter-editor { display: flex; flex-wrap: wrap; gap: var(--space-3); align-items: center; margin-bottom: var(--space-3); }
+.chapter-title-input { flex: 1 1 220px; max-width: 520px; }
+.order-badge { flex: 0 0 auto; width: 32px; height: 32px; display: grid; place-items: center; color: #fff; background: var(--accent-solid); border-radius: var(--radius-md); font-weight: 650; }
+.lesson-skeleton-list { margin-top: var(--space-3); padding-left: 44px; }
+.lesson-skeleton { display: grid; grid-template-columns: 55px minmax(0, 1fr) minmax(0, 1.3fr) 130px 40px; gap: var(--space-2); align-items: center; margin-bottom: var(--space-2); color: var(--text-subtle); }
+.lesson-tabs { min-height: 590px; }
+.lesson-tabs :deep(.el-tabs__header) { width: 230px; }
+.lesson-tabs :deep(.el-tabs__content) { min-width: 0; }
+.lesson-editor-heading { display: flex; gap: var(--space-3); align-items: center; margin-bottom: var(--space-3); }
+.markdown-editor { height: 560px; }
+.question-count { margin-left: var(--space-2); }
+.publish-stage { display: grid; place-items: center; }
+.publish-summary { max-width: 760px; text-align: center; }
+.publish-summary > .el-icon { font-size: 56px; color: var(--positive); }
+.publish-summary h3 { font-size: var(--text-2xl); margin: var(--space-3) 0 var(--space-2); }
+.publish-summary p { color: var(--text-subtle); line-height: 1.7; }
+.summary-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: var(--space-3); margin: var(--space-6) 0; }
+.summary-grid div { padding: var(--space-5) var(--space-3); background: var(--surface-canvas); border: 1px solid var(--line-subtle); border-radius: var(--radius-lg); }
+.summary-grid strong, .summary-grid span { display: block; }
+.summary-grid strong { color: var(--text-strong); font-size: var(--text-2xl); font-weight: 650; }
+.summary-grid span { margin-top: 2px; color: var(--text-subtle); }
+.option-editor { width: 100%; }
+.option-editor > div { display: flex; gap: var(--space-2); margin-bottom: var(--space-2); }
+.option-key { flex: 0 0 70px; width: 70px; }
+@media (max-width: 1100px) {
+  .form-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .lesson-skeleton { grid-template-columns: 45px minmax(0, 1fr) minmax(0, 1fr); }
+  .lesson-skeleton > :nth-child(n+4) { grid-column: auto; }
+}
+@media (max-width: 860px) {
+  .stage-steps :deep(.el-step__description) { display: none; }
+  .stage-steps :deep(.el-step__title) { font-size: var(--text-xs); line-height: 1.4; }
+}
+@media (max-width: 720px) {
+  .form-grid, .form-grid.two-columns { grid-template-columns: minmax(0, 1fr); }
+  .generation-banner { grid-template-columns: minmax(0, 1fr); gap: var(--space-3); }
+  .summary-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .lesson-skeleton-list { padding-left: 0; }
+  .lesson-skeleton { grid-template-columns: minmax(0, 1fr); }
+  .lesson-tabs :deep(.el-tabs__header) { width: 120px; }
+  .draft-select { width: 100%; }
+}
 </style>

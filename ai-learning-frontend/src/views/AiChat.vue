@@ -1,6 +1,6 @@
 <template>
   <div class="ai-chat-page" :class="{ 'embedded-mode': props.embedded }">
-    <div class="chat-sidebar">
+    <div class="chat-sidebar" role="group" aria-label="会话列表">
       <div class="sidebar-header">
         <el-button
           type="primary"
@@ -14,6 +14,11 @@
         </el-button>
       </div>
       <div class="session-list" v-loading="sessionsLoading">
+        <div v-if="sessionsFailed" class="load-status" role="alert">
+          <strong>对话列表未加载</strong>
+          <small>{{ sessions.length ? '这里显示的是上次读取的列表' : '这不代表没有历史对话' }}</small>
+          <el-button size="small" :loading="sessionsLoading" @click="retrySessions">重试</el-button>
+        </div>
         <div
           v-for="session in sessions"
           :key="session.id"
@@ -22,7 +27,13 @@
           @click="switchSession(session)"
         >
           <div class="session-info">
-            <div class="session-title">{{ session.title || '新对话' }}</div>
+            <button
+              type="button"
+              class="session-title"
+              :disabled="loading"
+              :aria-current="isCurrentSession(session.id) ? 'true' : undefined"
+              @click.stop="switchSession(session)"
+            >{{ session.title || '新对话' }}</button>
             <div class="session-meta">
               <div class="session-time">{{ formatTime(session.updatedAt || session.createdAt) }}</div>
               <div class="session-actions">
@@ -49,7 +60,7 @@
             </div>
           </div>
         </div>
-        <el-empty v-if="!sessionsLoading && sessions.length === 0" description="暂无对话" :image-size="60" />
+        <el-empty v-if="sessionsLoaded && !sessionsLoading && !sessionsFailed && sessions.length === 0" description="暂无对话" :image-size="60" />
       </div>
     </div>
 
@@ -62,7 +73,7 @@
           filterable
           :loading="agentsLoading"
           :disabled="!hasAvailableAgent || loading || creatingSession"
-          placeholder="暂无可用 Agent"
+          :placeholder="agentsUnknown ? 'Agent 列表未加载' : '暂无可用 Agent'"
         >
           <el-option
             v-for="agent in agents"
@@ -105,12 +116,25 @@
       </div>
 
       <div class="chat-messages" ref="messagesContainer" v-loading="messagesLoading">
-        <div v-if="messages.length === 0 && !loading && !messagesLoading" class="chat-placeholder">
+        <div v-if="messagesUnknown" class="load-status" role="alert">
+          <strong>对话内容未加载</strong>
+          <small>{{ messages.length ? '这里显示的是上次读取的内容' : '这不代表该对话没有内容' }}</small>
+          <el-button size="small" :loading="messagesLoading" @click="retryMessages">重试</el-button>
+        </div>
+
+        <div v-if="messages.length === 0 && !loading && !messagesLoading && !messagesUnknown" class="chat-placeholder">
           <div class="placeholder-icon">
             <el-icon :size="64"><ChatDotRound /></el-icon>
           </div>
-          <h2>{{ hasAvailableAgent ? 'AI 学习助手' : '暂无可用 Agent' }}</h2>
-          <p>{{ currentAgentDescription }}</p>
+          <template v-if="agentsUnknown">
+            <h2>Agent 列表未加载</h2>
+            <p>这不代表没有可用 Agent。</p>
+            <el-button class="placeholder-retry" size="small" :loading="agentsLoading" @click="retryAgents">重试</el-button>
+          </template>
+          <template v-else>
+            <h2>{{ hasAvailableAgent ? 'AI 学习助手' : '暂无可用 Agent' }}</h2>
+            <p>{{ currentAgentDescription }}</p>
+          </template>
         </div>
 
         <div
@@ -204,7 +228,7 @@
             :rows="3"
             :maxlength="inputMaxLength"
             show-word-limit
-            :placeholder="hasAvailableAgent ? '输入你的问题，按 Enter 发送，Shift+Enter 换行' : '请联系管理员创建或启用 Agent'"
+            :placeholder="inputPlaceholder"
             :disabled="!hasAvailableAgent || loading || messagesLoading"
             @keydown.enter.exact="handleKeyDown"
             resize="none"
@@ -222,7 +246,7 @@
       </div>
     </div>
 
-    <el-drawer v-if="canUseOperations" v-model="agentDrawerVisible" title="Agent 管理" size="760px" class="agent-drawer">
+    <el-drawer v-if="canUseOperations" v-model="agentDrawerVisible" title="Agent 管理" size="min(760px, 100vw)" class="agent-drawer">
       <div class="agent-admin">
         <div class="admin-toolbar">
           <el-input
@@ -266,13 +290,15 @@
               </el-tag>
             </template>
           </el-table-column>
-          <el-table-column label="操作" width="260" fixed="right">
+          <el-table-column label="操作" :width="narrow ? ROW_SHEET_COLUMN_WIDTH : 260" fixed="right">
             <template #default="{ row }">
-              <el-button size="small" text @click="openEditAgent(row)">编辑</el-button>
-              <el-button size="small" text :disabled="!isAdmin" @click="toggleAgentStatus(row)">
-                {{ row.status === 1 ? '停用' : '启用' }}
-              </el-button>
-              <el-button size="small" text :disabled="!isAdmin" @click="openKnowledgeDialog(row)">上传知识</el-button>
+              <RowActions :label="row.name || row.code || 'Agent'">
+                <el-button size="small" text @click="openEditAgent(row)">编辑</el-button>
+                <el-button size="small" text :disabled="!isAdmin" @click="toggleAgentStatus(row)">
+                  {{ row.status === 1 ? '停用' : '启用' }}
+                </el-button>
+                <el-button size="small" text :disabled="!isAdmin" @click="openKnowledgeDialog(row)">上传知识</el-button>
+              </RowActions>
             </template>
           </el-table-column>
         </el-table>
@@ -599,9 +625,12 @@ import {
 import { listKnowledgeBases } from '@/api/knowledgeBase'
 import RagCitations from '@/components/knowledge/RagCitations.vue'
 import RagAnswerStatus from '@/components/knowledge/RagAnswerStatus.vue'
+import RowActions from '@/components/ui/RowActions.vue'
+import { ROW_SHEET_COLUMN_WIDTH, useNarrowScreen } from '@/composables/useNarrowScreen'
 import { renderMarkdown } from '../utils/markdown'
 import { useRoute } from 'vue-router'
 import { useUserStore } from '@/store/user'
+import { resolveResourceUrl } from '@/utils/backendUrl'
 import { buildAgentContextPrompt, parseAgentContextPrompt } from '@/utils/agentContext'
 
 const props = defineProps({
@@ -630,6 +659,7 @@ const MAX_KNOWLEDGE_FILE_SIZE = 5 * 1024 * 1024
 const agents = ref([])
 const route = useRoute()
 const userStore = useUserStore()
+const narrow = useNarrowScreen()
 const selectedAgentId = ref(null)
 const currentSessionId = ref(null)
 const inputMessage = ref('')
@@ -637,8 +667,14 @@ const loading = ref(false)
 const activeChatRequest = ref(null)
 onBeforeUnmount(() => activeChatRequest.value?.abort())
 const agentsLoading = ref(false)
+const agentsFailed = ref(false)
 const sessionsLoading = ref(false)
+const sessionsLoaded = ref(false)
+const sessionsFailed = ref(false)
 const messagesLoading = ref(false)
+const messagesFailed = ref(false)
+let sessionsRun = 0
+let messagesRun = 0
 const creatingSession = ref(false)
 const messages = ref([])
 const sessions = ref([])
@@ -716,6 +752,13 @@ const hasAvailableAgent = computed(() => {
   return selectedAgentId.value != null
     && agents.value.some(agent => sameId(agent.id, selectedAgentId.value))
 })
+// With nothing loaded yet, a failed read says nothing about whether agents exist.
+const agentsUnknown = computed(() => agentsFailed.value && agents.value.length === 0)
+const messagesUnknown = computed(() => messagesFailed.value && currentSessionId.value != null)
+const inputPlaceholder = computed(() => {
+  if (hasAvailableAgent.value) return '输入你的问题，按 Enter 发送，Shift+Enter 换行'
+  return agentsUnknown.value ? 'Agent 列表未加载，请先重试' : '请联系管理员创建或启用 Agent'
+})
 
 const currentAgentDescription = computed(() => {
   const agent = agents.value.find(item => sameId(item.id, selectedAgentId.value))
@@ -726,7 +769,7 @@ const currentAgentDisplayName = computed(() => {
   return agents.value.find(item => sameId(item.id, selectedAgentId.value))?.displayName || '当前 Agent'
 })
 
-const currentUserAvatar = computed(() => userStore.avatar || localStorage.getItem('avatar') || '')
+const currentUserAvatar = computed(() => resolveResourceUrl(userStore.avatar || localStorage.getItem('avatar')))
 const currentUserInitial = computed(() => {
   const name = userStore.nickname || localStorage.getItem('nickname') || localStorage.getItem('username') || 'U'
   return name.charAt(0).toUpperCase()
@@ -888,8 +931,26 @@ function isCurrentSession(sessionId) {
 
 async function refreshChatData() {
   await Promise.all([loadAgents(), loadSessions(false)])
+  // A reply in progress owns the message list; replacing it here would drop the question.
+  if (currentSessionId.value && !loading.value) {
+    await loadSessionMessages(currentSessionId.value, { keepVisible: true })
+  }
+}
+
+async function retrySessions() {
+  await loadSessions(!currentSessionId.value)
+}
+
+async function retryMessages() {
   if (currentSessionId.value) {
-    await loadSessionMessages(currentSessionId.value)
+    await loadSessionMessages(currentSessionId.value, { keepVisible: true })
+  }
+}
+
+async function retryAgents() {
+  await loadAgents()
+  if (!agentsFailed.value && !currentSessionId.value) {
+    await loadSessions(true)
   }
 }
 
@@ -899,6 +960,7 @@ async function loadAgents() {
     const response = await getAgentDefinitions({ status: 1 })
     const list = toArray(response).map(normalizeAgent).filter(agent => agent.id)
     agents.value = list
+    agentsFailed.value = false
     if (list.length === 0) {
       selectedAgentId.value = null
     } else if (!agents.value.some(agent => sameId(agent.id, selectedAgentId.value))) {
@@ -908,19 +970,23 @@ async function loadAgents() {
       selectedAgentId.value = preferredAgent.id
     }
   } catch (e) {
-    agents.value = []
-    selectedAgentId.value = null
+    // Keep the list and selection: clearing the agent would also end the open conversation.
+    agentsFailed.value = true
   } finally {
     agentsLoading.value = false
   }
 }
 
 async function loadSessions(activateFirst = false) {
+  const run = ++sessionsRun
   sessionsLoading.value = true
   try {
     const response = await getAgentSessions()
+    if (run !== sessionsRun) return
     sessions.value = toArray(response).map(normalizeSession).filter(session => session.id)
     sortSessions()
+    sessionsLoaded.value = true
+    sessionsFailed.value = false
 
     const currentStillExists = sessions.value.some(session => sameId(session.id, currentSessionId.value))
     if (!currentStillExists) {
@@ -935,11 +1001,10 @@ async function loadSessions(activateFirst = false) {
       }
     }
   } catch (e) {
-    sessions.value = []
-    currentSessionId.value = null
-    messages.value = []
+    // The open conversation stays usable; only the list's freshness is unknown.
+    if (run === sessionsRun) sessionsFailed.value = true
   } finally {
-    sessionsLoading.value = false
+    if (run === sessionsRun) sessionsLoading.value = false
   }
 }
 
@@ -955,6 +1020,12 @@ async function createSession(title = '新会话') {
   if (!session.id) {
     throw new Error('Invalid agent session response')
   }
+  // A read already in flight predates this session and would remove it as missing.
+  sessionsRun += 1
+  sessionsLoading.value = false
+  messagesRun += 1
+  messagesLoading.value = false
+  messagesFailed.value = false
   upsertSession(session)
   currentSessionId.value = session.id
   selectedAgentId.value = session.agentId || selectedAgentId.value
@@ -988,18 +1059,25 @@ async function switchSession(session) {
   await loadSessionMessages(session.id)
 }
 
-async function loadSessionMessages(sessionId) {
+async function loadSessionMessages(sessionId, { keepVisible = false } = {}) {
+  const run = ++messagesRun
   messagesLoading.value = true
-  messages.value = []
+  messagesFailed.value = false
+  if (!keepVisible) messages.value = []
   let pendingMessage = null
   try {
     const response = await getAgentMessages(sessionId)
+    if (run !== messagesRun) return
     messages.value = toArray(response).map(normalizeMessage)
     pendingMessage = latestPendingActionMessage()
+  } catch (e) {
+    if (run === messagesRun) messagesFailed.value = true
   } finally {
-    messagesLoading.value = false
-    await nextTick()
-    scrollToBottom()
+    if (run === messagesRun) {
+      messagesLoading.value = false
+      await nextTick()
+      scrollToBottom()
+    }
   }
   if (pendingMessage) {
     await openActionDialog(pendingMessage)
@@ -1918,7 +1996,7 @@ onMounted(async () => {
 .chat-sidebar {
   width: 292px;
   min-width: 292px;
-  background: #F8FAFC;
+  background: var(--surface-canvas);
   border-right: 1px solid var(--border-color);
   display: flex;
   flex-direction: column;
@@ -1940,6 +2018,32 @@ onMounted(async () => {
   flex: 1;
   overflow-y: auto;
   padding: 10px;
+}
+
+.load-status {
+  display: grid;
+  justify-items: start;
+  flex-shrink: 0;
+  gap: 4px;
+  margin-bottom: 8px;
+  padding: 8px 10px;
+  color: var(--text-body);
+  background: var(--critical-surface);
+  border: 1px solid var(--critical-line);
+  border-radius: var(--radius-md);
+  font-size: 12px;
+}
+
+.load-status strong {
+  color: var(--text-strong);
+}
+
+.load-status small {
+  color: var(--text-subtle);
+}
+
+.placeholder-retry {
+  margin-top: 12px;
 }
 
 .session-item {
@@ -1974,13 +2078,20 @@ onMounted(async () => {
 }
 
 .session-title {
+  display: block;
+  width: 100%;
+  padding: 0;
   font-size: 14px;
   font-weight: 600;
   color: var(--text-primary);
+  text-align: left;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
   margin-bottom: 4px;
+  background: none;
+  border: 0;
+  cursor: inherit;
 }
 
 .session-time {
@@ -2013,8 +2124,20 @@ onMounted(async () => {
 }
 
 .session-item:hover .session-actions,
+.session-item:focus-within .session-actions,
 .session-item.active .session-actions {
   opacity: 1;
+}
+
+@media (hover: none) {
+  .session-actions {
+    opacity: 1;
+  }
+}
+
+.session-title:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 2px;
 }
 
 .session-action {
@@ -2027,12 +2150,12 @@ onMounted(async () => {
   display: flex;
   flex-direction: column;
   min-width: 0;
-  background: linear-gradient(180deg, #FFFFFF 0%, #F8FAFC 100%);
+  background: var(--surface-canvas);
 }
 
 .chat-header {
   padding: 14px 18px;
-  background: rgba(255, 255, 255, 0.92);
+  background: var(--surface-base);
   border-bottom: 1px solid var(--border-color);
   display: flex;
   align-items: center;
@@ -2151,7 +2274,7 @@ onMounted(async () => {
   justify-content: center;
   color: var(--secondary-color);
   flex-shrink: 0;
-  border: 1px solid rgba(15, 118, 110, 0.12);
+  border: 1px solid var(--line-subtle);
 }
 
 .message-avatar.user-avatar {
@@ -2170,9 +2293,8 @@ onMounted(async () => {
 }
 
 .message-bubble.user {
-  background: var(--primary-color);
+  background: var(--accent-solid);
   color: #fff;
-  box-shadow: 0 10px 20px rgba(37, 99, 235, 0.16);
 }
 
 .user-context-quote {
@@ -2201,7 +2323,7 @@ onMounted(async () => {
 }
 
 .message-bubble.assistant {
-  background: #fff;
+  background: var(--surface-base);
   color: var(--text-primary);
   border: 1px solid var(--border-color);
   box-shadow: var(--shadow-xs);
@@ -2222,7 +2344,7 @@ onMounted(async () => {
   align-items: center;
   gap: 6px;
   margin-top: 8px;
-  color: var(--accent-color);
+  color: var(--accent);
   font-size: 12px;
 }
 
@@ -2256,8 +2378,8 @@ onMounted(async () => {
 }
 
 .markdown-body :deep(pre) {
-  background: #0F172A;
-  color: #E2E8F0;
+  background: var(--surface-code);
+  color: var(--text-on-code);
   border-radius: var(--radius-md);
   padding: 12px 16px;
   overflow-x: auto;
@@ -2301,7 +2423,7 @@ onMounted(async () => {
 
 .chat-input-area {
   padding: 16px 18px;
-  background: #fff;
+  background: var(--surface-base);
   border-top: 1px solid var(--border-color);
   display: flex;
   flex-direction: column;
@@ -2310,7 +2432,7 @@ onMounted(async () => {
 
 .action-pending-hint {
   margin-top: 0;
-  color: #D97706;
+  color: var(--caution);
   font-weight: 600;
 }
 
@@ -2339,9 +2461,9 @@ onMounted(async () => {
 
 .selected-context-card {
   padding: 10px 12px;
-  border: 1px solid #bfdbfe;
+  border: 1px solid var(--line-accent);
   border-radius: var(--radius-md);
-  background: linear-gradient(135deg, #eff6ff, #f8fafc);
+  background: var(--surface-accent);
 }
 
 .selected-context-heading,
@@ -2358,13 +2480,13 @@ onMounted(async () => {
 .selected-context-heading > div {
   min-width: 0;
   gap: 6px;
-  color: #1d4ed8;
+  color: var(--accent);
 }
 
 .selected-context-heading span {
   min-width: 0;
   overflow: hidden;
-  color: #64748b;
+  color: var(--text-subtle);
   font-size: 11px;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -2374,7 +2496,7 @@ onMounted(async () => {
   display: -webkit-box;
   margin: 7px 0 0;
   overflow: hidden;
-  color: #334155;
+  color: var(--text-body);
   font-size: 12px;
   line-height: 1.6;
   -webkit-box-orient: vertical;
@@ -2385,7 +2507,7 @@ onMounted(async () => {
 .selected-context-card small {
   display: block;
   margin-top: 5px;
-  color: #b45309;
+  color: var(--caution);
 }
 
 .agent-admin {
@@ -2396,12 +2518,13 @@ onMounted(async () => {
 
 .admin-toolbar {
   display: flex;
+  flex-wrap: wrap;
   gap: 10px;
   align-items: center;
 }
 
 .agent-search {
-  flex: 1;
+  flex: 1 1 200px;
 }
 
 .status-filter {
@@ -2448,7 +2571,7 @@ onMounted(async () => {
   padding: 14px;
   border: 1px solid var(--border-color);
   border-radius: var(--radius-md);
-  background: #F8FAFC;
+  background: var(--surface-canvas);
 }
 
 .action-summary-row {
@@ -2474,7 +2597,7 @@ onMounted(async () => {
   padding: 14px;
   border-radius: var(--radius-md);
   border: 1px solid var(--border-color);
-  background: #FFFFFF;
+  background: var(--surface-base);
 }
 
 .action-parameter-header {
@@ -2500,7 +2623,7 @@ onMounted(async () => {
   gap: 6px;
   margin-bottom: 12px;
   font-size: 12px;
-  color: #92400E;
+  color: var(--caution);
 }
 
 .action-parameter-form {
@@ -2521,7 +2644,7 @@ onMounted(async () => {
 }
 
 .action-parameter-form :deep(.el-form-item.is-missing .el-form-item__label) {
-  color: #B45309;
+  color: var(--caution);
   font-weight: 700;
 }
 
@@ -2542,12 +2665,12 @@ onMounted(async () => {
   padding: 14px;
   border-radius: var(--radius-md);
   border: 1px solid var(--border-color);
-  background: #F8FAFC;
+  background: var(--surface-canvas);
 }
 
 .action-result-card.error {
-  border-color: #FECACA;
-  background: #FEF2F2;
+  border-color: var(--critical-line);
+  background: var(--critical-surface);
 }
 
 .action-result-title {
@@ -2629,9 +2752,90 @@ onMounted(async () => {
   }
 }
 
+/* The narrow panel has no room for a side column, so history becomes a rail above the chat. */
 @media (max-width: 560px) {
+  .ai-chat-page.embedded-mode {
+    flex-direction: column;
+  }
+
   .embedded-mode .chat-sidebar {
+    flex-direction: row;
+    align-items: center;
+    gap: 6px;
+    width: 100%;
+    min-width: 0;
+    height: auto;
+    padding: 6px 8px;
+    border-right: 0;
+    border-bottom: 1px solid var(--border-color);
+  }
+
+  .embedded-mode .sidebar-header {
+    flex-shrink: 0;
+    padding: 0;
+    background: transparent;
+    border-bottom: 0;
+  }
+
+  .embedded-mode .new-chat-btn {
+    width: auto;
+    height: 44px;
+    padding: 0 10px;
+  }
+
+  .embedded-mode .session-list {
+    display: flex;
+    gap: 6px;
+    min-width: 0;
+    padding: 0;
+    overflow-x: auto;
+    overflow-y: hidden;
+  }
+
+  .embedded-mode .session-list .load-status {
+    display: flex;
+    flex: 0 0 auto;
+    align-items: center;
+    gap: 6px;
+    margin-bottom: 0;
+    padding: 2px 8px;
+  }
+
+  .embedded-mode .session-list .load-status small {
     display: none;
+  }
+
+  .embedded-mode .session-item {
+    flex: 0 0 136px;
+    min-width: 0;
+    margin-bottom: 0;
+    padding: 2px 8px;
+    background: var(--bg-elevated);
+    border-color: var(--border-color);
+  }
+
+  .embedded-mode .session-item.active {
+    background: var(--primary-color-soft);
+    border-color: var(--primary-color-light);
+  }
+
+  .embedded-mode .session-title {
+    display: block;
+    min-height: 22px;
+    margin-bottom: 0;
+    white-space: nowrap;
+  }
+
+  .embedded-mode .session-list :deep(.el-empty) {
+    padding: 0;
+  }
+
+  .embedded-mode .session-list :deep(.el-empty__image) {
+    display: none;
+  }
+
+  .embedded-mode .session-list :deep(.el-empty__description) {
+    margin: 0;
   }
 }
 </style>

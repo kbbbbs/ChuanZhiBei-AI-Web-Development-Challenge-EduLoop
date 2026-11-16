@@ -1,8 +1,10 @@
 <template>
   <div class="teacher-kb-page">
-    <div class="page-header teacher-page-header">
-      <div><h2>知识库管理</h2><p>整理教学资料，明确共享范围，查看原文出处并进行问答与出题。</p></div>
-    </div>
+    <PageHeader
+      eyebrow="AI 备课"
+      title="知识库管理"
+      description="整理教学资料，明确共享范围，查看原文出处并进行问答与出题。"
+    />
     <NativeKnowledgeWorkspace manage @select="selectKb" @generate="openGenerateDialog" />
     <!-- Generate Questions from Knowledge Base Dialog -->
     <el-dialog v-model="genVisible" title="根据知识库出题" width="900px" :close-on-click-modal="false" destroy-on-close>
@@ -50,9 +52,9 @@
       </div>
 
       <!-- Step 2: Generating -->
-      <div v-else-if="genStep === 2" style="text-align:center;padding:60px 20px">
-        <el-icon class="is-loading" :size="48"><i class="el-icon-loading" /></el-icon>
-        <p style="margin-top:16px;color:#606266">正在基于知识库生成题目，请稍候...</p>
+      <div v-else-if="genStep === 2" class="gen-progress" role="status">
+        <el-icon class="is-loading" :size="40" aria-hidden="true"><Loading /></el-icon>
+        <p>正在基于知识库生成题目，请稍候...</p>
       </div>
 
       <!-- Step 3: Preview & Edit -->
@@ -74,10 +76,12 @@
           <el-table-column label="分值" width="70">
             <template #default="{ row }">{{ row.score }}</template>
           </el-table-column>
-          <el-table-column label="操作" width="160" fixed="right">
-            <template #default="{ $index }">
-              <el-button size="small" @click="openEditQuestion($index)">编辑</el-button>
-              <el-button size="small" type="danger" @click="generatedQuestions.splice($index,1)">删除</el-button>
+          <el-table-column label="操作" :width="narrow ? ROW_SHEET_COLUMN_WIDTH : 160" fixed="right">
+            <template #default="{ row, $index }">
+              <RowActions :label="row.content || `第 ${$index + 1} 题`">
+                <el-button size="small" @click="openEditQuestion($index)">编辑</el-button>
+                <el-button size="small" type="danger" @click="generatedQuestions.splice($index,1)">删除</el-button>
+              </RowActions>
             </template>
           </el-table-column>
         </el-table>
@@ -166,8 +170,11 @@
 import { ref, reactive, computed, onMounted, onBeforeUnmount } from 'vue'
 import { useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
-import { Delete, ArrowDown, ArrowUp } from '@element-plus/icons-vue'
+import { Delete, ArrowDown, ArrowUp, Loading } from '@element-plus/icons-vue'
 import NativeKnowledgeWorkspace from '@/components/knowledge/NativeKnowledgeWorkspace.vue'
+import PageHeader from '@/components/ui/PageHeader.vue'
+import RowActions from '@/components/ui/RowActions.vue'
+import { ROW_SHEET_COLUMN_WIDTH, useNarrowScreen } from '@/composables/useNarrowScreen'
 import KnowledgeGraphPreview from '@/components/knowledge/KnowledgeGraphPreview.vue'
 import AlgorithmBilingualGraph from '@/components/knowledge/AlgorithmBilingualGraph.vue'
 import * as kbApi from '@/api/knowledgeBase'
@@ -197,6 +204,7 @@ const historyCollapsed = ref(false)
 const chatCollapsed = ref(false)
 const filesCollapsed = ref(false)
 const router = useRouter()
+const narrow = useNarrowScreen()
 const files = ref([]); const filesLoading = ref(false)
 const uploadFile = ref(null); const uploading = ref(false)
 const graphRefreshKey = ref(0)
@@ -621,19 +629,20 @@ onBeforeUnmount(stopStatusPolling)
 .teacher-kb-page {
   display: flex;
   flex-direction: column;
-  gap: 16px;
-  min-height: calc(100vh - 120px);
+  width: min(100%, 1320px);
+  margin: 0 auto;
 }
 
-.teacher-page-header {
-  padding: 4px 4px 0;
+.gen-progress {
+  display: grid;
+  justify-items: center;
+  gap: var(--space-4);
+  padding: var(--space-12) var(--space-5);
+  color: var(--text-subtle);
 }
 
-.teacher-page-header p {
-  margin: 8px 0 0;
-  color: var(--text-secondary);
-  font-size: 14px;
-  line-height: 1.6;
+.gen-progress p {
+  margin: 0;
 }
 
 .teacher-kb-layout {
@@ -944,12 +953,6 @@ onBeforeUnmount(stopStatusPolling)
 }
 
 @media (max-width: 768px) {
-  .teacher-page-header {
-    flex-direction: column;
-    align-items: flex-start;
-    gap: 12px;
-  }
-
   .panel-title,
   .upload-bar {
     flex-direction: column;

@@ -450,10 +450,10 @@ onBeforeUnmount(() => {
   display: flex;
   flex-direction: column;
   overflow: hidden;
-  border: 1px solid rgba(148, 163, 184, .32);
-  border-radius: 20px;
-  background: #fff;
-  box-shadow: 0 28px 80px rgba(15, 23, 42, .24), 0 8px 24px rgba(37, 99, 235, .12);
+  border: 1px solid var(--line-default);
+  border-radius: var(--radius-xl);
+  background: var(--surface-base);
+  box-shadow: var(--shadow-3);
 }
 
 .floating-panel-header {
@@ -464,7 +464,7 @@ onBeforeUnmount(() => {
   justify-content: space-between;
   gap: 12px;
   color: #fff;
-  background: linear-gradient(135deg, #312e81, #2563eb 58%, #0891b2);
+  background: var(--accent-solid);
   cursor: grab;
   touch-action: none;
   user-select: none;
@@ -499,8 +499,8 @@ onBeforeUnmount(() => {
 }
 
 .floating-panel-title span {
-  color: rgba(255, 255, 255, .76);
-  font-size: 11px;
+  color: rgba(255, 255, 255, .86);
+  font-size: var(--text-xs);
 }
 
 .assistant-mark {
@@ -535,9 +535,9 @@ onBeforeUnmount(() => {
   border: 0;
   border-radius: 24px;
   color: #fff;
-  background: linear-gradient(135deg, #4338ca, #2563eb 62%, #0891b2);
-  box-shadow: 0 14px 30px rgba(37, 99, 235, .32);
-  font-weight: 700;
+  background: var(--accent-solid);
+  box-shadow: var(--shadow-3);
+  font-weight: 650;
   cursor: pointer;
   touch-action: none;
   user-select: none;
@@ -545,8 +545,8 @@ onBeforeUnmount(() => {
 }
 
 .agent-floating-launcher:hover {
-  transform: translateY(-2px);
-  box-shadow: 0 18px 36px rgba(37, 99, 235, .38);
+  background: var(--accent-solid-hover);
+  transform: translateY(-1px);
 }
 
 .agent-floating-launcher.is-dragging {
@@ -575,13 +575,13 @@ onBeforeUnmount(() => {
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  border: 1px solid #bfdbfe;
+  border: 1px solid var(--line-accent);
   border-radius: 18px;
-  color: #1d4ed8;
-  background: #fff;
-  box-shadow: 0 10px 28px rgba(15, 23, 42, .2);
-  font-size: 13px;
-  font-weight: 700;
+  color: var(--accent);
+  background: var(--surface-raised);
+  box-shadow: var(--shadow-3);
+  font-size: var(--text-sm);
+  font-weight: 650;
   cursor: pointer;
 }
 
