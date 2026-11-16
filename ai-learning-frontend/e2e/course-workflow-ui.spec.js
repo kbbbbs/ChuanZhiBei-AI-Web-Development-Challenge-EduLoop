@@ -62,13 +62,13 @@ test('create saves a draft and resumes its materials step after refresh', async 
   expect(calls.filter(call => call.path === '/courses' && call.method === 'POST')).toHaveLength(1)
 })
 
-test('course owner sees four workspace tabs and private material controls', async ({ page }) => {
+test('course owner sees graph alongside the existing workspace tabs and private material controls', async ({ page }) => {
   await fixture(page)
   await page.goto('/courses/41')
-  for (const name of ['课程内容', '课程资料', '智能问答', '检索与验证']) {
+  for (const name of ['课程内容', '课程资料', '智能问答', '检索与验证', '知识图谱']) {
     await expect(page.getByRole('tab', { name, exact: true })).toBeVisible()
   }
-  await expect(page.getByRole('tab')).toHaveCount(4)
+  await expect(page.getByRole('tab')).toHaveCount(5)
   await expect(page.getByRole('button', { name: '课程设置与发布' })).toHaveCount(0)
 })
 

@@ -9,6 +9,7 @@ const checked = async (promise) => {
   return result
 }
 export const listKnowledgeBases = (params = {}) => checked(request.get(`${BASE}/knowledge-bases`, { params }))
+export const getKnowledgeBase = id => checked(request.get(`${BASE}/knowledge-bases/${id}`))
 export const getCourseKnowledgeBase = courseId => checked(request.get(`${BASE}/courses/${courseId}/knowledge-base`))
 export const getCourseDocumentAccess = courseId => checked(request.get(`${BASE}/courses/${courseId}/document-access`))
 export const updateCourseDocumentAccess = (courseId, data) => checked(request.put(`${BASE}/courses/${courseId}/document-access`, data))

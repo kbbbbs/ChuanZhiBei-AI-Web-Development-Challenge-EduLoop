@@ -68,6 +68,7 @@
             <div class="search-toolbar"><el-input v-model="searchQuery" placeholder="输入关键词或问题，查看实际命中的原文" @keydown.enter="runSearch" /><el-button v-if="searching" @click="cancelSearch">停止检索</el-button><el-button type="primary" :loading="searching" :disabled="!searchQuery.trim() || searching" @click="runSearch">检索</el-button></div>
             <p v-if="searchModeLabel" class="muted" data-testid="retrieval-mode">{{ searchModeLabel }}<span v-if="searchEffectiveMode !== 'NONE'"> · 分数用于本次结果排序，不能作为事实可信度。</span></p>
             <el-alert v-if="searchWarningText" :title="searchWarningText" type="warning" :closable="false" show-icon />
+            <GraphEvidencePaths :course-id="courseId" :paths="searchGraphPaths" />
             <details v-if="searchIndexVersions.length" class="retrieval-snapshots"><summary>本次检索来源版本</summary><ul><li v-for="snapshot in searchIndexVersions" :key="`${snapshot.documentId}:${snapshot.indexVersion}`">{{ snapshotTitle(snapshot) }} · {{ sourceVersionLabel(snapshot) || '来源版本未提供' }}<code v-if="snapshot.indexVersion">{{ snapshot.indexVersion }}</code></li></ul></details>
             <el-alert v-if="searchError" :title="searchError" type="error" :closable="false" show-icon />
             <p v-if="searchCancelled" class="muted">已停止检索，本次未完成。</p>
@@ -113,6 +114,7 @@ import AssistantConversation from '@/components/assistant/AssistantConversation.
 import { renderMarkdown } from '@/utils/markdown'
 import { actualRetrievalMode, retrievalModeLabel, retrievalWarning, sourceVersionLabel } from '@/utils/retrievalStatus'
 import RagCitations from './RagCitations.vue'
+import GraphEvidencePaths from './GraphEvidencePaths.vue'
 import RagAnswerStatus from './RagAnswerStatus.vue'
 import DocumentProcessingStatus from './DocumentProcessingStatus.vue'
 import DocumentPageReview from './DocumentPageReview.vue'
@@ -137,6 +139,7 @@ const previewVisible = ref(false), previewLoading = ref(false), previewError = r
 const searchQuery = ref(''), searchMode = ref(''), searching = ref(false), searched = ref(false), searchWarning = ref(''), searchError = ref(''), hits = ref([])
 const searchCancelled = ref(false)
 const searchActualMode = ref(''), searchDegradedReason = ref(null), searchIndexVersions = ref([])
+const searchGraphPaths = ref([])
 const searchEffectiveMode = computed(() => actualRetrievalMode(searchActualMode.value, searchMode.value))
 const searchModeLabel = computed(() => retrievalModeLabel(searchActualMode.value, searchMode.value))
 const searchWarningText = computed(() => retrievalWarning(searchDegradedReason.value, searchWarning.value))
@@ -148,7 +151,7 @@ const failure = (e, fallback) => e?.response?.data?.msg || e?.message || fallbac
 function cancelSearch() {
   if (!searchController) return
   searchController.abort()
-  searched.value = false; searchCancelled.value = true
+  searched.value = false; searchCancelled.value = true; searchGraphPaths.value = []
 }
 onBeforeUnmount(() => { clearTimeout(pollTimer); cancelSearch(); documentVersion++; libraryVersion++; previewVersion++ })
 onMounted(loadLibraries)
@@ -171,7 +174,7 @@ async function loadLibraries(preferredId) {
 }
 async function chooseLibrary(kb) {
   clearTimeout(pollTimer); cancelSearch(); documentVersion++; previewVersion++; previewVisible.value = false; pageReviewVisible.value = false; reviewFile.value = null; documentJobs.value = {}; jobErrors.value = {}; processingBusy.value = {}
-  selected.value = kb; documents.value = []; hits.value = []; searched.value = false; searchCancelled.value = false; searchMode.value = ''; searchError.value = ''; searchWarning.value = ''; searchActualMode.value = ''; searchDegradedReason.value = null; searchIndexVersions.value = []
+  selected.value = kb; documents.value = []; hits.value = []; searchGraphPaths.value = []; searched.value = false; searchCancelled.value = false; searchMode.value = ''; searchError.value = ''; searchWarning.value = ''; searchActualMode.value = ''; searchDegradedReason.value = null; searchIndexVersions.value = []
   documentPage.value = 1
   emit('select', kb)
   if (kb) await loadDocuments()
@@ -318,7 +321,7 @@ async function download(doc) {
 async function runSearch() {
   if (!selected.value || !searchQuery.value.trim() || searching.value) return
   const kbId = selected.value.id, controller = new AbortController(); searchController = controller
-  searching.value = true; searched.value = false; searchCancelled.value = false; searchError.value = ''; searchWarning.value = ''; hits.value = []; searchMode.value = ''; searchActualMode.value = ''; searchDegradedReason.value = null; searchIndexVersions.value = []
+  searching.value = true; searched.value = false; searchCancelled.value = false; searchError.value = ''; searchWarning.value = ''; hits.value = []; searchGraphPaths.value = []; searchMode.value = ''; searchActualMode.value = ''; searchDegradedReason.value = null; searchIndexVersions.value = []
   try {
     const data = rag.unwrapRag(await rag.search({courseId:props.courseId,knowledgeBaseIds:props.courseId ? [] : [kbId],query:searchQuery.value.trim(),topK:8},{signal:controller.signal}))
     if (selected.value?.id === kbId && !controller.signal.aborted) {
@@ -326,6 +329,7 @@ async function runSearch() {
       hits.value = Array.isArray(data.hits) ? data.hits : []; searchMode.value = data.mode; searchWarning.value = data.warning || ''
       searchActualMode.value = data.actualMode || ''; searchDegradedReason.value = data.degradedReason || null
       searchIndexVersions.value = Array.isArray(data.indexVersions) ? data.indexVersions : []
+      searchGraphPaths.value = Array.isArray(data.graphPaths) ? data.graphPaths : []
     }
   } catch (e) { if (!controller.signal.aborted) searchError.value = failure(e,'检索失败，请重试') }
   finally { if (searchController === controller) { searching.value = false; searchController = null } }

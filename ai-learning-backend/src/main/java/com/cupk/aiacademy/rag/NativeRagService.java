@@ -4,6 +4,8 @@ import com.cupk.aiacademy.common.Result;
 import com.cupk.aiacademy.common.UserContext;
 import com.cupk.aiacademy.rag.repository.RagIndexVersionRepository;
 import com.cupk.aiacademy.rag.ingestion.RagIngestionService;
+import com.cupk.aiacademy.rag.graph.CourseKnowledgeGraphService;
+import com.cupk.aiacademy.rag.graph.GraphRagEnricher;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import jakarta.annotation.PostConstruct;
 import org.springframework.beans.factory.annotation.Value;
@@ -47,7 +49,9 @@ public class NativeRagService {
     private RagIngestionService ingestion;
     private RagRetrievalService retrieval;
     private CourseKnowledgeService courseKnowledge;
+    private CourseKnowledgeGraphService courseGraphs;
     @Autowired void configureCourseKnowledge(CourseKnowledgeService service) { this.courseKnowledge = service; }
+    @Autowired void configureCourseGraphs(CourseKnowledgeGraphService service) { this.courseGraphs = service; }
     @Autowired void configureRetrieval(RagRetrievalService retrieval){this.retrieval=retrieval;}
     private final com.cupk.aiacademy.rag.visual.RagVisualService visuals;
 
@@ -540,18 +544,59 @@ public class NativeRagService {
     /** Course members search only documents granted to that course, at the granted version, without seeing the owner's library. */
     public Result searchForCourse(Integer courseId, String query, Integer userId, int limit) {
         if (courseKnowledge != null && courseKnowledge.isCourseManager(courseId, userId))
-            return searchForOwner(List.of(courseKnowledge.baseId(courseId)), query, userId, limit);
+            return searchOwnedCourse(courseId,query,userId,limit);
         return result(() -> {
             Runnable allowed=()->authorization.requireCourseRead(authorization.actorForUser(userId),courseId);
             allowed.run();
             if (query == null || query.isBlank() || query.length() > 2000) throw invalid("检索问题不能为空且不能超过 2000 字");
             var before=courseSnapshot(courseId);
             List<Map<String,Object>> rows=jdbc.queryForList(SEARCH_SELECT+COURSE_GRANT_JOIN+" WHERE "+SEARCH_READY+" ORDER BY c.id LIMIT "+(MAX_SEARCH_CHUNKS+1),courseId);
-            return rank(query,limit,rows,()->{
+            Runnable stillAuthorized=()->{
                 allowed.run();
                 if(!before.equals(courseSnapshot(courseId)))throw new RagAccessException("409","资料索引已改变，请重新检索");
-            },null);
+            };
+            var baseline=rank(query,limit,rows,stillAuthorized,null);
+            return enrichCourse(courseId,query,limit,rows,baseline,stillAuthorized,null);
         });
+    }
+
+    private Result searchOwnedCourse(Integer courseId,String query,Integer userId,int limit) {
+        return result(() -> {
+            List<String> ids=List.of(courseKnowledge.baseId(courseId));
+            requireReadableBaseIdsForOwner(ids,userId);
+            if(query==null || query.isBlank() || query.length()>2000)
+                throw invalid("检索问题不能为空且不能超过 2000 字");
+            var before=activeSnapshot(ids);
+            Runnable stillAuthorized=()->{
+                var actor = authorization.actorForUser(userId);
+                if (!"teacher".equals(actor.roleCode()) || !courseKnowledge.isCourseManager(courseId,userId))
+                    throw new RagAccessException("403", "无权管理该课程资料");
+                requireReadableBaseIdsForOwner(ids,userId);
+                if(!before.equals(activeSnapshot(ids)))throw new RagAccessException("409","资料索引已改变，请重新检索");
+            };
+            List<Map<String,Object>> rows=jdbc.queryForList(SEARCH_SELECT+" WHERE "+SEARCH_READY
+                    +" AND c.kb_id=? ORDER BY c.id LIMIT "+(MAX_SEARCH_CHUNKS+1),ids.getFirst());
+            var baseline=rank(query,limit,rows,stillAuthorized,userId);
+            return enrichCourse(courseId,query,limit,rows,baseline,stillAuthorized,userId);
+        });
+    }
+
+    private RagSearchResponse enrichCourse(Integer courseId,String query,int limit,List<Map<String,Object>> rows,
+            RagSearchResponse baseline,Runnable stillAuthorized,Integer visualActor) {
+        if(courseGraphs==null)return baseline;
+        var graph=courseGraphs.read(courseId);
+        var candidates=rows.stream().map(row->hit(row,0)).toList();
+        var enriched=GraphRagEnricher.enrich(courseId,query,graph,baseline,candidates,limit);
+        if(enriched!=baseline && visualActor!=null) {
+            var withImages=enriched.hits().stream().map(source->withVisuals(source,visualActor)).toList();
+            var paths=enriched.graphPaths().stream().map(path->path.retainCitations(withImages))
+                    .filter(java.util.Objects::nonNull).toList();
+            enriched=new RagSearchResponse(withImages,enriched.mode(),enriched.warning(),enriched.actualMode(),
+                    enriched.degradedReason(),enriched.indexVersions(),paths);
+        }
+        // Graph loading and image hydration may perform I/O after the baseline ranker's last check.
+        stillAuthorized.run();
+        return enriched;
     }
 
     /** Granted course materials, for showing what a lesson conversation draws on. */
@@ -748,6 +793,7 @@ public class NativeRagService {
     private Result result(Supplier<?> operation) {
         try { return Result.success(operation.get()); }
         catch (RagAccessException e) { return Result.error(e.code(), e.getMessage()); }
+        catch (com.cupk.aiacademy.common.ForbiddenException e) { return Result.error("403",e.getMessage()); }
         catch (Exception e) { return Result.error("500", "本地知识库操作失败，请检查存储及数据库状态"); }
     }
 }

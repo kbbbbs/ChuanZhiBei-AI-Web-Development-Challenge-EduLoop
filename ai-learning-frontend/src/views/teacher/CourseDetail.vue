@@ -54,14 +54,16 @@
 
     <CourseSetup v-if="canManageMaterials && setupStep" :key="courseId" :course-id="courseId" @updated="loadCourse" />
     <template v-else>
-      <el-tabs v-if="canManageCourse" v-model="workspaceTab" class="course-workspace-tabs">
+      <el-tabs v-if="canManageCourse || canViewGraph" v-model="workspaceTab" class="course-workspace-tabs">
         <el-tab-pane label="课程内容" name="content" />
         <el-tab-pane v-if="canManageMaterials" label="课程资料" name="materials" />
         <el-tab-pane v-if="canManageMaterials" label="智能问答" name="chat" />
         <el-tab-pane v-if="canManageMaterials" label="检索与验证" name="search" />
+        <el-tab-pane v-if="canViewGraph" label="知识图谱" name="graph" />
       </el-tabs>
+      <CourseKnowledgeGraph v-if="canViewGraph && workspaceTab === 'graph'" :key="courseId" :course-id="courseId" />
       <TeacherKnowledgeBase v-if="canManageMaterials && ['materials', 'chat', 'search'].includes(workspaceTab)" :key="`${courseId}:${workspaceTab}`" :course-id="courseId" :workspace-tab="workspaceTab === 'materials' ? 'documents' : workspaceTab" embedded />
-    <section v-show="!canManageCourse || workspaceTab === 'content'" class="content-panel" aria-labelledby="chapter-heading">
+    <section v-show="workspaceTab === 'content'" class="content-panel" aria-labelledby="chapter-heading">
       <div class="section-head">
         <div>
           <h2 id="chapter-heading">章节与课时</h2>
@@ -314,6 +316,7 @@ import ErrorNotice from '@/components/ui/ErrorNotice.vue'
 import PageHeader from '@/components/ui/PageHeader.vue'
 import CourseSetup from '@/components/course/CourseSetup.vue'
 import TeacherKnowledgeBase from './TeacherKnowledgeBase.vue'
+import CourseKnowledgeGraph from '@/components/knowledge/CourseKnowledgeGraph.vue'
 import { requireSuccess } from '@/utils/apiHelpers'
 import { getCourseById } from '@/utils/course'
 import {
@@ -333,6 +336,7 @@ const { confirmDelete } = useConfirm()
 const canManageCourse = computed(() => course.value.id && userStore.roleCode === 'teacher' && Number(course.value.teacherId) === Number(userStore.userId))
 const canManageMaterials = canManageCourse
 const isStudent = computed(() => userStore.roleCode === 'student')
+const canViewGraph = computed(() => Boolean(canManageCourse.value || isStudent.value && course.value.id))
 
 const loading = ref(false)
 const contentFailed = ref(false)
@@ -344,9 +348,9 @@ const videoResourcesLoading = ref(false)
 const course = ref({})
 watch(() => [courseId.value, course.value.title], () => { Object.assign(assistantPageContext, { courseId: courseId.value, lessonId: null, courseTitle: course.value.title || '', lessonTitle: '' }) }, { immediate: true })
 onUnmounted(() => { Object.assign(assistantPageContext, { courseId: null, lessonId: null, courseTitle: '', lessonTitle: '' }) })
-const validWorkspaceTabs = ['content', 'materials', 'chat', 'search']
+const validWorkspaceTabs = ['content', 'materials', 'chat', 'search', 'graph']
 const workspaceTab = computed({
-  get: () => validWorkspaceTabs.includes(route.query.tab) && (canManageMaterials.value || route.query.tab === 'content') ? route.query.tab : 'content',
+  get: () => validWorkspaceTabs.includes(route.query.tab) && (canManageMaterials.value || route.query.tab === 'content' || route.query.tab === 'graph' && canViewGraph.value) ? route.query.tab : 'content',
   set: tab => router.replace({ path: route.path, query: { ...route.query, tab } }),
 })
 const setupStep = computed(() => {

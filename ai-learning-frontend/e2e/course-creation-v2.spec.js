@@ -103,10 +103,10 @@ test('import and manual paths both require explicit completion', async ({ page }
   await expect(page).toHaveURL(/\/courses$/)
 })
 
-test('completed course has four tabs and basic edit returns to its list without publishing', async ({ page }) => {
+test('completed course has five tabs and basic edit returns to its list without publishing', async ({ page }) => {
   const calls = await setup(page, { stage: 'COMPLETED' })
   await page.goto('/courses/41')
-  await expect(page.getByRole('tab')).toHaveCount(4)
+  await expect(page.getByRole('tab')).toHaveCount(5)
   await expect(page.getByRole('tab', { name: '智能备课', exact: true })).toHaveCount(0)
   await expect(page.getByRole('tab', { name: '课程设置', exact: true })).toHaveCount(0)
   await page.goto('/courses/create?id=41&returnTo=%2Fcourses%3Fpage%3D2')

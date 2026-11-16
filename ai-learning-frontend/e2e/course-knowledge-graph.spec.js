@@ -1,0 +1,521 @@
+import { test, expect } from '@playwright/test'
+
+const course = {
+  id: 41,
+  title: '人工智能基础',
+  categoryId: 1,
+  teacherId: 7,
+  status: 1,
+  setupStage: 'COMPLETED',
+}
+const citation = {
+  chunkId: 'graph-chunk',
+  documentId: 'graph-document',
+  kbId: 'course-base',
+  title: '人工智能教材',
+  content: '监督学习使用带标签的数据。',
+  page: 3,
+  ordinal: 1,
+  citation: '[1]',
+  documentVersion: 1,
+}
+const readyGraph = {
+  courseId: 41,
+  title: course.title,
+  status: 'READY',
+  canManage: true,
+  nodes: [
+    {
+      id: 'n1',
+      label: '监督学习',
+      description: '从带标签的数据中学习。',
+      citations: [citation],
+    },
+    {
+      id: 'n2',
+      label: '训练数据',
+      description: '用于训练模型的数据。',
+      citations: [citation],
+    },
+  ],
+  relations: [
+    {
+      id: 'r1',
+      source: 'n1',
+      target: 'n2',
+      label: '使用',
+      citations: [citation],
+    },
+  ],
+  generatedAt: '2026-11-17T01:00:00Z',
+  sourceSummary: {
+    includedDocuments: 1,
+    availableDocuments: 2,
+    includedChunks: 24,
+    availableChunks: 50,
+    truncated: true,
+    processingDocuments: 1,
+  },
+}
+
+async function fixture(
+  page,
+  {
+    role = 'teacher',
+    empty = false,
+    running = false,
+    failed = false,
+    denied = false,
+    graphEvidence = false,
+    large = false,
+  } = {},
+) {
+  await page.addInitScript((role) => {
+    for (const [key, value] of Object.entries({
+      token: 'graph-fixture',
+      userId: '7',
+      roleCode: role,
+      username: '图谱验证',
+    }))
+      localStorage.setItem(key, value)
+  }, role)
+  const calls = []
+  let generated = running,
+    reads = 0,
+    failure = failed
+  await page.route('**/backend/**', async (route) => {
+    const req = route.request(),
+      path = new URL(req.url()).pathname.replace(/^\/backend/, ''),
+      body = req.postData() ? req.postDataJSON() : null
+    calls.push({ path, method: req.method(), body })
+    const ok = (data) => route.fulfill({ json: { code: '200', data } })
+    if (path === '/courses')
+      return ok({
+        records: [course, { ...course, id: 42, title: '机器学习' }],
+        total: 2,
+      })
+    if (path === '/categories') return ok([{ id: 1, name: '计算机' }])
+    if (path === '/courses/41' || path === '/courses/41/setup')
+      return ok(course)
+    if (path === '/courses/41/chapters') return ok([])
+    if (path === '/courses/42' || path === '/courses/42/setup')
+      return ok({ ...course, id: 42, title: '机器学习' })
+    if (path === '/courses/42/chapters') return ok([])
+    if (path === '/api/courses/42/knowledge-graph')
+      return ok({
+        ...readyGraph,
+        courseId: 42,
+        title: '机器学习',
+        nodes: [{ id: 'other', label: '概率分布', citations: [] }],
+        relations: [],
+      })
+    if (path === '/api/courses/41/knowledge-graph') {
+      if (denied)
+        return route.fulfill({
+          status: 403,
+          json: { code: '403', msg: '没有课程图谱访问资格' },
+        })
+      if (failure) {
+        failure = false
+        return route.fulfill({
+          status: 400,
+          json: { code: '400', msg: '图谱暂时无法读取' },
+        })
+      }
+      if (generated && ++reads < 3)
+        return ok({
+          ...readyGraph,
+          nodes: [],
+          relations: [],
+          status: 'GENERATING',
+          job: {
+            id: 'job-1',
+            status: 'RUNNING',
+            currentChunk: 1,
+            totalChunks: 24,
+          },
+        })
+      return ok({
+        ...readyGraph,
+        canManage: role === 'teacher',
+        ...(large
+          ? {
+              nodes: Array.from({ length: 360 }, (_, index) => ({
+                id: `concept-${index}`,
+                label: `课程概念${index}`,
+                description: `第${index}个概念说明`,
+                citations: [],
+              })),
+              relations: [],
+            }
+          : {}),
+        ...(empty && !generated
+          ? { status: 'EMPTY', nodes: [], relations: [] }
+          : {}),
+      })
+    }
+    if (path === '/api/courses/41/knowledge-graph/generate') {
+      generated = true
+      reads = 0
+      return ok({ id: 'job-1', status: 'RUNNING' })
+    }
+    if (path.endsWith('/jobs/job-1/cancel')) {
+      generated = false
+      return ok({ status: 'CANCELLED' })
+    }
+    if (path === '/api/rag/knowledge-bases/old-base')
+      return ok({ id: 'old-base', course_id: 41 })
+    if (path === '/api/assistant/sessions')
+      return ok([{ id: 51, title: '课程问答', courseId: 41 }])
+    const graphPaths = graphEvidence
+      ? [
+          {
+            nodes: [
+              { id: 'n1', label: '监督学习' },
+              { id: 'n2', label: '训练数据' },
+            ],
+            relations: [{ source: 'n1', target: 'n2', label: '使用' }],
+            citations: [citation],
+          },
+        ]
+      : []
+    if (path === '/api/assistant/sessions/51/messages')
+      return ok([
+        {
+          id: 52,
+          role: 'assistant',
+          content: '监督学习使用训练数据。',
+          graphPaths,
+          citations: [],
+        },
+      ])
+    if (path === '/api/rag/courses/41/knowledge-base')
+      return ok({ id: 'course-base', name: course.title, owner_id: 7 })
+    if (path === '/api/rag/search')
+      return ok({ hits: [citation], mode: 'bm25', graphPaths })
+    if (
+      path === '/api/rag/chunks/graph-chunk' ||
+      path === '/api/rag/courses/41/chunks/graph-chunk'
+    )
+      return ok(citation)
+    return ok([])
+  })
+  return calls
+}
+
+test('course management opens the current courses graph and detail has its graph tab', async ({
+  page,
+}) => {
+  const calls = await fixture(page)
+  await page.goto('/courses')
+  await page
+    .getByRole('row')
+    .filter({ hasText: course.title })
+    .getByRole('button', { name: '知识图谱', exact: true })
+    .click()
+  await expect(page).toHaveURL(/courses\/41\?tab=graph/)
+  await expect(
+    page.getByRole('tab', { name: '知识图谱', exact: true }),
+  ).toBeVisible()
+  await expect(
+    page.locator('.vue-flow__node').filter({ hasText: '监督学习' }),
+  ).toBeVisible()
+  expect(
+    calls.some((call) => call.path === '/api/courses/41/knowledge-graph'),
+  ).toBeTruthy()
+  expect(
+    calls.some((call) => call.path === '/api/rag/knowledge-bases'),
+  ).toBeFalsy()
+})
+
+test('teacher generates course graph and refreshing resumes the job', async ({
+  page,
+}) => {
+  const calls = await fixture(page, { empty: true })
+  await page.goto('/courses/41?tab=graph')
+  await page.getByRole('button', { name: '生成知识图谱', exact: true }).click()
+  await expect(page.getByRole('status')).toContainText('1/24')
+  await page.reload()
+  await expect(
+    page.locator('.vue-flow__node').filter({ hasText: '监督学习' }),
+  ).toBeVisible()
+  expect(
+    calls.filter(
+      (call) => call.method === 'POST' && call.path.endsWith('/generate'),
+    ),
+  ).toHaveLength(1)
+  expect(
+    calls.find((call) => call.path.endsWith('/generate')).body.requestId,
+  ).toBeTruthy()
+})
+
+test('node details show authorized sources and start a course assistant question', async ({
+  page,
+}) => {
+  await fixture(page)
+  await page.goto('/courses/41?tab=graph')
+  await page.locator('.vue-flow__node').filter({ hasText: '监督学习' }).click()
+  await expect(
+    page.getByText('从带标签的数据中学习。', { exact: true }),
+  ).toBeVisible()
+  await expect(page.getByText(/已覆盖片段 24\/50/)).toBeVisible()
+  await expect(
+    page.getByRole('button', { name: /人工智能教材/ }).first(),
+  ).toBeVisible()
+  await page.screenshot({
+    path: test.info().outputPath('course-graph-desktop.png'),
+    fullPage: true,
+  })
+  await page
+    .getByRole('button', { name: '围绕此知识点提问', exact: true })
+    .click()
+  await expect(page).toHaveURL(/knowledge-base\?courseId=41/)
+  await expect(
+    page.getByPlaceholder('输入问题，Ctrl + Enter 发送'),
+  ).toHaveValue(/监督学习/)
+})
+
+test('student sees course graph without generation or private library controls', async ({
+  page,
+}) => {
+  const calls = await fixture(page, { role: 'student' })
+  await page.goto('/courses/41?tab=graph')
+  await expect(
+    page.locator('.vue-flow__node').filter({ hasText: '监督学习' }),
+  ).toBeVisible()
+  await expect(
+    page.getByRole('button', { name: /生成知识图谱|更新知识图谱/ }),
+  ).toHaveCount(0)
+  expect(
+    calls.some((call) => call.path === '/api/rag/knowledge-bases'),
+  ).toBeFalsy()
+})
+
+test('graph errors have a retry', async ({ page }) => {
+  await fixture(page, { failed: true })
+  await page.goto('/courses/41?tab=graph')
+  await expect(
+    page.getByText('图谱暂时无法读取', { exact: true }),
+  ).toBeVisible()
+  await page.getByRole('button', { name: '重新加载', exact: true }).click()
+  await expect(
+    page.locator('.vue-flow__node').filter({ hasText: '监督学习' }),
+  ).toBeVisible()
+})
+
+test('denied course graph reveals no cached nodes', async ({ page }) => {
+  await fixture(page, { role: 'student', denied: true })
+  await page.goto('/courses/41?tab=graph')
+  await expect(
+    page.getByText('没有课程图谱访问资格', { exact: true }),
+  ).toBeVisible()
+  await expect(page.locator('.vue-flow__node')).toHaveCount(0)
+})
+
+test('legacy graph link resolves the owning course', async ({ page }) => {
+  await fixture(page)
+  await page.goto('/knowledge-graph?kbId=old-base')
+  await expect(page).toHaveURL(/courses\/41\?tab=graph/)
+  await expect(
+    page.getByRole('tab', { name: '知识图谱', exact: true }),
+  ).toBeVisible()
+})
+
+test('graph search and narrow layout remain usable and examples stay explicit', async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 390, height: 844 })
+  await fixture(page)
+  await page.goto('/courses/41?tab=graph')
+  await page
+    .getByRole('textbox', { name: '搜索知识点', exact: true })
+    .fill('监督')
+  await expect(
+    page.getByRole('button', { name: /监督学习/ }).first(),
+  ).toBeVisible()
+  expect(
+    await page.evaluate(
+      () => document.documentElement.scrollWidth <= window.innerWidth,
+    ),
+  ).toBeTruthy()
+  await page.screenshot({
+    path: test.info().outputPath('course-graph-mobile.png'),
+    fullPage: true,
+  })
+  await page.getByRole('button', { name: '算法双语示例', exact: true }).click()
+  await expect(
+    page.getByRole('dialog').getByText('算法双语概念示例', { exact: true }),
+  ).toBeVisible()
+  await page.screenshot({
+    path: test.info().outputPath('course-graph-example-mobile.png'),
+    fullPage: true,
+  })
+})
+
+test('assistant displays the graph path actually used by the answer', async ({
+  page,
+}) => {
+  await fixture(page, { graphEvidence: true })
+  await page.goto('/knowledge-base?courseId=41&sessionId=51')
+  const paths = page.getByTestId('graph-evidence-paths')
+  await paths.getByText('图谱关联依据', { exact: true }).click()
+  await expect(paths).toContainText('监督学习')
+  await expect(paths).toContainText('使用')
+  await expect(paths).toContainText('训练数据')
+})
+
+test('ordinary answers do not claim to use graph relationships', async ({
+  page,
+}) => {
+  await fixture(page)
+  await page.goto('/knowledge-base?courseId=41&sessionId=51')
+  await expect(
+    page.getByText('监督学习使用训练数据。', { exact: true }),
+  ).toBeVisible()
+  await expect(page.getByTestId('graph-evidence-paths')).toHaveCount(0)
+})
+
+test('search and verification displays actual graph retrieval paths', async ({
+  page,
+}) => {
+  await fixture(page, { graphEvidence: true })
+  await page.goto('/courses/41?tab=search')
+  await page
+    .getByPlaceholder('输入关键词或问题，查看实际命中的原文')
+    .fill('监督学习')
+  await page.getByRole('button', { name: '检索', exact: true }).click()
+  const paths = page
+    .locator('.native-kb-workspace #pane-search')
+    .getByTestId('graph-evidence-paths')
+  await paths.getByText('图谱关联依据', { exact: true }).click()
+  await expect(paths).toContainText('训练数据')
+})
+
+test('administrator course management keeps teaching graphs private', async ({
+  page,
+}) => {
+  await fixture(page, { role: 'admin' })
+  await page.goto('/courses')
+  await expect(page.getByText(course.title, { exact: true })).toBeVisible()
+  await expect(
+    page.getByRole('button', { name: '知识图谱', exact: true }),
+  ).toHaveCount(0)
+  await page.goto('/courses/41?tab=graph')
+  await expect(page).toHaveURL(/\/courses$/)
+})
+
+test('late generation response after changing course does not restart the previous graph poll', async ({
+  page,
+}) => {
+  const calls = await fixture(page, { empty: true })
+  let release, started
+  const gate = new Promise((resolve) => {
+    release = resolve
+  })
+  const dispatch = new Promise((resolve) => {
+    started = resolve
+  })
+  await page.route(
+    '**/api/courses/41/knowledge-graph/generate',
+    async (route) => {
+      started()
+      await gate
+      await route.fulfill({
+        json: { code: '200', data: { id: 'late-job', status: 'RUNNING' } },
+      })
+    },
+  )
+  await page.goto('/courses/41?tab=graph')
+  const response = page.waitForResponse((value) =>
+    value.url().endsWith('/api/courses/41/knowledge-graph/generate'),
+  )
+  await page.getByRole('button', { name: '生成知识图谱', exact: true }).click()
+  await dispatch
+  await page
+    .getByLabel('页面导航')
+    .getByRole('link', { name: '课程管理', exact: true })
+    .click()
+  await page
+    .getByRole('row')
+    .filter({ hasText: '机器学习' })
+    .getByRole('button', { name: '知识图谱', exact: true })
+    .click()
+  await expect(
+    page.locator('.vue-flow__node').filter({ hasText: '概率分布' }),
+  ).toBeVisible()
+  const previousReads = calls.filter(
+    (call) => call.path === '/api/courses/41/knowledge-graph',
+  ).length
+  release()
+  await response
+  await page.evaluate(() => new Promise(requestAnimationFrame))
+  expect(
+    calls.filter((call) => call.path === '/api/courses/41/knowledge-graph'),
+  ).toHaveLength(previousReads)
+  await expect(page.getByRole('status')).toHaveCount(0)
+})
+
+test('large course graphs keep a bounded layout and focus searched concepts', async ({
+  page,
+}) => {
+  await fixture(page, { large: true })
+  await page.goto('/courses/41?tab=graph')
+  await expect(page.locator('.vue-flow__node')).toHaveCount(360)
+  const maximumPosition = await page
+    .locator('.vue-flow__node')
+    .evaluateAll((nodes) =>
+      Math.max(
+        ...nodes.map((node) => {
+          const match = node.style.transform.match(
+            /translate\(([-.\d]+)px,\s*([-.\d]+)px\)/,
+          )
+          return match ? Math.max(Number(match[1]), Number(match[2])) : 0
+        }),
+      ),
+    )
+  expect(maximumPosition).toBeLessThan(6000)
+  await page
+    .getByRole('textbox', { name: '搜索知识点', exact: true })
+    .fill('课程概念359')
+  await page.getByRole('button', { name: '课程概念359', exact: true }).click()
+  await expect(
+    page.getByRole('heading', { name: '课程概念359', exact: true }),
+  ).toBeVisible()
+  await expect
+    .poll(async () => {
+      const node = await page
+        .locator('.vue-flow__node')
+        .filter({ hasText: '课程概念359' })
+        .boundingBox()
+      const canvas = await page.getByLabel('知识点关系画布').boundingBox()
+      return Boolean(
+        node &&
+        canvas &&
+        node.x >= canvas.x &&
+        node.y >= canvas.y &&
+        node.x + node.width <= canvas.x + canvas.width &&
+        node.y + node.height <= canvas.y + canvas.height,
+      )
+    })
+    .toBeTruthy()
+})
+
+test('graph generation works when the deployment does not provide randomUUID', async ({
+  page,
+}) => {
+  await page.addInitScript(() =>
+    Object.defineProperty(globalThis.crypto, 'randomUUID', {
+      value: undefined,
+    }),
+  )
+  const calls = await fixture(page, { empty: true })
+  await page.goto('/courses/41?tab=graph')
+  await page.getByRole('button', { name: '生成知识图谱', exact: true }).click()
+  await expect
+    .poll(
+      () =>
+        calls.filter((call) => call.path.endsWith('/knowledge-graph/generate'))
+          .length,
+    )
+    .toBe(1)
+})

@@ -77,6 +77,7 @@
           :course-id="scope.courseId"
           :citations="message.citations"
         />
+        <GraphEvidencePaths :course-id="scope.courseId" :paths="message.graphPaths || []" />
         <p v-if="message.warning" class="message-warning">
           {{ message.warning }}
         </p>
@@ -235,6 +236,7 @@ import {
 import { confirmAgentAction } from '@/api/agent'
 import { renameAssistantSession } from '@/api/assistant'
 import RagCitations from '@/components/knowledge/RagCitations.vue'
+import GraphEvidencePaths from '@/components/knowledge/GraphEvidencePaths.vue'
 import { renderMarkdown } from '@/utils/markdown'
 
 const props = defineProps({

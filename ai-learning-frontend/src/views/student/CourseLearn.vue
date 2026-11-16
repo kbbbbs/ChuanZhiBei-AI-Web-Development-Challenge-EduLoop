@@ -72,6 +72,7 @@
                 <h1>{{ currentLesson.title }}</h1>
                 <div class="lesson-header-actions">
                   <el-button size="small" @click="openLearningMap">查看学习地图</el-button>
+                  <el-button size="small" @click="router.push({ path: `/courses/${courseId}`, query: { tab: 'graph' } })">知识图谱</el-button>
                   <el-button v-if="!isLessonCompleted(currentLesson.id)" type="primary" size="small" @click="markComplete">
                     标记完成
                   </el-button>
