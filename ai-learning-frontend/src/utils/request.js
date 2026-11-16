@@ -92,7 +92,7 @@ request.interceptors.response.use(response => {
     localStorage.removeItem('username')
     localStorage.removeItem('nickname')
     localStorage.removeItem('roleCode')
-    window.location.href = '/login'
+    window.location.href = `${import.meta.env.BASE_URL}login`
   } else if (status === 403) {
     if (!silent) ElMessage.error('无权限访问该资源')
   } else if (status >= 500) {
