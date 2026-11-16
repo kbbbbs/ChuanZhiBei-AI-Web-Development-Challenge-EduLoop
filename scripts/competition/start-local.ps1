@@ -64,7 +64,7 @@ try {
         & mvn '-DskipTests' package
         if ($LASTEXITCODE -ne 0) { throw 'Backend build failed.' }
     }
-    $jar = Join-Path $backendRoot 'target/Final_exam_question_bank-0.0.1-SNAPSHOT.jar'
+    $jar = Join-Path $backendRoot 'target/ai-learning-backend-0.0.1-SNAPSHOT.jar'
     if (-not (Test-Path -LiteralPath $jar)) { throw 'Build the backend first.' }
     $arguments = @('-jar', $jar)
     if ($InstallationCode) { $arguments += '--installation-code' }

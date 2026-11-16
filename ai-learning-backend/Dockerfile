@@ -23,7 +23,7 @@ RUN groupadd --gid 10001 app \
     && chown -R app:app /app \
     && chmod 700 /app/config/private
 WORKDIR /app
-COPY --from=build --chown=app:app /build/target/Final_exam_question_bank-0.0.1-SNAPSHOT.jar /app/backend.jar
+COPY --from=build --chown=app:app /build/target/ai-learning-backend-0.0.1-SNAPSHOT.jar /app/backend.jar
 USER 10001:10001
 ENV AI_INSTALLATION_DIR=/app/config/private \
     UPLOAD_DIR=/app/data/uploads \
