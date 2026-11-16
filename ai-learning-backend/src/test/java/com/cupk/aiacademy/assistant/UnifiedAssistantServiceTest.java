@@ -81,6 +81,23 @@ class UnifiedAssistantServiceTest {
                         false);
         started = new CountDownLatch(1);
         release = new CountDownLatch(1);
+        when(model.stream(any()))
+                .thenAnswer(
+                        call ->
+                                reactor.core.publisher.Flux.defer(
+                                        () -> {
+                                            started.countDown();
+                                            try {
+                                                release.await(5, TimeUnit.SECONDS);
+                                                return reactor.core.publisher.Flux.just(
+                                                        response(
+                                                                "{\"sections\":[{\"type\":\"GENERAL\",\"content\":\"梯度描述函数变化的方向。\"}]}"));
+                                            } catch (InterruptedException interrupted) {
+                                                Thread.currentThread().interrupt();
+                                                return reactor.core.publisher.Flux.error(
+                                                        interrupted);
+                                            }
+                                        }));
         when(model.call(any(), any()))
                 .thenAnswer(
                         call -> {
@@ -235,7 +252,7 @@ class UnifiedAssistantServiceTest {
 
     @Test
     void missingGenerationConfigurationExplainsTheGenerationSetting() throws Exception {
-        when(model.call(any(), any()))
+        when(model.stream(any()))
                 .thenThrow(
                         new com.cupk.aiacademy.model.ModelConfigurationException(
                                 "MODEL_NOT_CONFIGURED"));
@@ -244,6 +261,103 @@ class UnifiedAssistantServiceTest {
         var result = await(id, "missing-generation");
         assertEquals("FAILED", result.get("status"));
         assertTrue(result.get("error").toString().contains("生成模型尚未配置"));
+    }
+
+    @Test
+    void modelTokensBecomeRecoverableVisiblePreviewsBeforeCompletion() throws Exception {
+        var tokens =
+                reactor.core.publisher.Sinks.many().unicast().<ChatResponse>onBackpressureBuffer();
+        var subscribed = new CountDownLatch(1);
+        when(model.stream(any()))
+                .thenReturn(tokens.asFlux().doOnSubscribe(subscription -> subscribed.countDown()));
+        int id = create();
+        assistant.send(id, Map.of("requestId", "streamed", "content", "解释梯度"));
+        assertTrue(
+                subscribed.await(2, TimeUnit.SECONDS),
+                "ordinary answers must consume the model stream");
+        tokens.tryEmitNext(response("{\"sections\":[{\"type\":\"GENERAL\",\"content\":\"第一段\\n"));
+        var first = awaitPreview(id, "第一段");
+        assertEquals("RUNNING", first.get("status"));
+        assertFalse(first.toString().contains("_streamEvidence"));
+        assertFalse(first.toString().contains("_streamPaths"));
+        assertFalse(first.toString().contains("sections\""));
+        tokens.tryEmitNext(response("第二段\"}]}"));
+        var second = awaitPreview(id, "第二段");
+        assertTrue(second.toString().contains("第一段"));
+        assertEquals(
+                0,
+                db.queryForObject(
+                        "SELECT COUNT(*) FROM t_agent_message WHERE role='assistant'",
+                        Integer.class));
+        tokens.tryEmitComplete();
+        var completed = await(id, "streamed");
+        assertEquals("COMPLETED", completed.get("status"));
+        var finalMessage = (Map<?, ?>) completed.get("message");
+        assertEquals("none", ((Map<?, ?>) finalMessage.get("retrieval")).get("mode"));
+        assertEquals("NONE", ((Map<?, ?>) finalMessage.get("retrieval")).get("actualMode"));
+        assertEquals(
+                1,
+                db.queryForObject(
+                        "SELECT COUNT(*) FROM t_agent_message WHERE role='assistant'",
+                        Integer.class));
+        verify(model, never()).call(any(), any());
+    }
+
+    private Map<String, Object> awaitPreview(int id, String content) throws Exception {
+        Map<String, Object> last = Map.of();
+        for (int i = 0; i < 250; i++) {
+            var state = assistant.request(id, "streamed");
+            last = state;
+            if (state.get("message") instanceof Map<?, ?> message
+                    && String.valueOf(message.get("content")).contains(content)) return state;
+            Thread.sleep(20);
+        }
+        fail("Visible model preview did not arrive before completion: " + last);
+        return Map.of();
+    }
+
+    @Test
+    void modelFailureClearsAnAlreadyVisiblePreview() throws Exception {
+        var tokens =
+                reactor.core.publisher.Sinks.many().unicast().<ChatResponse>onBackpressureBuffer();
+        when(model.stream(any())).thenReturn(tokens.asFlux());
+        int id = create();
+        assistant.send(id, Map.of("requestId", "streamed", "content", "解释梯度"));
+        tokens.tryEmitNext(response("{\"sections\":[{\"type\":\"GENERAL\",\"content\":\"可见文字"));
+        awaitPreview(id, "可见文字");
+        tokens.tryEmitError(new IllegalStateException("provider disconnected"));
+        var failed = await(id, "streamed");
+        assertEquals("FAILED", failed.get("status"));
+        assertNull(failed.get("message"));
+        assertNull(db.queryForObject("SELECT result_json FROM assistant_request", String.class));
+        assertFalse(assistant.messages(id).toString().contains("可见文字"));
+    }
+
+    @Test
+    void stoppingClearsPreviewAndCannotAppendLateModelText() throws Exception {
+        var tokens =
+                reactor.core.publisher.Sinks.many().unicast().<ChatResponse>onBackpressureBuffer();
+        when(model.stream(any())).thenReturn(tokens.asFlux());
+        int id = create();
+        assistant.send(id, Map.of("requestId", "streamed", "content", "解释梯度"));
+        tokens.tryEmitNext(response("{\"sections\":[{\"type\":\"GENERAL\",\"content\":\"可见文字"));
+        awaitPreview(id, "可见文字");
+        var cancelled = assistant.cancel(id, "streamed");
+        assertEquals("CANCELLED", cancelled.get("status"));
+        assertNull(cancelled.get("message"));
+        tokens.tryEmitNext(response("之后文字\"}]}"));
+        tokens.tryEmitComplete();
+        Thread.sleep(100);
+        assertEquals("CANCELLED", assistant.request(id, "streamed").get("status"));
+        assertEquals(
+                0,
+                db.queryForObject(
+                        "SELECT COUNT(*) FROM t_agent_message WHERE role='assistant'",
+                        Integer.class));
+    }
+
+    private ChatResponse response(String text) {
+        return new ChatResponse(List.of(new Generation(new AssistantMessage(text))));
     }
 
     private Map<String, Object> await(int id, String request) throws Exception {

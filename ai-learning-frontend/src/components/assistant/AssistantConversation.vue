@@ -5,40 +5,59 @@
     data-testid="assistant-conversation"
   >
     <header class="conversation-toolbar">
-      <span class="scope-label">{{ scopeLabel }}</span>
+      <span class="scope-label" :title="scopeLabel">{{ scopeLabel }}</span>
       <div class="toolbar-actions">
         <el-select
           v-if="historyEnabled"
           :model-value="state.sessionId"
           aria-label="历史对话"
           placeholder="历史对话"
-          clearable
           :disabled="Boolean(state.requestId)"
           @change="switchSession"
         >
           <el-option
             v-for="session in assistant.matchingSessions(scope)"
             :key="session.id"
-            :label="`${session.title || '新对话'}${session.readOnly ? '（历史）' : ''}`"
+            :label="session.title || '新对话'"
             :value="session.id"
           />
         </el-select>
-        <el-button :disabled="Boolean(state.requestId)" @click="startNew"
-          >新对话</el-button
+        <el-button
+          v-if="!sidebar"
+          :disabled="Boolean(state.requestId)"
+          :text="compact"
+          aria-label="新对话"
+          title="新对话"
+          @click="startNew"
+          ><el-icon><Plus /></el-icon
+          ><span v-if="!compact">新对话</span></el-button
         >
         <el-button
           v-if="state.sessionId && !compact"
+          text
           :disabled="Boolean(state.requestId)"
+          aria-label="修改标题"
+          title="修改标题"
           @click="rename"
-          >修改标题</el-button
-        >
+          ><el-icon><EditPen /></el-icon
+        ></el-button>
         <el-button
           v-if="state.sessionId && !compact"
+          text
           :disabled="Boolean(state.requestId)"
+          aria-label="删除对话"
+          title="删除对话"
           @click="remove"
-          >删除对话</el-button
-        >
-        <el-button v-if="expandable" @click="expand">展开对话</el-button>
+          ><el-icon><Delete /></el-icon
+        ></el-button>
+        <el-button
+          v-if="expandable"
+          text
+          aria-label="展开对话"
+          title="展开对话"
+          @click="expand"
+          ><el-icon><FullScreen /></el-icon
+        ></el-button>
       </div>
     </header>
     <div
@@ -46,99 +65,165 @@
       v-loading="state.loading"
       class="conversation-messages"
       aria-live="polite"
+      @scroll="onMessageScroll"
     >
-      <el-empty
-        v-if="state.ready && !state.messages.length"
-        description="可以提问，也可以告诉我你要完成的任务"
-        :image-size="50"
-      />
+      <div
+        v-if="state.ready && !state.messages.length && !state.generating"
+        class="chat-placeholder"
+      >
+        <span class="placeholder-icon"
+          ><el-icon><ChatDotRound /></el-icon
+        ></span>
+        <h2>{{ assistantName }}</h2>
+        <p>
+          {{
+            scope.courseId
+              ? '围绕课程提问，结合资料与出处一起学习'
+              : '可以提问，也可以告诉我你要完成的任务'
+          }}
+        </p>
+      </div>
       <article
         v-for="(message, index) in state.messages"
         :key="message.id || index"
         class="conversation-message"
         :class="message.role"
       >
-        <span class="message-role">{{
-          message.role === 'user' ? '你' : assistantName
-        }}</span>
-        <template v-if="message.sections?.length">
-          <section
-            v-for="(section, sectionIndex) in message.sections"
-            :key="sectionIndex"
-            class="answer-section"
+        <span class="message-avatar" :class="message.role" aria-hidden="true"
+          ><el-icon
+            ><UserFilled v-if="message.role === 'user'" /><Service
+              v-else /></el-icon
+        ></span>
+        <div class="message-bubble" :class="message.role">
+          <span class="message-role">{{
+            message.role === 'user' ? '你' : assistantName
+          }}</span>
+          <div v-if="message.role === 'user'" class="user-message-text">
+            {{ message.content }}
+          </div>
+          <div v-else-if="!message.pendingAction" class="markdown-body">
+            <template v-if="message.sections?.length">
+              <section
+                v-for="(section, sectionIndex) in message.sections"
+                :key="sectionIndex"
+                class="answer-section"
+              >
+                <span class="answer-source">{{
+                  sectionLabel(section.type)
+                }}</span>
+                <div v-html="renderMarkdown(section.content || '')" />
+              </section>
+            </template>
+            <div v-else v-html="renderMarkdown(message.content || '')" />
+          </div>
+          <p v-if="message.streaming" class="streaming-status" role="status">
+            <span class="streaming-dot" />正在生成…
+          </p>
+          <RagCitations
+            v-if="message.citations?.length"
+            :course-id="scope.courseId"
+            :citations="message.citations"
+          />
+          <GraphEvidencePaths
+            :course-id="scope.courseId"
+            :paths="message.graphPaths || []"
+          />
+          <RagAnswerStatus
+            v-if="message.retrieval"
+            :status="message.status"
+            :mode="message.retrieval.mode"
+            :actual-mode="message.retrieval.actualMode"
+            :degraded-reason="message.retrieval.degradedReason"
+            :warning="message.warning || message.retrieval.warning"
+          />
+          <p v-else-if="message.warning" class="message-warning">
+            {{ message.warning }}
+          </p>
+          <p
+            v-if="
+              ['CANCELLED', 'INTERRUPTED', 'cancelled', 'interrupted'].includes(
+                message.status,
+              )
+            "
+            class="message-warning"
           >
-            <strong>{{ sectionLabel(section.type) }}</strong>
-            <div v-html="renderMarkdown(section.content || '')" />
-          </section>
-        </template>
-        <div v-else v-html="renderMarkdown(message.content || '')" />
-        <RagCitations
-          v-if="message.citations?.length"
-          :course-id="scope.courseId"
-          :citations="message.citations"
-        />
-        <GraphEvidencePaths :course-id="scope.courseId" :paths="message.graphPaths || []" />
-        <p v-if="message.warning" class="message-warning">
-          {{ message.warning }}
-        </p>
-        <p
-          v-if="
-            ['CANCELLED', 'INTERRUPTED', 'cancelled', 'interrupted'].includes(
-              message.status,
-            )
-          "
-          class="message-warning"
-        >
-          {{
-            String(message.status).toUpperCase() === 'CANCELLED'
-              ? '已停止生成'
-              : '回答已中断，可以重新提问'
-          }}
-        </p>
-        <div
-          v-if="message.pendingAction && !user.isStudent"
-          class="pending-action"
-        >
-          <p>
             {{
-              message.pendingAction.summary ||
-              message.pendingAction.description ||
-              message.content
+              String(message.status).toUpperCase() === 'CANCELLED'
+                ? '已停止生成'
+                : '回答已中断，可以重新提问'
             }}
           </p>
-          <el-button
-            type="primary"
-            :disabled="Boolean(message.actionResult)"
-            @click="previewAction(message)"
-            >{{ message.actionResult ? '已执行' : '查看并确认操作' }}</el-button
+          <div
+            v-if="message.pendingAction && !user.isStudent"
+            class="pending-action"
           >
+            <p>
+              {{
+                message.pendingAction.summary ||
+                message.pendingAction.description ||
+                message.content
+              }}
+            </p>
+            <el-button
+              type="primary"
+              :disabled="Boolean(message.actionResult)"
+              @click="previewAction(message)"
+              >{{
+                message.actionResult ? '已执行' : '查看并确认操作'
+              }}</el-button
+            >
+          </div>
+          <p v-if="message.actionResult" class="action-result">
+            {{ message.actionResult }}
+          </p>
+          <div
+            v-if="
+              message.role === 'assistant' &&
+              message.content &&
+              !message.streaming &&
+              !message.pendingAction
+            "
+            class="message-tools"
+          >
+            <el-button
+              text
+              size="small"
+              aria-label="复制回答"
+              @click="copyMessage(message)"
+              ><el-icon><CopyDocument /></el-icon><span>复制</span></el-button
+            >
+          </div>
         </div>
-        <p v-if="message.actionResult" class="action-result">
-          {{ message.actionResult }}
-        </p>
       </article>
-      <p v-if="state.generating" class="generation-status" role="status">
-        正在处理，可以收起窗口稍后查看…
-      </p>
+      <article
+        v-if="
+          state.generating &&
+          !state.messages.some((message) => message.streaming)
+        "
+        class="conversation-message assistant"
+      >
+        <span class="message-avatar assistant" aria-hidden="true"
+          ><el-icon><Service /></el-icon
+        ></span>
+        <div class="message-bubble assistant generation-status" role="status">
+          <span class="typing-dots"><i /><i /><i /></span><span>正在处理…</span>
+        </div>
+      </article>
     </div>
     <el-alert
       v-if="state.error"
+      class="conversation-error"
       :title="state.error"
       type="error"
       :closable="false"
       show-icon
-    >
-      <el-button
+      ><el-button
         v-if="state.canRetry"
         size="small"
         @click="assistant.retry(state)"
         >重试</el-button
-      >
-    </el-alert>
-    <p v-if="selectedContext?.text" class="selected-context">
-      已选文字 {{ selectedContext.text.slice(0, 100)
-      }}<el-button text @click="$emit('context-consumed')">移除</el-button>
-    </p>
+      ></el-alert
+    >
     <el-alert
       v-if="state.readOnly"
       title="历史对话仅供查看，可开始新对话继续提问"
@@ -146,28 +231,40 @@
       :closable="false"
     />
     <footer v-else class="conversation-input">
-      <el-input
-        v-model="state.draft"
-        type="textarea"
-        :rows="compact ? 2 : 3"
-        maxlength="12000"
-        placeholder="输入问题，Ctrl + Enter 发送"
-        :disabled="!state.ready || state.generating"
-        @keydown.ctrl.enter.prevent="send"
-      />
-      <div class="input-actions">
-        <el-button v-if="state.requestId" @click="assistant.cancel(state)"
+      <div v-if="selectedContext?.text" class="selected-context">
+        <span>已选文字 {{ selectedContext.text.slice(0, 100) }}</span
+        ><el-button text size="small" @click="$emit('context-consumed')"
+          >移除</el-button
+        >
+      </div>
+      <div class="chat-input-row">
+        <el-input
+          v-model="state.draft"
+          type="textarea"
+          :autosize="{ minRows: compact ? 2 : 2, maxRows: compact ? 4 : 6 }"
+          maxlength="12000"
+          placeholder="输入问题，Ctrl + Enter 发送"
+          :disabled="!state.ready || state.generating"
+          @keydown.ctrl.enter.prevent="send"
+        />
+        <el-button
+          v-if="state.requestId"
+          class="send-button"
+          @click="assistant.cancel(state)"
           >停止生成</el-button
         >
         <el-button
+          v-else
           type="primary"
-          :disabled="
-            !state.ready || !state.draft.trim() || Boolean(state.requestId)
-          "
+          class="send-button"
+          :disabled="!state.ready || !state.draft.trim()"
           @click="send"
           >发送</el-button
         >
       </div>
+      <p class="input-help">
+        Ctrl + Enter 发送<span v-if="!compact"> · 回答可结合参考资料核实</span>
+      </p>
     </footer>
     <el-dialog
       v-model="actionVisible"
@@ -226,7 +323,17 @@
 <script setup>
 import { computed, nextTick, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
-import { ElMessageBox } from 'element-plus'
+import { ElMessage, ElMessageBox } from 'element-plus'
+import {
+  ChatDotRound,
+  CopyDocument,
+  Delete,
+  EditPen,
+  FullScreen,
+  Plus,
+  Service,
+  UserFilled,
+} from '@element-plus/icons-vue'
 import { useUserStore } from '@/store/user'
 import {
   useAssistant,
@@ -236,6 +343,7 @@ import {
 import { confirmAgentAction } from '@/api/agent'
 import { renameAssistantSession } from '@/api/assistant'
 import RagCitations from '@/components/knowledge/RagCitations.vue'
+import RagAnswerStatus from '@/components/knowledge/RagAnswerStatus.vue'
 import GraphEvidencePaths from '@/components/knowledge/GraphEvidencePaths.vue'
 import { renderMarkdown } from '@/utils/markdown'
 
@@ -246,6 +354,7 @@ const props = defineProps({
   lessonTitle: String,
   sessionId: [Number, String],
   compact: Boolean,
+  sidebar: Boolean,
   expandable: Boolean,
   selectedContext: Object,
   draftPrompt: String,
@@ -356,13 +465,59 @@ watch(
   () => state.value.sessionId,
   (id) => emit('session-change', id),
 )
+const followMessages = ref(true)
+function onMessageScroll() {
+  const element = messageList.value
+  if (element)
+    followMessages.value =
+      element.scrollHeight - element.scrollTop - element.clientHeight < 80
+}
 watch(
-  () => [state.value.messages.length, state.value.generating],
+  () =>
+    state.value.messages
+      .map(
+        (message) =>
+          `${message.id}:${message.content}:${JSON.stringify(message.sections || [])}`,
+      )
+      .join('|'),
   async () => {
+    if (!followMessages.value) return
     await nextTick()
     messageList.value?.scrollTo({ top: messageList.value.scrollHeight })
   },
 )
+async function copyMessage(message) {
+  const text = message.sections?.length
+    ? message.sections.map((section) => section.content).join('\n\n')
+    : message.content
+  try {
+    if (navigator.clipboard?.writeText) {
+      await navigator.clipboard.writeText(text)
+    } else {
+      const previousFocus = document.activeElement
+      const textarea = document.createElement('textarea')
+      textarea.value = text
+      textarea.readOnly = true
+      textarea.setAttribute('data-assistant-copy', '')
+      textarea.style.position = 'fixed'
+      textarea.style.left = '-9999px'
+      document.body.appendChild(textarea)
+      try {
+        textarea.focus({ preventScroll: true })
+        textarea.select()
+        textarea.setSelectionRange(0, text.length)
+        if (!document.execCommand('copy')) throw new Error('复制失败')
+      } finally {
+        textarea.remove()
+        previousFocus?.focus({ preventScroll: true })
+      }
+    }
+    ElMessage.success('已复制')
+  } catch {
+    ElMessage.error('复制失败，请选择回答文字后复制')
+  }
+}
+
 async function startNew() {
   try {
     await assistant.newSession(scope.value)
@@ -412,6 +567,7 @@ async function rename() {
 async function send() {
   if (!state.value.draft.trim() || state.value.requestId || !state.value.ready)
     return
+  followMessages.value = true
   const context = {
     ...props.taskContext,
     selectedText:
@@ -471,82 +627,315 @@ defineExpose({ sessionId: computed(() => state.value.sessionId) })
   display: flex;
   flex-direction: column;
   min-width: 0;
-  min-height: 420px;
+  min-height: 360px;
   height: min(72vh, 760px);
-  gap: 12px;
-}
-.conversation-toolbar,
-.toolbar-actions,
-.input-actions {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  flex-wrap: wrap;
+  overflow: hidden;
+  background: var(--surface-base);
+  border: 1px solid var(--line-subtle);
+  border-radius: var(--radius-lg);
 }
 .conversation-toolbar {
+  display: flex;
+  flex: none;
+  align-items: center;
   justify-content: space-between;
+  gap: 12px;
+  min-height: 58px;
+  padding: 10px 20px;
+  border-bottom: 1px solid var(--line-subtle);
 }
 .scope-label {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
   font-weight: 600;
   color: var(--text-strong);
 }
+.toolbar-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex: none;
+}
+.toolbar-actions .el-button + .el-button {
+  margin-left: 0;
+}
 .toolbar-actions .el-select {
-  width: 170px;
+  width: 150px;
 }
 .conversation-messages {
-  overflow: auto;
   flex: 1;
-  min-height: 130px;
-  padding: 8px;
+  min-height: 0;
+  overflow: auto;
+  overscroll-behavior: contain;
+  padding: 24px;
+  background: var(--surface-canvas);
 }
 .conversation-message {
-  margin: 0 0 18px;
-  padding: 14px;
-  border-radius: 12px;
-  background: var(--surface-muted, var(--surface-base));
-  overflow-wrap: anywhere;
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  margin: 0 0 22px;
+  min-width: 0;
 }
 .conversation-message.user {
-  margin-left: 12%;
-  background: var(--accent-soft);
+  flex-direction: row-reverse;
+}
+.message-avatar {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 36px;
+  height: 36px;
+  border-radius: 12px;
+  font-size: 22px;
+  color: var(--accent);
+  background: var(--surface-accent);
+  border: 1px solid var(--line-accent);
+}
+.message-avatar.user {
+  color: var(--text-subtle);
+  background: var(--surface-sunken);
+  border-color: var(--line-default);
+}
+.message-bubble {
+  max-width: min(820px, 84%);
+  min-width: 0;
+  padding: 14px 18px;
+  border: 1px solid var(--line-subtle);
+  border-radius: 4px 16px 16px 16px;
+  background: var(--surface-base);
+  color: var(--text-body);
+  box-shadow: var(--shadow-1);
+  overflow-wrap: anywhere;
+  line-height: 1.75;
+}
+.message-bubble.user {
+  color: var(--text-on-accent);
+  background: var(--accent-solid);
+  border-color: var(--accent-solid);
+  border-radius: 16px 4px 16px 16px;
 }
 .message-role {
+  display: block;
+  margin-bottom: 4px;
   font-size: 12px;
-  color: var(--text-muted);
+  color: var(--text-subtle);
 }
-.answer-section {
-  margin-top: 12px;
+.user .message-role {
+  color: inherit;
+  opacity: 0.8;
 }
-.answer-section > strong {
-  font-size: 13px;
-  color: var(--text-muted);
+.user-message-text {
+  white-space: pre-wrap;
+}
+.answer-section + .answer-section {
+  margin-top: 14px;
+}
+.answer-source {
+  display: inline-block;
+  margin-bottom: 6px;
+  font-size: 11px;
+  color: var(--text-subtle);
+  line-height: 1.5;
+}
+.message-tools {
+  display: flex;
+  margin-top: 8px;
+  border-top: 1px solid var(--line-subtle);
+  padding-top: 4px;
+}
+.message-tools .el-button {
+  color: var(--text-subtle);
+  padding: 4px 0;
+}
+.message-tools .el-icon {
+  margin-right: 4px;
 }
 .message-warning,
+.streaming-status {
+  margin: 8px 0 0;
+  color: var(--text-subtle);
+  font-size: 12px;
+}
+.streaming-status {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.streaming-dot {
+  width: 6px;
+  height: 6px;
+  background: var(--accent);
+  border-radius: 50%;
+  animation: pulse 1.2s infinite;
+}
 .generation-status {
-  color: var(--text-muted);
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font-size: 13px;
+  color: var(--text-subtle);
+}
+.typing-dots {
+  display: flex;
+  gap: 4px;
+}
+.typing-dots i {
+  width: 5px;
+  height: 5px;
+  background: var(--accent);
+  border-radius: 50%;
+  animation: pulse 1.2s infinite;
+}
+.typing-dots i:nth-child(2) {
+  animation-delay: 0.2s;
+}
+.typing-dots i:nth-child(3) {
+  animation-delay: 0.4s;
+}
+@keyframes pulse {
+  50% {
+    opacity: 0.3;
+  }
+}
+.chat-placeholder {
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  text-align: center;
+  color: var(--text-subtle);
+}
+.placeholder-icon {
+  display: grid;
+  place-items: center;
+  width: 64px;
+  height: 64px;
+  border-radius: 20px;
+  background: var(--surface-accent);
+  color: var(--accent);
+  font-size: 32px;
+}
+.chat-placeholder h2 {
+  margin: 18px 0 6px;
+  color: var(--text-strong);
+  font-size: 20px;
+}
+.chat-placeholder p {
+  margin: 0;
   font-size: 13px;
 }
-.input-actions {
-  justify-content: flex-end;
-  margin-top: 8px;
+.conversation-input {
+  flex: none;
+  padding: 16px 20px 12px;
+  border-top: 1px solid var(--line-subtle);
+  background: var(--surface-base);
+}
+.chat-input-row {
+  display: flex;
+  align-items: flex-end;
+  gap: 12px;
+}
+.chat-input-row .el-textarea {
+  flex: 1;
+  min-width: 0;
+}
+.chat-input-row :deep(.el-textarea__inner) {
+  resize: none;
+  border-radius: 10px;
+  padding: 12px 14px;
+  line-height: 1.6;
+  min-height: 64px;
+}
+.send-button {
+  flex: none;
+  height: 38px;
+  min-width: 72px;
+  border-radius: 9px;
+}
+.input-help {
+  margin: 8px 0 0;
+  font-size: 11px;
+  color: var(--text-subtle);
+  line-height: 1.4;
 }
 .selected-context {
-  font-size: 13px;
-  margin: 0;
-  color: var(--text-muted);
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 8px 10px;
+  margin-bottom: 10px;
+  font-size: 12px;
+  color: var(--text-subtle);
+  background: var(--surface-sunken);
+  border-radius: 8px;
+}
+.selected-context span {
+  max-height: 55px;
+  overflow: auto;
+}
+.conversation-error {
+  flex: none;
 }
 .compact {
   height: 100%;
-  min-height: 300px;
+  min-height: 0;
+  border: 0;
+  border-radius: 0;
 }
 .compact .conversation-toolbar {
-  align-items: flex-start;
+  min-height: 46px;
+  padding: 6px 12px;
+  gap: 6px;
+}
+.compact .scope-label {
+  font-size: 12px;
+}
+.compact .toolbar-actions {
+  gap: 2px;
 }
 .compact .toolbar-actions .el-select {
-  width: 125px;
+  width: 115px;
+}
+.compact .toolbar-actions .el-button {
+  padding: 7px;
+}
+.compact .conversation-messages {
+  padding: 14px 12px;
 }
 .compact .conversation-message {
-  padding: 10px;
+  gap: 8px;
+  margin-bottom: 16px;
+}
+.compact .message-avatar {
+  width: 27px;
+  height: 27px;
+  font-size: 17px;
+  border-radius: 9px;
+}
+.compact .message-bubble {
+  max-width: calc(100% - 35px);
+  padding: 10px 12px;
+  font-size: 13px;
+}
+.compact .conversation-input {
+  padding: 10px 12px 8px;
+}
+.compact .chat-input-row {
+  gap: 8px;
+}
+.compact .send-button {
+  min-width: 58px;
+  padding: 8px;
+}
+.compact .chat-input-row :deep(.el-textarea__inner) {
+  padding: 9px 10px;
+  font-size: 13px;
+  min-height: 56px;
 }
 .action-parameters {
   display: grid;
@@ -558,29 +947,134 @@ defineExpose({ sessionId: computed(() => state.value.sessionId) })
   margin: 0;
 }
 .action-parameters dt {
-  color: var(--text-muted);
+  color: var(--text-subtle);
 }
 .action-result {
-  color: var(--el-color-success);
+  color: var(--positive);
 }
-:deep(pre) {
-  overflow: auto;
+.markdown-body {
+  line-height: 1.85;
+  min-width: 0;
 }
-:deep(img) {
+.markdown-body :deep(p) {
+  margin: 0 0 12px;
+}
+.markdown-body :deep(p:last-child) {
+  margin-bottom: 0;
+}
+.markdown-body :deep(h2),
+.markdown-body :deep(h3),
+.markdown-body :deep(h4) {
+  margin: 16px 0 10px;
+  line-height: 1.5;
+  color: var(--text-strong);
+}
+.markdown-body :deep(h2:first-child) {
+  margin-top: 0;
+}
+.markdown-body :deep(ul),
+.markdown-body :deep(ol) {
+  margin: 8px 0 12px;
+  padding-left: 24px;
+}
+.markdown-body :deep(li) {
+  margin: 4px 0;
+}
+.markdown-body :deep(pre) {
   max-width: 100%;
+  overflow: auto;
+  margin: 12px 0;
+  padding: 14px 16px;
+  border-radius: 9px;
+  background: var(--surface-code);
+  color: var(--text-on-code);
+  font-size: 12px;
+  line-height: 1.65;
+}
+.markdown-body :deep(code) {
+  font-family: var(--font-mono);
+  font-size: 0.9em;
+}
+.markdown-body :deep(:not(pre) > code) {
+  padding: 2px 5px;
+  border-radius: 4px;
+  background: var(--surface-sunken);
+  color: var(--accent);
+}
+.markdown-body :deep(table) {
+  display: block;
+  max-width: 100%;
+  overflow: auto;
+  border-collapse: collapse;
+  margin: 12px 0;
+}
+.markdown-body :deep(th),
+.markdown-body :deep(td) {
+  border: 1px solid var(--line-default);
+  padding: 8px 12px;
+  text-align: left;
+}
+.markdown-body :deep(th) {
+  background: var(--surface-sunken);
+}
+.markdown-body :deep(blockquote) {
+  margin: 12px 0;
+  padding: 8px 14px;
+  border-left: 3px solid var(--line-accent);
+  background: var(--surface-accent);
+  color: var(--text-subtle);
+}
+.markdown-body :deep(img) {
+  max-width: 100%;
+  height: auto;
+}
+.markdown-body :deep(.katex-display) {
+  overflow-x: auto;
+  overflow-y: hidden;
+  max-width: 100%;
+}
+.markdown-body :deep(a) {
+  color: var(--accent);
 }
 @media (max-width: 600px) {
   .conversation-toolbar {
+    padding: 8px 12px;
+    min-height: 48px;
+  }
+  .conversation-messages {
+    padding: 16px 12px;
+  }
+  .conversation-message {
     gap: 8px;
   }
-  .toolbar-actions {
-    width: 100%;
+  .message-avatar {
+    width: 28px;
+    height: 28px;
+    font-size: 18px;
   }
-  .assistant-conversation {
-    height: 72vh;
+  .message-bubble {
+    max-width: calc(100% - 36px);
+    padding: 12px;
+    font-size: 13px;
   }
-  .compact {
-    height: 100%;
+  .conversation-input {
+    padding: 12px;
+  }
+  .chat-input-row {
+    gap: 8px;
+  }
+  .send-button {
+    min-width: 58px;
+    padding: 8px;
+  }
+  .toolbar-actions .el-select {
+    width: 112px;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .typing-dots i,
+  .streaming-dot {
+    animation: none;
   }
 }
 </style>

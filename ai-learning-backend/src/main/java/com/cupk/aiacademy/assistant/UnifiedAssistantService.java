@@ -320,6 +320,8 @@ public class UnifiedAssistantService {
             try {
                 validateMessageScope(message);
                 validateMessageEvidence(scope, message);
+                message.remove("_streamEvidence");
+                message.remove("_streamPaths");
                 result.put("message", message);
             } catch (ForbiddenException | RagAccessException denied) {
                 result.put("message", restrictedMessage(message));
@@ -338,8 +340,8 @@ public class UnifiedAssistantService {
     private void cancelOwnedRequest(int id, String requestId) {
         db.update(
                 "UPDATE assistant_request SET"
-                    + " status='CANCELLED',error_text='已停止生成',updated_at=CURRENT_TIMESTAMP WHERE"
-                    + " session_id=? AND request_id=? AND status='RUNNING'",
+                    + " status='CANCELLED',result_json=NULL,error_text='已停止生成',updated_at=CURRENT_TIMESTAMP"
+                    + " WHERE session_id=? AND request_id=? AND status='RUNNING'",
                 id,
                 requestId);
         Future<?> task = running.remove(id + ":" + requestId);
@@ -347,28 +349,59 @@ public class UnifiedAssistantService {
     }
 
     public SseEmitter stream(int id, Map<String, Object> input) {
-        var initial = send(id, input);
-        String requestId = text(initial.get("requestId"));
+        String requestId = text(input.get("requestId"));
+        if (input.containsKey("content")) send(id, input);
+        return events(id, requestId);
+    }
+
+    public SseEmitter events(int id, String requestId) {
+        request(id, requestId);
         int owner = activeUser().getUserId();
         var emitter = new SseEmitter(190000L);
         workers.submit(
                 () -> {
                     UserContext.set(permissions.resolveActiveUser(owner));
+                    String previous = "";
+                    long lastProgress = 0;
                     try {
                         while (true) {
                             var state = request(id, requestId);
                             String status = text(state.get("status"));
-                            emitter.send(
-                                    SseEmitter.event()
-                                            .name(
-                                                    "RUNNING".equals(status)
-                                                            ? "progress"
-                                                            : "complete")
-                                            .data(state));
+                            String snapshot = write(state.get("message"));
+                            boolean changed =
+                                    state.get("message") != null && !previous.equals(snapshot);
+                            if (!"RUNNING".equals(status)
+                                    || changed
+                                    || System.nanoTime() - lastProgress > 1_000_000_000L) {
+                                String event =
+                                        !"RUNNING".equals(status)
+                                                ? "complete"
+                                                : changed ? "delta" : "progress";
+                                emitter.send(SseEmitter.event().name(event).data(state));
+                                previous = snapshot;
+                                lastProgress = System.nanoTime();
+                            }
                             if (!"RUNNING".equals(status)) break;
-                            Thread.sleep(500);
+                            Thread.sleep(120);
                         }
                         emitter.complete();
+                    } catch (ForbiddenException | RagAccessException denied) {
+                        try {
+                            emitter.send(
+                                    SseEmitter.event()
+                                            .name("complete")
+                                            .data(
+                                                    Map.of(
+                                                            "requestId",
+                                                            requestId,
+                                                            "status",
+                                                            "RESTRICTED",
+                                                            "error",
+                                                            "对话权限已失效，请重新进入课程")));
+                            emitter.complete();
+                        } catch (Exception disconnected) {
+                            emitter.completeWithError(disconnected);
+                        }
                     } catch (Exception error) {
                         emitter.completeWithError(error);
                     } finally {
@@ -376,6 +409,60 @@ public class UnifiedAssistantService {
                     }
                 });
         return emitter;
+    }
+
+    private String streamModel(
+            org.springframework.ai.chat.prompt.Prompt prompt,
+            java.util.function.Consumer<String> onSnapshot) {
+        StringBuilder raw = new StringBuilder();
+        var batches =
+                model.stream(prompt)
+                        .timeout(Duration.ofSeconds(90))
+                        .bufferTimeout(32, Duration.ofMillis(80));
+        for (var batch : batches.toIterable()) {
+            if (Thread.currentThread().isInterrupted()) throw new BusinessException("已停止生成");
+            for (var response : batch) {
+                if (response == null || response.getResult() == null) continue;
+                String token = response.getResult().getOutput().getContent();
+                if (token != null) raw.append(token);
+            }
+            onSnapshot.accept(raw.toString());
+        }
+        onSnapshot.accept(raw.toString());
+        return raw.toString();
+    }
+
+    private void publishPreview(
+            int id, String requestId, Map<String, Object> scope, Map<String, Object> preview) {
+        session(id);
+        validateMessageScope(preview);
+        validateMessageEvidence(scope, preview);
+        preview.put("requestId", requestId);
+        preview.put("role", "assistant");
+        int updated =
+                db.update(
+                        "UPDATE assistant_request SET result_json=?,updated_at=CURRENT_TIMESTAMP "
+                                + "WHERE session_id=? AND request_id=? AND status='RUNNING'",
+                        write(preview),
+                        id,
+                        requestId);
+        if (updated == 0) throw new BusinessException("本次生成已结束");
+    }
+
+    private String renderSections(List<Map<String, Object>> sections) {
+        StringBuilder content = new StringBuilder();
+        for (var section : sections) {
+            String type = text(section.get("type"));
+            content.append("### ")
+                    .append(
+                            "COURSE_MATERIAL".equals(type)
+                                    ? "课程资料依据"
+                                    : "LESSON_CONTEXT".equals(type) ? "课时内容／本人笔记" : "通用知识补充")
+                    .append('\n')
+                    .append(section.get("content"))
+                    .append("\n\n");
+        }
+        return content.toString().strip();
     }
 
     private void generate(int id, String requestId, int owner, Map<String, Object> input) {
@@ -391,9 +478,9 @@ public class UnifiedAssistantService {
                         scope.get("course_id") == null
                                 ? visibleCourseIds()
                                 : List.of(integer(scope.get("course_id")));
-                result = platformReply(id, scope, question);
+                result = platformReply(id, scope, question, requestId);
                 result.put("platformCourses", permittedCourses);
-            } else result = answer(id, scope, input);
+            } else result = answer(id, scope, input, requestId);
             session(id);
             validateMessageScope(result);
             validateMessageEvidence(scope, result);
@@ -439,8 +526,8 @@ public class UnifiedAssistantService {
                             : safeError(error, platformRequest);
             db.update(
                     "UPDATE assistant_request SET"
-                            + " status='FAILED',error_text=?,updated_at=CURRENT_TIMESTAMP WHERE"
-                            + " session_id=? AND request_id=? AND status='RUNNING'",
+                        + " status='FAILED',result_json=NULL,error_text=?,updated_at=CURRENT_TIMESTAMP"
+                        + " WHERE session_id=? AND request_id=? AND status='RUNNING'",
                     message,
                     id,
                     requestId);
@@ -466,9 +553,10 @@ public class UnifiedAssistantService {
         return PLATFORM_INTENT.matcher(question).find();
     }
 
-    private Map<String, Object> platformReply(int id, Map<String, Object> scope, String question) {
+    private Map<String, Object> platformReply(
+            int id, Map<String, Object> scope, String question, String requestId) {
         if ("student".equals(UserContext.getCurrentRoleCode()))
-            return studentDataReply(scope, question);
+            return studentDataReply(scope, question, requestId);
         String scoped = question;
         if (scope.get("course_id") != null)
             scoped = "当前课程ID=" + scope.get("course_id") + "。仅对当前课程执行请求，不跨课程。\n" + question;
@@ -503,10 +591,14 @@ public class UnifiedAssistantService {
             return baseMessage(response.getResult().getOutput().getContent(), "PLATFORM");
         }
         return answer(
-                id, scope, Map.of("content", question, "taskType", "chat", "context", Map.of()));
+                id,
+                scope,
+                Map.of("content", question, "taskType", "chat", "context", Map.of()),
+                requestId);
     }
 
-    private Map<String, Object> studentDataReply(Map<String, Object> scope, String question) {
+    private Map<String, Object> studentDataReply(
+            Map<String, Object> scope, String question, String requestId) {
         int owner = UserContext.getCurrentUserId();
         List<Integer> courses = permissions.studentCourseIds(owner);
         Integer selected = integer(scope.get("course_id"));
@@ -568,11 +660,12 @@ public class UnifiedAssistantService {
         return answer(
                 ((Number) scope.get("id")).intValue(),
                 scope,
-                Map.of("content", question, "taskType", "chat", "context", Map.of()));
+                Map.of("content", question, "taskType", "chat", "context", Map.of()),
+                requestId);
     }
 
     private Map<String, Object> answer(
-            int id, Map<String, Object> scope, Map<String, Object> input) {
+            int id, Map<String, Object> scope, Map<String, Object> input, String requestId) {
         String question = text(input.get("content"));
         String task = text(input.get("taskType"));
         RagSearchResponse retrieved = retrieve(scope, question);
@@ -631,11 +724,27 @@ public class UnifiedAssistantService {
             question += "\n相关图片观察（沿用资料编号，未提供图片时仅收到OCR观察，不声称看过原图）\n" + reading.evidence();
         }
         prompts.add(new UserMessage(question, media));
-        var response = model.call(tools.assistantPrompt(id, prompts), Duration.ofSeconds(90));
+        boolean contextual = !lesson.isBlank() || !context.isEmpty();
         String raw =
-                response == null || response.getResult() == null
-                        ? ""
-                        : text(response.getResult().getOutput().getContent());
+                streamModel(
+                        tools.assistantPrompt(id, prompts),
+                        partial -> {
+                            var sections =
+                                    AssistantAnswerStream.sections(
+                                            partial, !hits.isEmpty(), contextual);
+                            if (sections.isEmpty()) return;
+                            for (var section : sections)
+                                section.put(
+                                        "content",
+                                        removeCitationLabels(text(section.get("content"))));
+                            var preview = baseMessage(renderSections(sections), "GENERATING");
+                            preview.put("sections", sections);
+                            preview.put("retrieval", retrievalSummary(retrieved));
+                            preview.put("graphPaths", List.of());
+                            preview.put("_streamEvidence", hits);
+                            preview.put("_streamPaths", retrieved.graphPaths());
+                            publishPreview(id, requestId, scope, preview);
+                        });
         if (raw.isBlank()) throw new BusinessException("模型返回空回答，请重试");
         validateEvidence(scope, hits);
         session(id);
@@ -672,7 +781,16 @@ public class UnifiedAssistantService {
                         .filter(Objects::nonNull)
                         .toList());
         result.put("warning", warning);
+        result.put("retrieval", retrievalSummary(retrieved));
         return result;
+    }
+
+    private Map<String, String> retrievalSummary(RagSearchResponse retrieved) {
+        return Map.of(
+                "mode", text(retrieved.mode()),
+                "actualMode", text(retrieved.actualMode()),
+                "warning", text(retrieved.warning()),
+                "degradedReason", text(retrieved.degradedReason()));
     }
 
     private RagSearchResponse retrieve(Map<String, Object> scope, String query) {
@@ -716,28 +834,46 @@ public class UnifiedAssistantService {
     /** Graph paths carry their own evidence and cannot bypass history/source authorization. */
     private void validateMessageEvidence(Map<String, Object> scope, Map<String, Object> message) {
         validateEvidence(scope, citations(message));
+        if (message.get("_streamEvidence") != null) {
+            List<RagSearchHit> sources =
+                    json.convertValue(
+                            message.get("_streamEvidence"),
+                            new TypeReference<List<RagSearchHit>>() {});
+            validateEvidence(scope, sources);
+            validateCurrentSources(sources);
+        }
         List<GraphRetrievalPath> paths = graphPaths(message);
+        if (message.get("_streamPaths") != null) {
+            paths =
+                    json.convertValue(
+                            message.get("_streamPaths"),
+                            new TypeReference<List<GraphRetrievalPath>>() {});
+        }
         for (var path : paths) {
             List<RagSearchHit> sources = path.allEvidence();
             validateEvidence(scope, sources);
-            for (var hit : sources) {
-                Integer count =
-                        db.queryForObject(
-                                "SELECT COUNT(*) FROM native_rag_chunk c JOIN native_rag_document d"
+            validateCurrentSources(sources);
+        }
+    }
+
+    private void validateCurrentSources(List<RagSearchHit> sources) {
+        for (var hit : sources) {
+            Integer count =
+                    db.queryForObject(
+                            "SELECT COUNT(*) FROM native_rag_chunk c JOIN native_rag_document d"
                                     + " ON d.id=c.document_id WHERE c.id=? AND c.document_id=? AND"
                                     + " c.index_version=? AND"
                                     + " c.index_version=d.active_index_version AND"
                                     + " c.document_version=? AND"
                                     + " c.document_version=d.document_version AND"
                                     + " c.parse_revision=? AND c.parse_revision=d.parse_revision",
-                                Integer.class,
-                                hit.chunkId(),
-                                hit.documentId(),
-                                hit.indexVersion(),
-                                hit.documentVersion(),
-                                hit.parseRevision());
-                if (count == null || count == 0) throw new ForbiddenException("图谱关联来源已更新，请重新提问");
-            }
+                            Integer.class,
+                            hit.chunkId(),
+                            hit.documentId(),
+                            hit.indexVersion(),
+                            hit.documentVersion(),
+                            hit.parseRevision());
+            if (count == null || count == 0) throw new ForbiddenException("图谱关联来源已更新，请重新提问");
         }
     }
 
@@ -772,6 +908,8 @@ public class UnifiedAssistantService {
         } catch (RuntimeException ignored) {
             /* retain a readable response with conservative attribution */
         }
+        if (raw.stripLeading().startsWith("{") || raw.stripLeading().startsWith("```json"))
+            throw new BusinessException("模型回答格式不完整，请重试");
         return new ArrayList<>(
                 List.of(
                         new LinkedHashMap<>(

@@ -91,12 +91,12 @@ class CourseGraphWorkflowIntegrationTest {
         classroom = course;
         db.update(
                 "INSERT INTO t_course(id,title,category_id,teacher_id,status,setup_stage)"
-                    + " VALUES(?,'图知识库集成验收',1,2,1,'COMPLETED')",
+                        + " VALUES(?,'图知识库集成验收',1,2,1,'COMPLETED')",
                 course);
         db.update(
                 "INSERT INTO"
-                    + " t_teaching_class(id,course_id,teacher_id,class_name,status,course_open)"
-                    + " VALUES(?,?,2,'图谱测试班',1,TRUE)",
+                        + " t_teaching_class(id,course_id,teacher_id,class_name,status,course_open)"
+                        + " VALUES(?,?,2,'图谱测试班',1,TRUE)",
                 classroom,
                 course);
         db.update(
@@ -114,9 +114,6 @@ class CourseGraphWorkflowIntegrationTest {
                 .thenAnswer(
                         call -> {
                             String input = call.<Prompt>getArgument(0).getContents();
-                            if (input.contains("只输出JSON对象，格式为{\"sections\""))
-                                return answer(
-                                        "{\"sections\":[{\"type\":\"COURSE_MATERIAL\",\"content\":\"学习率控制梯度下降的步长。[1][2]\"}]}");
                             if (input.contains("备课策略依赖内部评估"))
                                 return answer(
                                         "{\"nodes\":[{\"label\":\"备课策略\",\"description\":\"教师私有描述\"},{\"label\":\"内部评估\"}],\"relations\":[{\"source\":\"备课策略\",\"target\":\"内部评估\",\"label\":\"依赖\"}]}");
@@ -126,6 +123,13 @@ class CourseGraphWorkflowIntegrationTest {
                             return answer(
                                     "{\"nodes\":[{\"label\":\"学习率\",\"description\":\"每次更新的步长大小\"}],\"relations\":[]}");
                         });
+        when(model.stream(any(Prompt.class)))
+                .thenReturn(
+                        reactor.core.publisher.Flux.just(
+                                answer(
+                                        "{\"sections\":[{\"type\":\"COURSE_MATERIAL\",\"content\":\"学习率"),
+                                answer("控制梯度下降的步长。"),
+                                answer("[1][2]\"}]}")));
     }
 
     @AfterEach

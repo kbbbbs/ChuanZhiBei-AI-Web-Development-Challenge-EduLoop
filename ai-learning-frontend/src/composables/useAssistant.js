@@ -4,6 +4,7 @@ import * as api from '@/api/assistant'
 
 const workspaces = new Map()
 const ownerPollers = new Map()
+const ownerStreams = new Map()
 export const assistantPageContext = reactive({
   courseId: null,
   lessonId: null,
@@ -41,6 +42,8 @@ export function useAssistant() {
   const workspace = workspaces.get(ownerKey)
   if (!ownerPollers.has(ownerKey)) ownerPollers.set(ownerKey, new Map())
   const pollers = ownerPollers.get(ownerKey)
+  if (!ownerStreams.has(ownerKey)) ownerStreams.set(ownerKey, new Map())
+  const streams = ownerStreams.get(ownerKey)
   const storageKey = (key) => `assistant:${ownerKey}:${key}`
 
   function stateFor(scope = {}) {
@@ -68,6 +71,7 @@ export function useAssistant() {
         ready: false,
         retryPayload: null,
         terminalPayload: null,
+        stoppedRequestId: null,
         canRetry: true,
       }
     }
@@ -101,7 +105,28 @@ export function useAssistant() {
       state.messages = []
       return
     }
+    const preview = state.messages.find((message) => message.streaming)
     state.messages = listOf(await api.getAssistantMessages(state.sessionId))
+    if (preview && state.requestId) state.messages.push(preview)
+  }
+
+  function clearPreview(state) {
+    state.messages = state.messages.filter((message) => !message.streaming)
+  }
+
+  function updatePreview(state, result) {
+    if (state.stoppedRequestId === state.requestId) return
+    if (!result.message || !isRunning(result.status)) return
+    const id = `stream-${state.requestId}`
+    const preview = {
+      ...result.message,
+      id,
+      role: 'assistant',
+      streaming: true,
+    }
+    const index = state.messages.findIndex((message) => message.id === id)
+    if (index < 0) state.messages.push(preview)
+    else state.messages[index] = preview
   }
 
   async function open(scope = {}, requestedId) {
@@ -180,7 +205,8 @@ export function useAssistant() {
       if (state.requestId !== requestId) return
       state.error = ''
       if (isRunning(result.status)) {
-        state.generating = true
+        state.generating = state.stoppedRequestId !== requestId
+        updatePreview(state, result)
         pollers.set(
           key,
           setTimeout(() => {
@@ -191,6 +217,7 @@ export function useAssistant() {
         return
       }
       const previousPayload = state.retryPayload
+      clearPreview(state)
       state.generating = false
       state.requestId = null
       state.retryPayload = null
@@ -224,6 +251,7 @@ export function useAssistant() {
         state.retryPayload = null
         save(state)
       }
+      clearPreview(state)
       // A failed status query keeps the durable request identifier for explicit retry.
       state.generating = false
     } finally {
@@ -233,9 +261,27 @@ export function useAssistant() {
 
   function resume(state) {
     const key = scopeKey(state.scope)
-    if (pollers.has(key)) return
+    if (pollers.has(key) || streams.has(key)) return
     state.generating = true
-    poll(state)
+    const requestId = state.requestId
+    const current = () => state.requestId === requestId
+    const handle = api.streamAssistantRequest(state.sessionId, requestId, {
+      onDelta: (result) => {
+        if (current()) updatePreview(state, result)
+      },
+      onProgress: (result) => {
+        if (current()) updatePreview(state, result)
+      },
+      onComplete: () => {
+        streams.delete(key)
+        if (current()) poll(state)
+      },
+      onError: () => {
+        streams.delete(key)
+        if (current()) poll(state)
+      },
+    })
+    streams.set(key, handle)
   }
 
   async function send(scope, content, taskType, context = {}) {
@@ -244,12 +290,15 @@ export function useAssistant() {
     if (state.requestId) throw new Error('请先恢复查询或停止当前回答')
     if (!state.sessionId) await newSession(scope)
     const payload = {
-      requestId: crypto.randomUUID(),
+      requestId:
+        globalThis.crypto?.randomUUID?.() ||
+        `${Date.now()}-${Math.random().toString(36).slice(2)}`,
       content,
       taskType: (taskType || 'chat').toLowerCase(),
       context,
     }
     state.terminalPayload = null
+    state.stoppedRequestId = null
     state.canRetry = true
     state.retryPayload = payload
     state.requestId = payload.requestId
@@ -311,6 +360,11 @@ export function useAssistant() {
     const key = scopeKey(state.scope)
     try {
       await api.cancelAssistantRequest(state.sessionId, state.requestId)
+      state.stoppedRequestId = state.requestId
+      state.generating = false
+      streams.get(key)?.abort()
+      streams.delete(key)
+      clearPreview(state)
       const scheduled = pollers.get(key)
       if (scheduled !== 'busy') {
         clearTimeout(scheduled)

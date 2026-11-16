@@ -1,4 +1,6 @@
 import request from '@/utils/request'
+import { backendUrl } from '@/utils/backendUrl'
+import { streamEventResponse } from '@/utils/eventStream'
 
 export function unwrapAssistant(response) {
   if (response?.code && String(response.code) !== '200') {
@@ -32,3 +34,10 @@ export const getAssistantRequest = (id, requestId) =>
   get(`/api/assistant/sessions/${id}/requests/${requestId}`)
 export const cancelAssistantRequest = (id, requestId) =>
   post(`/api/assistant/sessions/${id}/requests/${requestId}/cancel`)
+
+export const streamAssistantRequest = (id, requestId, callbacks) =>
+  streamEventResponse(
+    backendUrl(`/api/assistant/sessions/${id}/stream`),
+    { requestId },
+    callbacks,
+  )

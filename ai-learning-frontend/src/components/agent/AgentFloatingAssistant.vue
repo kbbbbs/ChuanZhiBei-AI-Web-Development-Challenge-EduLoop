@@ -255,7 +255,7 @@ function estimatedPanelSize() {
   const viewport = viewportSize()
   return {
     width: Math.min(Math.max(viewport.width * 0.34, 400), 480, viewport.width - VIEWPORT_GAP * 2),
-    height: Math.min(Math.max(viewport.height * 0.54, 420), 560, viewport.height - VIEWPORT_GAP * 2),
+    height: Math.min(viewport.width <= 900 ? 520 : 560, viewport.height - VIEWPORT_GAP * 2),
   }
 }
 
@@ -445,7 +445,7 @@ onBeforeUnmount(() => {
   position: fixed;
   z-index: 2100;
   width: clamp(400px, 34vw, 480px);
-  height: clamp(420px, 54vh, 560px);
+  height: min(560px, calc(100vh - 24px));
   max-width: calc(100vw - 24px);
   max-height: calc(100vh - 24px);
   display: flex;

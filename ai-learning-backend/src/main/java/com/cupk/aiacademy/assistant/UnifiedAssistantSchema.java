@@ -54,7 +54,7 @@ public class UnifiedAssistantSchema {
                     + " TIMESTAMP DEFAULT CURRENT_TIMESTAMP,PRIMARY KEY(source_kind,source_id))");
         db.update(
                 "UPDATE assistant_request SET"
-                    + " status='INTERRUPTED',error_text='服务已重启，请重试本次提问',updated_at=CURRENT_TIMESTAMP"
+                    + " status='INTERRUPTED',result_json=NULL,error_text='服务已重启，请重试本次提问',updated_at=CURRENT_TIMESTAMP"
                     + " WHERE status IN ('RUNNING','QUEUED')");
         for (var row :
                 db.queryForList("SELECT * FROM t_agent_session WHERE assistant_scope IS NULL")) {

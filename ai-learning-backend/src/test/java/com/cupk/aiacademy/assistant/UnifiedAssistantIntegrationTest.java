@@ -74,7 +74,7 @@ class UnifiedAssistantIntegrationTest {
         db.update("INSERT INTO t_teaching_class(id,course_id,teacher_id,class_name,status,course_open) VALUES(?,?,2,'测试班',1,TRUE)",classroom,course);
         db.update("INSERT INTO t_class_student(class_id,student_id,status) VALUES(?,3,1)",classroom);
         login(2,"teacher"); libraries.ensureCourseBase(course);
-        when(model.call(any(Prompt.class),any(Duration.class))).thenReturn(response("{\"sections\":[{\"type\":\"GENERAL\",\"content\":\"可以把梯度理解为变化方向。\"}]}"));
+        when(model.stream(any(Prompt.class))).thenReturn(reactor.core.publisher.Flux.just(response("{\"sections\":[{\"type\":\"GENERAL\",\"content\":\"可以把梯度理解为变化方向。\"}]}")));
     }
     @AfterEach void clear() { UserContext.clear(); }
 
@@ -88,8 +88,52 @@ class UnifiedAssistantIntegrationTest {
         assertTrue(assistant.messages(session).getLast().get("content").toString().contains("通用知识补充"));
         assistant.send(session,Map.of("requestId","first","content","解释梯度"));
         assertEquals(2,assistant.messages(session).size());
-        verify(model,times(1)).call(any(Prompt.class),any(Duration.class));
+        verify(model,times(1)).stream(any(Prompt.class));
         assertTrue(assistant.sessions().stream().anyMatch(row -> row.get("id").equals(session)));
+    }
+
+    @Test
+    void revokedGrantClearsPersistentPreviewBeforeAnyFurtherModelTokens() throws Exception {
+        String document = upload();
+        var tokens =
+                reactor.core.publisher.Sinks.many().unicast().<ChatResponse>onBackpressureBuffer();
+        when(model.stream(any(Prompt.class))).thenReturn(tokens.asFlux());
+        login(3, "student");
+        int session = create();
+        assistant.send(session, Map.of("requestId", "partial", "content", "解释梯度下降"));
+        tokens.tryEmitNext(
+                response("{\"sections\":[{\"type\":\"COURSE_MATERIAL\",\"content\":\"来源中的解释"));
+        long deadline = System.nanoTime() + Duration.ofSeconds(8).toNanos();
+        Map<String, Object> state = Map.of();
+        while (System.nanoTime() < deadline) {
+            state = assistant.request(session, "partial");
+            if (state.get("message") instanceof Map<?, ?> message
+                    && String.valueOf(message.get("content")).contains("来源中的解释")) break;
+            Thread.sleep(20);
+        }
+        assertEquals("RUNNING", state.get("status"));
+        assertTrue(state.get("message") instanceof Map<?, ?>);
+        login(2, "teacher");
+        knowledge.revokeDocumentGrant(document, course, 1);
+        login(3, "student");
+        var restricted = assistant.request(session, "partial");
+        assertEquals("RESTRICTED", ((Map<?, ?>) restricted.get("message")).get("status"));
+        assertFalse(restricted.toString().contains("来源中的解释"));
+        tokens.tryEmitNext(response("不应再展示的文字\"}]}"));
+        tokens.tryEmitComplete();
+        assertEquals("FAILED", await(session, "partial").get("status"));
+        assertNull(
+                db.queryForObject(
+                        "SELECT result_json FROM assistant_request WHERE session_id=?",
+                        String.class,
+                        session));
+        assertEquals(
+                0,
+                db.queryForObject(
+                        "SELECT COUNT(*) FROM t_agent_message WHERE session_id=? AND"
+                            + " role='assistant'",
+                        Integer.class,
+                        session));
     }
 
     @Test void invalidHierarchyAdministrativeRoleAndClosedClassCannotReadCourseChat() {
@@ -106,7 +150,7 @@ class UnifiedAssistantIntegrationTest {
 
     @Test void exactDocumentGrantRevocationRedactsPreviouslyGeneratedAnswer() throws Exception {
         String document=upload();
-        when(model.call(any(Prompt.class),any(Duration.class))).thenReturn(response("{\"sections\":[{\"type\":\"COURSE_MATERIAL\",\"content\":\"梯度下降沿负梯度更新。[1]\"}]}"));
+        when(model.stream(any(Prompt.class))).thenReturn(reactor.core.publisher.Flux.just(response("{\"sections\":[{\"type\":\"COURSE_MATERIAL\",\"content\":\"梯度下降沿负梯度更新。[1]\"}]}")));
         login(3,"student"); int session=create();
         assistant.send(session,Map.of("requestId","grounded","content","梯度下降沿什么方向更新参数"));
         assertEquals("COMPLETED",await(session,"grounded").get("status"));
@@ -121,9 +165,9 @@ class UnifiedAssistantIntegrationTest {
 
     @Test void revocationDuringModelCallPreventsAnswerFromBeingSaved() throws Exception {
         var entered=new CountDownLatch(1); var release=new CountDownLatch(1);
-        when(model.call(any(Prompt.class),any(Duration.class))).thenAnswer(call->{
+        when(model.stream(any(Prompt.class))).thenAnswer(call->{
             entered.countDown(); assertTrue(release.await(10,TimeUnit.SECONDS));
-            return response("{\"sections\":[{\"type\":\"GENERAL\",\"content\":\"不应写入的回答\"}]}");
+            return reactor.core.publisher.Flux.just(response("{\"sections\":[{\"type\":\"GENERAL\",\"content\":\"不应写入的回答\"}]}"));
         });
         login(3,"student"); int session=create();
         assistant.send(session,Map.of("requestId","revoked","content","解释梯度"));
@@ -158,9 +202,9 @@ class UnifiedAssistantIntegrationTest {
 
     @Test void ownerCanDeleteRevokedHistoryAndCancelItsRunningRequest() throws Exception {
         var entered=new CountDownLatch(1);var release=new CountDownLatch(1);
-        when(model.call(any(Prompt.class),any(Duration.class))).thenAnswer(call->{
+        when(model.stream(any(Prompt.class))).thenAnswer(call->{
             entered.countDown();release.await(10,TimeUnit.SECONDS);
-            return response("{\"sections\":[{\"type\":\"GENERAL\",\"content\":\"已取消的回答\"}]}");
+            return reactor.core.publisher.Flux.just(response("{\"sections\":[{\"type\":\"GENERAL\",\"content\":\"已取消的回答\"}]}"));
         });
         login(2,"teacher");int session=create();
         assistant.send(session,Map.of("requestId","removed","content","解释梯度"));

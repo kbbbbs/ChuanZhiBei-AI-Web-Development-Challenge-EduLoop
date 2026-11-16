@@ -2,6 +2,8 @@ package com.cupk.aiacademy.assistant;
 
 import com.cupk.aiacademy.common.Result;
 
+import jakarta.servlet.http.HttpServletResponse;
+
 import org.springframework.web.bind.annotation.*;
 import org.springframework.web.servlet.mvc.method.annotation.SseEmitter;
 
@@ -58,7 +60,23 @@ public class UnifiedAssistantController {
     }
 
     @PostMapping("/sessions/{id}/stream")
-    public SseEmitter stream(@PathVariable int id, @RequestBody Map<String, Object> input) {
+    public SseEmitter stream(
+            @PathVariable int id,
+            @RequestBody Map<String, Object> input,
+            HttpServletResponse response) {
+        streamHeaders(response);
         return assistant.stream(id, input);
+    }
+
+    @GetMapping("/sessions/{id}/requests/{requestId}/events")
+    public SseEmitter events(
+            @PathVariable int id, @PathVariable String requestId, HttpServletResponse response) {
+        streamHeaders(response);
+        return assistant.events(id, requestId);
+    }
+
+    private void streamHeaders(HttpServletResponse response) {
+        response.setHeader("X-Accel-Buffering", "no");
+        response.setHeader("Cache-Control", "no-cache, no-store");
     }
 }
