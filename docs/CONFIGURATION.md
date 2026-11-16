@@ -42,6 +42,7 @@ Linux 限制服务 UID 访问。备份须同时覆盖数据库、私有配置、
 | --- | --- |
 | `AI_INSTALLATION_DIR` | 原生 `./data/installation`；Docker `/app/config/private`，不可由网页指定路径 |
 | `AI_INSTALLATION_TRUSTED_ORIGINS` | Compose 默认 `http://localhost:18080,http://127.0.0.1:18080`；原生前端24678应显式配置其精确浏览器 Origin |
+| `CORS_ALLOWED_ORIGINS` | 逗号分隔的精确浏览器 Origin；默认空，即不开放跨域。前端经同源 `/backend` 代理访问（nginx、Vite），通常无需设置；仅当页面与 API 不同源时配置 |
 | `INSTALLATION_MODEL_HTTP_ALLOWLIST` | 逗号分隔可信模型 HTTP 主机；默认空，不放开任意内网探测，网页不能写该策略 |
 | `WEB_PORT` / `WEB_BIND_ADDRESS` | Compose `18080` / `127.0.0.1`；更改时同步可信 Origin，远端用 TLS 或 SSH 隧道 |
 | `AI_MANAGED_DB_HOST/PORT/NAME/USERNAME` | MySQL 叠加文件固定内部 `db:3306/ai_academy`；不返回浏览器凭证 |
