@@ -5,6 +5,7 @@ import static org.mockito.ArgumentMatchers.*;
 import static org.mockito.Mockito.*;
 
 import com.cupk.aiacademy.agent.core.llm.ChatModelClient;
+import com.cupk.aiacademy.agent.core.llm.ChatModelTimeoutException;
 import com.cupk.aiacademy.common.AuthUtils;
 import com.cupk.aiacademy.common.ForbiddenException;
 import com.cupk.aiacademy.common.UserContext;
@@ -43,12 +44,12 @@ class CourseKnowledgeGraphServiceTest {
         db.execute("CREATE TABLE t_course(id INT PRIMARY KEY,title VARCHAR(100),teacher_id INT)");
         db.execute(
                 "CREATE TABLE course_knowledge_base(course_id INT PRIMARY KEY,kb_id"
-                    + " VARCHAR(40),archived BOOLEAN)");
+                        + " VARCHAR(40),archived BOOLEAN)");
         db.execute("CREATE TABLE native_rag_base(id VARCHAR(40) PRIMARY KEY,owner_id INT)");
         db.execute(
                 "CREATE TABLE native_rag_document(id VARCHAR(40) PRIMARY KEY,kb_id"
-                    + " VARCHAR(40),title VARCHAR(100),document_version INT,parse_revision"
-                    + " INT,active_index_version VARCHAR(40),processing_state VARCHAR(40))");
+                        + " VARCHAR(40),title VARCHAR(100),document_version INT,parse_revision"
+                        + " INT,active_index_version VARCHAR(40),processing_state VARCHAR(40))");
         db.execute(
                 "CREATE TABLE native_rag_index_version(id VARCHAR(40) PRIMARY KEY,document_id"
                     + " VARCHAR(40),state VARCHAR(40),document_version INT,parse_revision INT)");
@@ -222,32 +223,35 @@ class CourseKnowledgeGraphServiceTest {
     }
 
     @Test
-    void generationReportsItsBoundedCoverageAndIncludesAnotherDocumentsFirstChunk()
-            throws Exception {
+    void generationCoversEveryReadyChunkAndAllOfItsText() throws Exception {
         source("first", "c1", "base", "Alpha supports Beta.");
         for (int i = 2; i <= 30; i++)
             db.update(
                     "INSERT INTO native_rag_chunk VALUES(?,?,?,'Alpha supports"
-                        + " Beta.',1,?,'first-index',1,1)",
+                            + " Beta.',1,?,'first-index',1,1)",
                     "c" + i,
                     "first",
                     "base",
                     i);
         db.update(
                 "UPDATE native_rag_chunk SET content='Alpha supports Beta. LateFirstDocumentMarker'"
-                    + " WHERE id='c30'");
-        source("second", "last", "base", "Alpha supports Beta. LastDocumentMarker");
+                        + " WHERE id='c30'");
+        source(
+                "second",
+                "last",
+                "base",
+                "Alpha supports Beta. " + "context ".repeat(400) + "LastDocumentMarker");
         db.update("UPDATE native_rag_document SET processing_state='EMBEDDING' WHERE id='second'");
         graph.generate(10, "coverage");
         var ready = await(10);
         var summary = (Map<?, ?>) ready.get("sourceSummary");
         assertEquals(31, summary.get("availableChunks"));
-        assertEquals(24, summary.get("includedChunks"));
+        assertEquals(31, summary.get("includedChunks"));
         assertEquals(1, summary.get("processingDocuments"));
         assertEquals(2, ((Number) summary.get("includedDocuments")).intValue());
-        assertEquals(true, summary.get("truncated"));
+        assertEquals(false, summary.get("truncated"));
         var prompts = org.mockito.ArgumentCaptor.forClass(Prompt.class);
-        verify(model, times(24)).call(prompts.capture(), any(Duration.class));
+        verify(model, times(31)).call(prompts.capture(), any(Duration.class));
         assertTrue(
                 prompts.getAllValues().stream()
                         .anyMatch(prompt -> prompt.getContents().contains("LastDocumentMarker")));
@@ -256,6 +260,112 @@ class CourseKnowledgeGraphServiceTest {
                         .anyMatch(
                                 prompt ->
                                         prompt.getContents().contains("LateFirstDocumentMarker")));
+    }
+
+    @Test
+    void aTransientModelTimeoutRetriesTheSameChunk() throws Exception {
+        source("doc", "chunk", "base", "Alpha supports Beta.");
+        when(model.call(any(Prompt.class), any(Duration.class)))
+                .thenThrow(new ChatModelTimeoutException("timeout", null))
+                .thenReturn(response("{\"nodes\":[{\"label\":\"Alpha\"}],\"relations\":[]}"));
+        graph.generate(10, "transient-timeout");
+        assertEquals("COMPLETED", job(await(10)).get("status"));
+        verify(model, times(2)).call(any(Prompt.class), any(Duration.class));
+    }
+
+    @Test
+    void failedWorkCanResumeAfterServiceRecreationWithoutRepeatingSavedChunks() throws Exception {
+        source("first", "c1", "base", "Alpha supports Beta. FirstMarker");
+        source("second", "c2", "base", "Alpha supports Beta. SecondMarker");
+        var calls = new java.util.concurrent.atomic.AtomicInteger();
+        when(model.call(any(Prompt.class), any(Duration.class)))
+                .thenAnswer(
+                        call -> {
+                            if (calls.incrementAndGet() > 1)
+                                throw new ChatModelTimeoutException("timeout", null);
+                            return response("{\"nodes\":[{\"label\":\"Alpha\"}],\"relations\":[]}");
+                        });
+        graph.generate(10, "partial-failure");
+        var failed = job(await(10));
+        assertEquals("FAILED", failed.get("status"));
+        assertEquals(1, failed.get("savedChunks"));
+        assertTrue(failed.get("error").toString().contains("超时"));
+        assertFalse(failed.get("error").toString().contains("配置"));
+        graph.shutdown();
+        graph =
+                new CourseKnowledgeGraphService(
+                        db,
+                        new ObjectMapper(),
+                        (PermissionService)
+                                org.springframework.test.util.ReflectionTestUtils.getField(
+                                        graph, "permissions"),
+                        (RagAuthorizationService)
+                                org.springframework.test.util.ReflectionTestUtils.getField(
+                                        graph, "authorization"),
+                        (CourseKnowledgeService)
+                                org.springframework.test.util.ReflectionTestUtils.getField(
+                                        graph, "libraries"),
+                        model);
+        graph.initialize();
+        clearInvocations(model);
+        when(model.call(any(Prompt.class), any(Duration.class)))
+                .thenReturn(response("{\"nodes\":[{\"label\":\"Beta\"}],\"relations\":[]}"));
+        graph.generate(10, "resume-partial");
+        var completed = await(10);
+        assertEquals("COMPLETED", job(completed).get("status"));
+        assertEquals(2, job(completed).get("savedChunks"));
+        var prompt = org.mockito.ArgumentCaptor.forClass(Prompt.class);
+        verify(model, times(1)).call(prompt.capture(), any(Duration.class));
+        assertTrue(prompt.getValue().getContents().contains("SecondMarker"));
+        assertEquals(2, list(completed, "nodes").size());
+    }
+
+    @Test
+    void legacyFailureIsExplainedWithoutClaimingInvalidModelConfiguration() {
+        db.update(
+                "INSERT INTO"
+                    + " course_graph_job(id,course_id,request_id,owner_id,status,error_text,current_chunk,total_chunks)"
+                    + " VALUES('old-failure',10,'old-failure',7,'FAILED','图谱生成失败，请检查模型配置后重试',9,24)");
+        var old = job(graph.read(10));
+        assertEquals(0, old.get("savedChunks"));
+        assertFalse(old.get("error").toString().contains("检查模型配置"));
+    }
+
+    @Test
+    void resumingReextractsAnyCheckpointWhoseParseRevisionChanged() throws Exception {
+        source("first", "c1", "base", "Alpha supports Beta.");
+        source("second", "c2", "base", "Alpha supports Beta.");
+        when(model.call(any(Prompt.class), any(Duration.class)))
+                .thenReturn(response("{\"nodes\":[{\"label\":\"Alpha\"}],\"relations\":[]}"))
+                .thenThrow(new IllegalStateException("provider unavailable"));
+        graph.generate(10, "before-revision-change");
+        assertEquals(1, job(await(10)).get("savedChunks"));
+        db.update("UPDATE native_rag_document SET parse_revision=2 WHERE id='first'");
+        db.update("UPDATE native_rag_index_version SET parse_revision=2 WHERE document_id='first'");
+        db.update("UPDATE native_rag_chunk SET parse_revision=2 WHERE document_id='first'");
+        clearInvocations(model);
+        when(model.call(any(Prompt.class), any(Duration.class)))
+                .thenReturn(response("{\"nodes\":[{\"label\":\"Beta\"}],\"relations\":[]}"));
+        graph.generate(10, "after-revision-change");
+        assertEquals("COMPLETED", job(await(10)).get("status"));
+        verify(model, times(2)).call(any(Prompt.class), any(Duration.class));
+    }
+
+    @Test
+    void existingJobTableReceivesTheResumeColumnWithoutLosingItsRows() {
+        db.update(
+                "INSERT INTO course_graph_job(id,course_id,request_id,owner_id,status)"
+                    + " VALUES('legacy',10,'legacy',7,'FAILED')");
+        db.execute("ALTER TABLE course_graph_job DROP COLUMN resume_job_id");
+        graph.initialize();
+        assertEquals(
+                1,
+                db.queryForObject(
+                        "SELECT COUNT(*) FROM course_graph_job WHERE id='legacy'", Integer.class));
+        assertNull(
+                db.queryForObject(
+                        "SELECT resume_job_id FROM course_graph_job WHERE id='legacy'",
+                        String.class));
     }
 
     @Test
@@ -299,7 +409,7 @@ class CourseKnowledgeGraphServiceTest {
     void restartingMarksRunningJobsInterruptedAndAdministratorCannotReadCourseGraph() {
         db.update(
                 "INSERT INTO course_graph_job(id,course_id,request_id,owner_id,status)"
-                    + " VALUES('old',10,'old',7,'RUNNING')");
+                        + " VALUES('old',10,'old',7,'RUNNING')");
         graph.initialize();
         assertEquals("INTERRUPTED", job(graph.read(10)).get("status"));
         login(1, "admin");

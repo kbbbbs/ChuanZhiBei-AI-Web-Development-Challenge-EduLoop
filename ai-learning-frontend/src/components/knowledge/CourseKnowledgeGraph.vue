@@ -19,7 +19,7 @@
           type="primary"
           :loading="submitting"
           @click="generate"
-          >{{ graph.nodes.length ? '更新知识图谱' : '生成知识图谱' }}</el-button
+          >{{ generateLabel }}</el-button
         >
         <el-button v-if="canManage && running" :loading="stopping" @click="stop"
           >停止生成</el-button
@@ -37,7 +37,7 @@
       <el-button v-if="!forbidden" link @click="load">重新加载</el-button>
     </el-alert>
     <p v-if="running" class="graph-status" role="status">
-      正在从课程资料生成知识图谱<span v-if="progressTotal"
+      正在逐片段处理全部可用课程资料<span v-if="progressTotal"
         >，已处理 {{ progressCurrent }}/{{ progressTotal }} 个资料片段</span
       >。可以离开页面，稍后返回查看。
     </p>
@@ -48,6 +48,9 @@
       :closable="false"
       show-icon
     />
+    <p v-if="!running && retryable && savedChunks" class="graph-status">
+      已保存 {{ savedChunks }}/{{ progressTotal }} 个资料片段，可继续生成。
+    </p>
     <el-alert
       v-if="graph.stale"
       title="部分课程资料已更新，当前图谱仅展示仍可访问的来源。"
@@ -213,6 +216,11 @@ const running = computed(() =>
 const canManage = computed(
   () => user.isTeacher && graph.value.canManage === true,
 )
+const retryable = computed(() => ['FAILED', 'INTERRUPTED', 'CANCELLED'].includes(job.value.status))
+const savedChunks = computed(() => Number(job.value.savedChunks || 0))
+const generateLabel = computed(() => retryable.value
+  ? (savedChunks.value ? '继续生成' : '重新生成')
+  : (graph.value.nodes.length ? '更新知识图谱' : '生成知识图谱'))
 const jobError = computed(() =>
   ['FAILED', 'INTERRUPTED', 'CANCELLED'].includes(
     String(job.value.status).toUpperCase(),

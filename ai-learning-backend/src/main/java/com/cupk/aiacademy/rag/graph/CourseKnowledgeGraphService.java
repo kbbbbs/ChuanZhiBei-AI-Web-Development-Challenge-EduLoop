@@ -1,6 +1,7 @@
 package com.cupk.aiacademy.rag.graph;
 
 import com.cupk.aiacademy.agent.core.llm.ChatModelClient;
+import com.cupk.aiacademy.agent.core.llm.ChatModelTimeoutException;
 import com.cupk.aiacademy.common.AuthUtils;
 import com.cupk.aiacademy.common.BusinessException;
 import com.cupk.aiacademy.common.ForbiddenException;
@@ -17,10 +18,13 @@ import jakarta.annotation.PreDestroy;
 import org.springframework.ai.chat.messages.SystemMessage;
 import org.springframework.ai.chat.messages.UserMessage;
 import org.springframework.ai.chat.prompt.Prompt;
+import org.springframework.ai.retry.TransientAiException;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.datasource.DataSourceTransactionManager;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.support.TransactionTemplate;
+import org.springframework.web.client.HttpStatusCodeException;
+import org.springframework.web.client.ResourceAccessException;
 
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
@@ -32,8 +36,6 @@ import java.util.concurrent.*;
 /** Course concept claims retain atomic source fragments so revocation precedes graph merging. */
 @Service
 public class CourseKnowledgeGraphService {
-    private static final int MAX_CHUNKS = 24;
-    private static final int CHUNK_CHARACTERS = 2400;
     private static final String SOURCE_SELECT =
             "SELECT c.*,d.title,b.owner_id FROM native_rag_chunk c JOIN native_rag_document d ON"
                 + " d.id=c.document_id JOIN native_rag_base b ON b.id=d.kb_id JOIN"
@@ -87,11 +89,22 @@ public class CourseKnowledgeGraphService {
                     + " INT NOT NULL,request_id VARCHAR(80) NOT NULL,owner_id INT NOT NULL,status"
                     + " VARCHAR(20) NOT NULL,error_text VARCHAR(500),current_chunk INT NOT NULL"
                     + " DEFAULT 0,total_chunks INT NOT NULL DEFAULT 0,sequence_no BIGINT"
-                    + " AUTO_INCREMENT UNIQUE,created_at TIMESTAMP DEFAULT"
-                    + " CURRENT_TIMESTAMP,updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,"
+                    + " AUTO_INCREMENT UNIQUE,resume_job_id VARCHAR(36),created_at TIMESTAMP"
+                    + " DEFAULT CURRENT_TIMESTAMP,updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,"
                     + "UNIQUE(course_id,request_id))");
+        if (Arrays.stream(
+                        db.queryForRowSet("SELECT * FROM course_graph_job WHERE 1=0")
+                                .getMetaData()
+                                .getColumnNames())
+                .noneMatch("resume_job_id"::equalsIgnoreCase))
+            db.execute("ALTER TABLE course_graph_job ADD COLUMN resume_job_id VARCHAR(36)");
+        db.execute(
+                "CREATE TABLE IF NOT EXISTS course_graph_fragment(job_id VARCHAR(36) NOT"
+                    + " NULL,chunk_id VARCHAR(40) NOT NULL,index_version VARCHAR(40) NOT"
+                    + " NULL,document_version INT NOT NULL,parse_revision INT NOT"
+                    + " NULL,fragment_json MEDIUMTEXT NOT NULL,PRIMARY KEY(job_id,chunk_id))");
         db.update(
-                "UPDATE course_graph_job SET status='INTERRUPTED',error_text='服务已重启，请重新生成图谱',"
+                "UPDATE course_graph_job SET status='INTERRUPTED',error_text='服务已重启，已保存的进度可以继续生成',"
                         + "updated_at=CURRENT_TIMESTAMP WHERE status='RUNNING'");
     }
 
@@ -193,7 +206,7 @@ public class CourseKnowledgeGraphService {
                             List<Map<String, Object>> previous =
                                     db.queryForList(
                                             "SELECT id,owner_id FROM course_graph_job WHERE"
-                                                + " course_id=? AND request_id=?",
+                                                    + " course_id=? AND request_id=?",
                                             courseId,
                                             requestId);
                             if (!previous.isEmpty()) {
@@ -205,18 +218,32 @@ public class CourseKnowledgeGraphService {
                             }
                             if (!db.queryForList(
                                             "SELECT id FROM course_graph_job WHERE course_id=? AND"
-                                                + " status='RUNNING'",
+                                                    + " status='RUNNING'",
                                             courseId)
                                     .isEmpty()) throw new BusinessException("本课程图谱正在生成，请等待或先停止");
                             String id = UUID.randomUUID().toString();
+                            List<Map<String, Object>> last =
+                                    db.queryForList(
+                                            "SELECT id,status,owner_id FROM course_graph_job WHERE"
+                                                + " course_id=? ORDER BY sequence_no DESC LIMIT 1",
+                                            courseId);
+                            String resume = null;
+                            if (!last.isEmpty()
+                                    && Objects.equals(
+                                            number(last.getFirst().get("owner_id")),
+                                            actor.getUserId())
+                                    && Set.of("FAILED", "INTERRUPTED", "CANCELLED")
+                                            .contains(text(last.getFirst().get("status"))))
+                                resume = text(last.getFirst().get("id"));
                             db.update(
                                     "INSERT INTO"
-                                        + " course_graph_job(id,course_id,request_id,owner_id,status)"
-                                        + " VALUES(?,?,?,?,'RUNNING')",
+                                        + " course_graph_job(id,course_id,request_id,owner_id,status,resume_job_id)"
+                                        + " VALUES(?,?,?,?,'RUNNING',?)",
                                     id,
                                     courseId,
                                     requestId,
-                                    actor.getUserId());
+                                    actor.getUserId(),
+                                    resume);
                             return id;
                         });
         if (jobId != null) {
@@ -253,26 +280,64 @@ public class CourseKnowledgeGraphService {
             requireTeacher(courseId);
             List<RagSearchHit> available = readySources(courseId);
             if (available.isEmpty()) throw new BusinessException("还没有可用的课程资料，请上传资料或等待资料处理完成后重新生成");
-            List<RagSearchHit> selected = selectSources(available);
+            List<RagSearchHit> selected = available;
             Map<String, Object> summary = coverage(courseId, available, selected);
             String versions = write(sourceVersions(available));
             db.update(
                     "UPDATE course_graph_job SET total_chunks=?,updated_at=CURRENT_TIMESTAMP WHERE"
-                        + " id=?",
+                            + " id=?",
                     selected.size(),
                     jobId);
             List<Map<String, Object>> fragments = new ArrayList<>();
+            String resumeJob =
+                    db.queryForObject(
+                            "SELECT resume_job_id FROM course_graph_job WHERE id=?",
+                            String.class,
+                            jobId);
             for (int index = 0; index < selected.size(); index++) {
                 requireRunning(courseId, jobId);
                 RagSearchHit source = selected.get(index);
                 if (!readableSource(courseId, source, UserContext.get()))
                     throw new ForbiddenException("生成资料权限或版本已改变，请重新生成");
-                fragments.add(extract(source));
-                db.update(
-                        "UPDATE course_graph_job SET current_chunk=?,updated_at=CURRENT_TIMESTAMP"
-                            + " WHERE id=? AND status='RUNNING'",
-                        index + 1,
-                        jobId);
+                List<Map<String, Object>> saved =
+                        db.queryForList(
+                                "SELECT fragment_json FROM course_graph_fragment WHERE job_id=? AND"
+                                    + " chunk_id=? AND index_version=? AND document_version=? AND"
+                                    + " parse_revision=?",
+                                resumeJob,
+                                source.chunkId(),
+                                source.indexVersion(),
+                                source.documentVersion(),
+                                source.parseRevision());
+                Map<String, Object> fragment =
+                        saved.isEmpty()
+                                ? extractWithRetry(courseId, jobId, source)
+                                : readMap(text(saved.getFirst().get("fragment_json")));
+                fragments.add(fragment);
+                int completed = index + 1;
+                transactions.executeWithoutResult(
+                        status -> {
+                            db.queryForMap(
+                                    "SELECT status FROM course_graph_job WHERE id=? FOR UPDATE",
+                                    jobId);
+                            requireRunning(courseId, jobId);
+                            db.update(
+                                    "INSERT INTO"
+                                        + " course_graph_fragment(job_id,chunk_id,index_version,document_version,parse_revision,fragment_json)"
+                                        + " VALUES(?,?,?,?,?,?)",
+                                    jobId,
+                                    source.chunkId(),
+                                    source.indexVersion(),
+                                    source.documentVersion(),
+                                    source.parseRevision(),
+                                    write(fragment));
+                            db.update(
+                                    "UPDATE course_graph_job SET"
+                                        + " current_chunk=?,updated_at=CURRENT_TIMESTAMP WHERE id=?"
+                                        + " AND status='RUNNING'",
+                                    completed,
+                                    jobId);
+                        });
             }
             transactions.executeWithoutResult(
                     status -> {
@@ -285,7 +350,7 @@ public class CourseKnowledgeGraphService {
                         requireRunning(courseId, jobId);
                         if (db.queryForObject(
                                         "SELECT COUNT(*) FROM course_graph_snapshot WHERE"
-                                            + " course_id=?",
+                                                + " course_id=?",
                                         Integer.class,
                                         courseId)
                                 == 0)
@@ -313,12 +378,7 @@ public class CourseKnowledgeGraphService {
                                 jobId);
                     });
         } catch (Exception failure) {
-            String message =
-                    failure instanceof BusinessException
-                                    || failure instanceof ForbiddenException
-                                    || failure instanceof RagAccessException
-                            ? shortText(failure.getMessage(), 400)
-                            : "图谱生成失败，请检查模型配置后重试";
+            String message = failureMessage(failure);
             db.update(
                     "UPDATE course_graph_job SET"
                         + " status='FAILED',error_text=?,updated_at=CURRENT_TIMESTAMP WHERE id=?"
@@ -329,6 +389,49 @@ public class CourseKnowledgeGraphService {
             running.remove(jobId);
             UserContext.clear();
         }
+    }
+
+    private Map<String, Object> extractWithRetry(int courseId, String jobId, RagSearchHit source)
+            throws InterruptedException {
+        for (int attempt = 0; ; attempt++) {
+            requireRunning(courseId, jobId);
+            try {
+                return extract(source);
+            } catch (RuntimeException failure) {
+                if (attempt >= 1
+                        || !transientFailure(failure)
+                        || Thread.currentThread().isInterrupted()) throw failure;
+                Thread.sleep(500);
+            }
+        }
+    }
+
+    private boolean transientFailure(Throwable failure) {
+        for (Throwable cause = failure; cause != null; cause = cause.getCause()) {
+            if (cause instanceof ChatModelTimeoutException
+                    || cause instanceof TransientAiException
+                    || cause instanceof ResourceAccessException
+                    || cause instanceof java.io.IOException) return true;
+            if (cause instanceof HttpStatusCodeException status
+                    && (status.getStatusCode().value() == 429
+                            || status.getStatusCode().is5xxServerError())) return true;
+        }
+        return false;
+    }
+
+    private String failureMessage(Exception failure) {
+        if (failure instanceof BusinessException
+                || failure instanceof ForbiddenException
+                || failure instanceof RagAccessException)
+            return shortText(failure.getMessage(), 330) + "。已保存完成进度，可继续生成。";
+        for (Throwable cause = failure; cause != null; cause = cause.getCause()) {
+            if (cause instanceof ChatModelTimeoutException) return "模型响应超时，已保存完成进度，可继续生成。";
+            if (cause instanceof HttpStatusCodeException status
+                    && (status.getStatusCode().value() == 401
+                            || status.getStatusCode().value() == 403))
+                return "模型服务鉴权失败，请管理员检查服务凭证后继续生成。已完成进度已保存。";
+        }
+        return "本次模型调用未完成，已保存完成进度，可继续生成。若持续失败，请管理员检查模型服务状态。";
     }
 
     private Map<String, Object> extract(RagSearchHit source) {
@@ -455,62 +558,6 @@ public class CourseKnowledgeGraphService {
         return result;
     }
 
-    private List<RagSearchHit> selectSources(List<RagSearchHit> available) {
-        Map<String, List<RagSearchHit>> documents = new LinkedHashMap<>();
-        available.forEach(
-                hit ->
-                        documents
-                                .computeIfAbsent(hit.documentId(), id -> new ArrayList<>())
-                                .add(hit));
-        Map<String, Integer> quotas = new LinkedHashMap<>();
-        int budget = Math.min(MAX_CHUNKS, available.size());
-        for (int allocated = 0; allocated < budget; ) {
-            for (var document : documents.entrySet()) {
-                int assigned = quotas.getOrDefault(document.getKey(), 0);
-                if (assigned < document.getValue().size()) {
-                    quotas.put(document.getKey(), assigned + 1);
-                    allocated++;
-                }
-                if (allocated == budget) break;
-            }
-        }
-        List<RagSearchHit> selected = new ArrayList<>();
-        for (int index = 0; selected.size() < budget; index++) {
-            for (var document : documents.entrySet()) {
-                int quota = quotas.getOrDefault(document.getKey(), 0);
-                if (index < quota) {
-                    List<RagSearchHit> chunks = document.getValue();
-                    int position =
-                            quota == 1
-                                    ? 0
-                                    : (int)
-                                            Math.round(
-                                                    (double) index
-                                                            * (chunks.size() - 1)
-                                                            / (quota - 1));
-                    RagSearchHit hit = chunks.get(position);
-                    selected.add(
-                            new RagSearchHit(
-                                    hit.chunkId(),
-                                    hit.documentId(),
-                                    hit.kbId(),
-                                    hit.title(),
-                                    shortText(hit.content(), CHUNK_CHARACTERS),
-                                    hit.page(),
-                                    hit.ordinal(),
-                                    hit.score(),
-                                    hit.citation(),
-                                    hit.visuals(),
-                                    hit.indexVersion(),
-                                    hit.documentVersion(),
-                                    hit.parseRevision()));
-                }
-                if (selected.size() == MAX_CHUNKS) break;
-            }
-        }
-        return selected;
-    }
-
     private Map<String, Object> coverage(
             int courseId, List<RagSearchHit> available, List<RagSearchHit> selected) {
         Map<String, Object> summary = new LinkedHashMap<>();
@@ -523,17 +570,8 @@ public class CourseKnowledgeGraphService {
         summary.put("availableChunks", available.size());
         summary.put("includedChunks", selected.size());
         summary.put("characters", selected.stream().mapToInt(hit -> hit.content().length()).sum());
-        Map<String, Integer> originalLengths = new HashMap<>();
-        available.forEach(hit -> originalLengths.put(hit.chunkId(), hit.content().length()));
-        summary.put(
-                "truncated",
-                selected.size() < available.size()
-                        || selected.stream()
-                                .anyMatch(
-                                        hit ->
-                                                hit.content().length()
-                                                        < originalLengths.get(hit.chunkId())));
-        summary.put("selection", "按资料轮转分配额度，在每份资料内均匀取样，最多24个片段，每片段最多2400字");
+        summary.put("truncated", false);
+        summary.put("selection", "按当前可用索引逐片段处理全部资料，保存完成进度");
         summary.put(
                 "processingDocuments",
                 db.queryForObject(
@@ -627,7 +665,7 @@ public class CourseKnowledgeGraphService {
         List<Map<String, Object>> jobs =
                 db.queryForList(
                         "SELECT * FROM course_graph_job WHERE course_id=? ORDER BY sequence_no DESC"
-                            + " LIMIT 1",
+                                + " LIMIT 1",
                         courseId);
         if (jobs.isEmpty()) return null;
         Map<String, Object> row = jobs.getFirst();
@@ -635,6 +673,14 @@ public class CourseKnowledgeGraphService {
         result.put("id", row.get("id"));
         result.put("status", row.get("status"));
         result.put("error", row.get("error_text"));
+        if ("图谱生成失败，请检查模型配置后重试".equals(row.get("error_text")))
+            result.put("error", "上次生成未完成，可以重新生成。旧任务未保存中间结果。");
+        result.put(
+                "savedChunks",
+                db.queryForObject(
+                        "SELECT COUNT(*) FROM course_graph_fragment WHERE job_id=?",
+                        Integer.class,
+                        row.get("id")));
         result.put("currentChunk", row.get("current_chunk"));
         result.put("totalChunks", row.get("total_chunks"));
         return result;

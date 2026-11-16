@@ -68,6 +68,7 @@ async function fixture(
     denied = false,
     graphEvidence = false,
     large = false,
+    recoverable = false,
   } = {},
 ) {
   await page.addInitScript((role) => {
@@ -110,6 +111,11 @@ async function fixture(
         relations: [],
       })
     if (path === '/api/courses/41/knowledge-graph') {
+      if (recoverable && !generated)
+        return ok({ ...readyGraph, nodes: [], relations: [], job: {
+          id: 'failed-job', status: 'FAILED', currentChunk: 9, totalChunks: 50,
+          savedChunks: 9, error: '模型响应超时，已保存进度，可以继续生成。',
+        } })
       if (denied)
         return route.fulfill({
           status: 403,
@@ -131,8 +137,8 @@ async function fixture(
           job: {
             id: 'job-1',
             status: 'RUNNING',
-            currentChunk: 1,
-            totalChunks: 24,
+            currentChunk: recoverable ? 9 : 1,
+            totalChunks: recoverable ? 50 : 24,
           },
         })
       return ok({
@@ -226,6 +232,20 @@ test('course management opens the current courses graph and detail has its graph
   expect(
     calls.some((call) => call.path === '/api/rag/knowledge-bases'),
   ).toBeFalsy()
+})
+
+test('returning to a failed graph restores saved progress and offers continue', async ({ page }) => {
+  const calls = await fixture(page, { recoverable: true })
+  await page.goto('/courses/41?tab=graph')
+  await expect(page.getByText('已保存 9/50 个资料片段，可继续生成。', { exact: true })).toBeVisible()
+  await page.goto('/courses/42?tab=graph')
+  await page.goto('/courses/41?tab=graph')
+  await expect(page.getByRole('button', { name: '继续生成', exact: true })).toBeVisible()
+  expect(calls.filter(call => call.path.endsWith('/generate'))).toHaveLength(0)
+  await page.getByRole('button', { name: '继续生成', exact: true }).click()
+  await expect(page.getByRole('status')).toContainText('9/50')
+  await expect(page.locator('.vue-flow__node').filter({ hasText: '监督学习' })).toBeVisible()
+  expect(calls.filter(call => call.path.endsWith('/generate'))).toHaveLength(1)
 })
 
 test('teacher generates course graph and refreshing resumes the job', async ({
