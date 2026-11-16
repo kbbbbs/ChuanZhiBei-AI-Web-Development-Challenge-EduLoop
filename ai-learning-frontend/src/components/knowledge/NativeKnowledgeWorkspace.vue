@@ -74,7 +74,7 @@
             <el-alert v-if="searchError" :title="searchError" type="error" :closable="false" show-icon />
             <p v-if="searchCancelled" class="muted">已停止检索，本次未完成。</p>
             <el-empty v-if="searched && !hits.length && !searching && !searchError" description="未检索到相关资料，请调整关键词或上传资料" />
-            <div v-for="(hit,index) in hits" :key="hit.chunkId" class="search-hit"><div class="hit-title"><strong>{{ hit.title }}</strong><el-tag v-if="hit.visuals?.length" size="small" type="info">含图 {{ hit.visuals.length }}</el-tag><el-tag size="small">排序分数 {{ Number(hit.score || 0).toFixed(3) }}</el-tag></div><p class="source-position">{{ hit.page ? `第 ${hit.page} 页 · ` : '' }}片段 {{ hit.ordinal ?? index + 1 }}<span v-if="sourceVersionLabel(hit)"> · {{ sourceVersionLabel(hit) }}</span></p><pre>{{ hit.content }}</pre><RagCitations :citations="[hit]" /></div>
+            <div v-for="(hit,index) in hits" :key="hit.chunkId" class="search-hit"><div class="hit-title"><strong>{{ hit.title }}</strong><el-tag v-if="hit.visuals?.length" size="small" type="info">含图 {{ hit.visuals.length }}</el-tag><el-tag size="small">排序分数 {{ Number(hit.score || 0).toFixed(3) }}</el-tag></div><p class="source-position">{{ hit.page ? `第 ${hit.page} 页 · ` : '' }}片段 {{ hit.ordinal ?? index + 1 }}<span v-if="sourceVersionLabel(hit)"> · {{ sourceVersionLabel(hit) }}</span></p><RagCitations :citations="[hit]" inline /></div>
           </el-tab-pane>
         </el-tabs>
       </template>
@@ -89,7 +89,18 @@
       <DocumentPageReview v-if="pageReviewVisible && reviewFile" :document="reviewFile" :job="documentJobs[reviewFile.id]" :can-retry="canWrite" :busy="!!processingBusy[reviewFile.id] || isProcessingActive(reviewFile, documentJobs[reviewFile.id])" @retry="retryParsing(reviewFile,$event)" @apply="applyEdits(reviewFile)" @saved="loadDocuments" />
     </el-drawer>
     <el-drawer v-model="previewVisible" :title="previewFile?.title || previewFile?.file_name || '原文出处'" size="min(720px, 96vw)">
-      <div v-loading="previewLoading"><el-alert v-if="previewError" :title="previewError" type="error" :closable="false" /><el-alert v-if="previewFile?.parse_warning" :title="previewFile.parse_warning" type="warning" :closable="false" /><el-empty v-if="!previewError && !chunks.length && !previewLoading" description="暂无可读片段，请确认解析状态" /><div v-for="chunk in chunks" :key="chunk.id || chunk.chunkId" class="document-chunk"><p class="source-position">{{ chunk.page ? `第 ${chunk.page} 页 · ` : '' }}片段 {{ chunk.ordinal }}</p><pre>{{ chunk.content }}</pre></div><el-button v-if="previewFile" @click="download(previewFile)">下载原始文件</el-button></div>
+      <div v-loading="previewLoading">
+        <el-alert v-if="previewError" :title="previewError" type="error" :closable="false" />
+        <template v-else-if="!previewLoading">
+          <div v-if="sourcePages.length" class="source-page-navigation">
+            <el-button :disabled="sourcePageIndex === 0" @click="sourcePageIndex--">上一页</el-button>
+            <span>第 {{ sourcePages[sourcePageIndex]?.pageNumber }} 页 / 共 {{ sourcePages.length }} 页</span>
+            <el-button :disabled="sourcePageIndex >= sourcePages.length - 1" @click="sourcePageIndex++">下一页</el-button>
+          </div>
+          <OriginalPagePreview v-if="previewVisible && previewFile" :document-id="previewFile.id" :page="sourcePages[sourcePageIndex]?.pageNo" :version="Number(previewFile.document_version || previewFile.documentVersion || 1)" />
+        </template>
+        <el-button v-if="previewFile" @click="download(previewFile)">下载原始文件</el-button>
+      </div>
     </el-drawer>
   </div>
 </template>
@@ -107,6 +118,7 @@ import RagCitations from './RagCitations.vue'
 import RagAnswerStatus from './RagAnswerStatus.vue'
 import DocumentProcessingStatus from './DocumentProcessingStatus.vue'
 import DocumentPageReview from './DocumentPageReview.vue'
+import OriginalPagePreview from './OriginalPagePreview.vue'
 import ErrorNotice from '@/components/ui/ErrorNotice.vue'
 import { documentIdOf, jobIdOf, isProcessingActive } from '@/utils/documentProcessing'
 const props = defineProps({ manage: { type: Boolean, default: false } })
@@ -120,7 +132,7 @@ const activeTab = ref('documents'), editVisible = ref(false), editing = ref(fals
 const form = reactive({ name: '', description: '' })
 const documentJobs = ref({}), jobErrors = ref({}), processingBusy = ref({})
 const pageReviewVisible = ref(false), reviewFile = ref(null)
-const previewVisible = ref(false), previewLoading = ref(false), previewError = ref(''), previewFile = ref(null), chunks = ref([])
+const previewVisible = ref(false), previewLoading = ref(false), previewError = ref(''), previewFile = ref(null), sourcePages = ref([]), sourcePageIndex = ref(0)
 const searchQuery = ref(''), searchMode = ref(''), searching = ref(false), searched = ref(false), searchWarning = ref(''), searchError = ref(''), hits = ref([])
 const searchCancelled = ref(false)
 const searchActualMode = ref(''), searchDegradedReason = ref(null), searchIndexVersions = ref([])
@@ -258,9 +270,9 @@ async function deleteFile(doc) {
 }
 async function previewDocument(doc) {
   const version = ++previewVersion
-  previewFile.value = doc; previewVisible.value = true; previewLoading.value = true; previewError.value = ''; chunks.value = []
-  try { const list = rag.ragList(await rag.getDocumentChunks(doc.id)); if (version === previewVersion) chunks.value = list }
-  catch (e) { if (version === previewVersion) previewError.value = failure(e,'无法读取资料片段') }
+  previewFile.value = doc; previewVisible.value = true; previewLoading.value = true; previewError.value = ''; sourcePages.value = []; sourcePageIndex.value = 0
+  try { const list = rag.ragList(await rag.getDocumentPages(doc.id, doc.document_version || doc.documentVersion || 1)); if (version === previewVersion) sourcePages.value = list.filter(page => (page.pageNumber ?? page.page_number) != null).map(page => ({ pageNo: Number(page.pageNo ?? page.page_no), pageNumber: Number(page.pageNumber ?? page.page_number) })) }
+  catch (e) { if (version === previewVersion) previewError.value = failure(e,'无法读取原页列表') }
   finally { if (version === previewVersion) previewLoading.value = false }
 }
 async function download(doc) {
@@ -304,6 +316,7 @@ defineExpose({openCreate,loadLibraries})
 </script>
 
 <style scoped>
+.source-page-navigation { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
 .native-kb-workspace { display:grid; grid-template-columns:272px minmax(0,1fr); gap:var(--space-5); align-items:start; }
 .library-panel,.workspace-main { background:var(--surface-base); border:1px solid var(--line-subtle); border-radius:var(--radius-lg); padding:var(--space-5); min-width:0; box-shadow:var(--shadow-1); }
 .panel-heading,.workspace-heading,.heading-actions,.document-toolbar,.search-toolbar,.chat-toolbar,.input-footer,.hit-title { display:flex; align-items:center; gap:10px; flex-wrap:wrap; }

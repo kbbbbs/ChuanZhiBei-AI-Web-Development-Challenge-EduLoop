@@ -45,7 +45,7 @@
               <div class="draft-actions"><el-button size="small" @click="dropDraft(selected.pageNo)">撤销本页修改</el-button></div>
             </template>
             <template v-else>
-              <pre v-if="currentText(selected)">{{ currentText(selected) }}</pre><p v-else class="review-note">该{{ paged ? '页' : '位置' }}尚无可用文本</p>
+              <div v-if="currentText(selected)" class="page-text-preview" data-testid="page-text-preview" v-html="renderMarkdown(currentText(selected), { allowRemoteImages: false })"></div><p v-else class="review-note">该{{ paged ? '页' : '位置' }}尚无可用文本</p>
             </template>
             <section class="formula-review" data-testid="formula-review">
               <strong>公式</strong>
@@ -239,6 +239,7 @@ onBeforeUnmount(() => { loadVersion++; pagesController?.abort(); clearImage() })
 </script>
 
 <style scoped>
+.page-text-preview { line-height: 1.8; overflow-wrap: anywhere; overflow-x: auto; }.page-text-preview :deep(table) { border-collapse: collapse; width: 100%; }.page-text-preview :deep(th),.page-text-preview :deep(td) { border: 1px solid var(--line-subtle); padding: 6px 10px; }
 .review-heading,.review-position,.review-actions,.edit-bar,.panel-title { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; }.review-heading h3 { margin: 0; }
 .review-note { color: var(--text-subtle); font-size: var(--text-xs); line-height: 1.7; }.review-warning { color: var(--caution); font-size: var(--text-sm); }
 .edit-bar { position: sticky; top: 0; z-index: 2; justify-content: flex-start; margin: 8px 0 12px; padding: 10px 12px; background: var(--surface-accent); border: 1px solid var(--line-accent); border-radius: var(--radius-md); font-size: var(--text-sm); }.edit-bar span { flex: 1 1 260px; }.edit-bar .el-button + .el-button { margin-left: 0; }

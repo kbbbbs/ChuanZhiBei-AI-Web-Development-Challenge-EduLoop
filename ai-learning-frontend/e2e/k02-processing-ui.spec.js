@@ -212,3 +212,33 @@ test('page text edits are kept locally, saved without reindexing, and applied on
   await review.getByRole('button', { name: '更新检索内容', exact: true }).click()
   await expect.poll(() => calls.filter(call => call.path.endsWith('/page-edits/apply')).length).toBe(1)
 })
+
+ test('page text defaults to formatted preview and edits only on request', async ({ page }) => {
+  await fixture(page, { state: 'COMPLETED', textSource: true })
+  await page.getByRole('button', { name: '查看与修改', exact: true }).click()
+  await expect(page.getByTestId('page-text-preview').getByRole('heading', { name: 'Heading' })).toBeVisible()
+  await expect(page.getByTestId('page-text-editor')).toHaveCount(0)
+  await page.getByTestId('edit-page-text').click()
+  await expect(page.getByRole('textbox', { name: '修改本页文字' })).toHaveValue('# Heading\nText section.')
+  await page.getByRole('textbox', { name: '修改本页文字' }).fill('# Revised\nSaved text')
+  await page.getByRole('button', { name: '保存修改', exact: true }).click()
+  await expect(page.getByTestId('page-text-preview').getByRole('heading', { name: 'Revised' })).toBeVisible()
+  await expect(page.getByTestId('page-text-editor')).toHaveCount(0)
+})
+
+test('document source displays original pages instead of extracted chunks', async ({ page }) => {
+  const calls = await fixture(page, { state: 'COMPLETED' })
+  await page.getByRole('button', { name: '查看出处', exact: true }).click()
+  await expect(page.getByTestId('source-page-image')).toBeVisible()
+  await page.getByRole('button', { name: '下一页', exact: true }).click()
+  await expect.poll(() => calls.some(c => c.path.endsWith('/pages/2/preview'))).toBe(true)
+  await expect(page.locator('.document-chunk')).toHaveCount(0)
+})
+
+test('unpaged originals offer download without fabricating a page image', async ({ page }) => {
+  const calls = await fixture(page, { state: 'COMPLETED', textSource: true })
+  await page.getByRole('button', { name: '查看出处', exact: true }).click()
+  await expect(page.getByText('该资料没有可预览的原页图片，请下载原始文件查看')).toBeVisible()
+  await expect(page.getByRole('button', { name: '下载原始文件', exact: true })).toBeVisible()
+  expect(calls.some(c => c.path.endsWith('/preview'))).toBe(false)
+})
