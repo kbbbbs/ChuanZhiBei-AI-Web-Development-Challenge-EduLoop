@@ -1,6 +1,14 @@
 import { nextTick, onBeforeUnmount, watch } from 'vue'
-import * as echarts from 'echarts'
+import * as echarts from 'echarts/core'
+import { BarChart, LineChart, PieChart } from 'echarts/charts'
+import { GridComponent, LegendComponent, MarkLineComponent, TitleComponent, TooltipComponent } from 'echarts/components'
+import { LabelLayout } from 'echarts/features'
+import { CanvasRenderer } from 'echarts/renderers'
 import { useTheme } from '@/composables/useTheme'
+
+// Only what the charts use; add a series or component here before using it in an option.
+echarts.use([BarChart, LineChart, PieChart, GridComponent, LegendComponent, MarkLineComponent,
+  TitleComponent, TooltipComponent, LabelLayout, CanvasRenderer])
 
 const TOKEN_NAMES = {
   text: '--text-body',
