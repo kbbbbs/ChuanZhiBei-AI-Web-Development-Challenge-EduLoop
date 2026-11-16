@@ -14,9 +14,8 @@ async function fixture(page, { response = {}, chunkResponse = hit, secondFailure
     localStorage.setItem('userId', '7'); localStorage.setItem('roleCode', 'teacher'); localStorage.setItem('username', '检索核验')
   })
   let searches = 0
-  await page.route('**/api/**', async route => {
-    const request = route.request(), path = new URL(request.url()).pathname
-    if (!path.startsWith('/api/')) return route.continue()
+  await page.route('**/backend/**', async route => {
+    const request = route.request(), path = new URL(request.url()).pathname.replace(/^\/backend/, '')
     const ok = data => route.fulfill({ json: { code: '200', data } })
     if (path === '/api/rag/knowledge-bases') return ok([{ id: kb, name: 'K03算法讲义', description: '检索核验', owner_id: 7, knowledge_count: 1 }])
     if (path.endsWith('/documents')) return ok([{ id: doc, title: hit.title, file_name: '讲义.pdf', parse_status: 'success', page_count: 4, chunk_count: 1 }])

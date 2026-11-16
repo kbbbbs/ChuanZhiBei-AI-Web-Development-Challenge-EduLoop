@@ -7,7 +7,7 @@ const api = process.env.RAG_REAL_API || 'http://127.0.0.1:8080'
 const teachingText = '# 二分查找教学示例\n\n二分查找要求数组已经按照升序排列。先检查中间元素，如果目标较小则搜索左半区间，如果目标较大则搜索右半区间，每次将搜索区间缩小一半。\n\n时间复杂度为 O(log n)。对于升序数组 [2, 4, 6, 8, 10, 12, 14]，查找目标 10 时，先比较中间的 8，然后搜索右半区间。空数组应返回未找到；目标不存在时也必须终止。\n\n这是为联测编写的合成教学资料，未包含任何真实学生个人信息或课程成绩。\n'
 
 async function login(request, username) {
-  const response = await request.post(`${api}/auth/login`,{data:{username,password:process.env.RAG_DEMO_PASSWORD || 'test-only'}})
+  const response = await request.post(`${api}/auth/login`,{data:{username,password:process.env.RAG_DEMO_PASSWORD || (process.env.EDULOOP_REVIEW_PASSWORD || '')}})
   const payload = await response.json()
   expect(String(payload.code),`${username} login response code`).toBe('200')
   expect(Boolean(payload.data?.token),'demo login returned a token').toBeTruthy()
@@ -33,7 +33,7 @@ test('real document upload, retrieval, stream citations, history and shared acce
   const errors = []
   page.on('pageerror',error=>errors.push(error.message))
   const externalRequests = []
-  page.on('request',r=>{if(new URL(r.url()).pathname.startsWith('/api/weknora')) externalRequests.push(new URL(r.url()).pathname)})
+  page.on('request',r=>{if(new URL(r.url()).pathname.startsWith('/backend/api/weknora')) externalRequests.push(new URL(r.url()).pathname)})
   let kbId,docId,sessionId,studentContext
   const evidence = {kind:'real-service-integration',syntheticTeachingContent:true,requestMocks:false,modelMocks:false,checks:{}}
   try {
@@ -43,13 +43,13 @@ test('real document upload, retrieval, stream citations, history and shared acce
     const name = `联测示例-二分查找-${Date.now()}`
     await dialog.locator('input').fill(name)
     await dialog.locator('textarea').fill('用于验证资料、引用与共享权限的合成教学资料')
-    const createResponse = page.waitForResponse(r=>new URL(r.url()).pathname==='/api/rag/knowledge-bases'&&r.request().method()==='POST')
+    const createResponse = page.waitForResponse(r=>new URL(r.url()).pathname==='/backend/api/rag/knowledge-bases'&&r.request().method()==='POST')
     await dialog.getByRole('button',{name:'保存',exact:true}).click()
     const created = await (await createResponse).json()
     expect(String(created.code)).toBe('200'); kbId=created.data.id
     await expect(page.locator('.workspace-heading')).toContainText(name)
     await expect(page.getByText('此知识库为私有：只有你可以访问。共享前请检查资料中的个人信息。')).toBeVisible()
-    const uploadResponse = page.waitForResponse(r=>new URL(r.url()).pathname===`/api/rag/knowledge-bases/${kbId}/documents`&&r.request().method()==='POST')
+    const uploadResponse = page.waitForResponse(r=>new URL(r.url()).pathname===`/backend/api/rag/knowledge-bases/${kbId}/documents`&&r.request().method()==='POST')
     await page.locator('input[type=file]').setInputFiles({name:'binary-search.md',mimeType:'text/markdown',buffer:Buffer.from(teachingText,'utf8')})
     const uploaded = await (await uploadResponse).json()
     expect(String(uploaded.code)).toBe('200'); docId=uploaded.data.id
@@ -58,7 +58,7 @@ test('real document upload, retrieval, stream citations, history and shared acce
 
     await page.getByRole('tab',{name:'检索与验证'}).click()
     await page.getByPlaceholder('输入关键词或问题，查看实际命中的原文').fill('二分查找')
-    const searchResponse = page.waitForResponse(r=>new URL(r.url()).pathname==='/api/rag/search')
+    const searchResponse = page.waitForResponse(r=>new URL(r.url()).pathname==='/backend/api/rag/search')
     await page.getByRole('button',{name:'检索',exact:true}).click()
     const searched = await (await searchResponse).json()
     expect(String(searched.code)).toBe('200')

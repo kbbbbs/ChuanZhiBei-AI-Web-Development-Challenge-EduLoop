@@ -39,11 +39,9 @@ async function fixture(page, { state = 'OCR', empty = false, textSource = false,
     failedPages: phase === 'PARTIAL' ? [2] : [], needsReviewPages: phase === 'PARTIAL' ? [2] : [],
     cancelRequested, errorCode: null,
   })
-  await page.route('**/api/**', async route => {
+  await page.route('**/backend/**', async route => {
     const request = route.request()
-    const path = new URL(request.url()).pathname
-    // Vite imports /src/api/*.js; those are application modules, not backend API requests.
-    if (!path.startsWith('/api/')) return route.continue()
+    const path = new URL(request.url()).pathname.replace(/^\/backend/, '')
     const isJson = request.headers()['content-type']?.includes('application/json')
     calls.push({ path, method: request.method(), body: isJson && request.postData() ? request.postDataJSON() : null,
       auth: request.headers().authorization, url: request.url() })

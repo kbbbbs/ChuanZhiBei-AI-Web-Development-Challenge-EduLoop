@@ -45,9 +45,8 @@ async function fixture(page, { legacy = false, invalidId = false, questions = fa
   const visuals = legacy ? [] : [{ ...picture, id: invalidId ? '../bad' : figure }]
   const hit = { chunkId: chunk, documentId: doc, kbId: kb, title: '图文课程资料',
     content: String.raw`1. 网络结构与公式 \[y=Wx+b\]`, page: 1, ordinal: 1, score: 1, citation: '[1]', visuals }
-  await page.route('**/api/**', async route => {
-    const request = route.request(), url = new URL(request.url()), path = url.pathname
-    if (!path.startsWith('/api/')) return route.continue()
+  await page.route('**/backend/**', async route => {
+    const request = route.request(), url = new URL(request.url()), path = url.pathname.replace(/^\/backend/, '')
     state.calls.push({ path, url: request.url(), auth: request.headers().authorization })
     const ok = data => route.fulfill({ json: { code: '200', data } })
     if (path === '/api/rag/knowledge-bases') return ok([{ id: kb, name: '图文课程资料', owner_id: 7, read_only: false, knowledge_count: 1 }])
