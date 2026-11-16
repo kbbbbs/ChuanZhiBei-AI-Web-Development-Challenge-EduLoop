@@ -40,9 +40,9 @@
             <ErrorNotice v-if="documentError" class="document-error" title="资料未加载" :message="documentError" retry-label="重新加载" :busy="documentLoading" @retry="loadDocuments" />
             <el-table :data="documents" v-loading="documentLoading" stripe empty-text="暂无资料">
               <el-table-column label="资料" min-width="180"><template #default="{row}"><strong>{{ row.title || row.file_name }}</strong><div class="muted">{{ row.file_name }}</div><div v-if="row.errorMessage || row.error_message" class="error-text">{{ row.errorMessage || row.error_message }}</div><div v-if="row.parse_warning" class="parse-warning">{{ row.parse_warning }}</div></template></el-table-column>
-              <el-table-column label="处理状态" min-width="250"><template #default="{row}"><DocumentProcessingStatus :document="row" :job="documentJobs[row.id]" :can-write="canWrite" :busy="!!processingBusy[row.id]" :error="jobErrors[row.id] || ''" @cancel="cancelDocumentProcessing(row)" @retry="retryParsing(row,$event)" @reindex="rebuildIndex(row)" /></template></el-table-column>
+              <el-table-column label="处理状态" min-width="250"><template #default="{row}"><DocumentProcessingStatus :document="row" :job="documentJobs[row.id]" :can-write="canWrite" :busy="!!processingBusy[row.id]" :error="jobErrors[row.id] || ''" @cancel="cancelDocumentProcessing(row)" @retry="retryParsing(row,$event)" @reindex="rebuildIndex(row)" @apply-edits="applyEdits(row)" /></template></el-table-column>
               <el-table-column label="出处片段" width="100"><template #default="{row}">{{ row.chunk_count ?? '—' }}</template></el-table-column>
-              <el-table-column label="操作" min-width="240"><template #default="{row}"><div class="document-actions"><el-button size="small" @click="openPageReview(row)">逐页核验</el-button><el-button size="small" @click="previewDocument(row)">查看出处</el-button><el-button size="small" @click="download(row)">下载</el-button><el-button v-if="canWrite" size="small" type="danger" plain @click="deleteFile(row)">删除</el-button></div></template></el-table-column>
+              <el-table-column label="操作" min-width="240"><template #default="{row}"><div class="document-actions"><el-button size="small" @click="openPageReview(row)">查看与修改</el-button><el-button size="small" @click="previewDocument(row)">查看出处</el-button><el-button size="small" @click="download(row)">下载</el-button><el-button v-if="canWrite" size="small" type="danger" plain @click="deleteFile(row)">删除</el-button></div></template></el-table-column>
             </el-table>
             <el-pagination v-if="selected.knowledge_count > 100" v-model:current-page="documentPage" :page-size="100" :total="selected.knowledge_count" layout="prev, pager, next" @current-change="loadDocuments" />
           </el-tab-pane>
@@ -85,8 +85,8 @@
       <el-alert title="资料库保持私有，课程学习资料需由所有者另行授权。" type="info" :closable="false" show-icon />
       <template #footer><el-button @click="editVisible=false">取消</el-button><el-button type="primary" :loading="saving" :disabled="!form.name.trim()" @click="saveLibrary">保存</el-button></template>
     </el-dialog>
-    <el-drawer v-model="pageReviewVisible" :title="reviewFile?.title || reviewFile?.file_name || '资料核验'" size="min(1080px, 96vw)" destroy-on-close>
-      <DocumentPageReview v-if="pageReviewVisible && reviewFile" :document="reviewFile" :job="documentJobs[reviewFile.id]" :can-retry="canWrite" :busy="!!processingBusy[reviewFile.id] || isProcessingActive(reviewFile, documentJobs[reviewFile.id])" @retry="retryParsing(reviewFile,$event)" />
+    <el-drawer v-model="pageReviewVisible" :title="reviewFile?.title || reviewFile?.file_name || '资料内容'" size="min(1080px, 96vw)" destroy-on-close>
+      <DocumentPageReview v-if="pageReviewVisible && reviewFile" :document="reviewFile" :job="documentJobs[reviewFile.id]" :can-retry="canWrite" :busy="!!processingBusy[reviewFile.id] || isProcessingActive(reviewFile, documentJobs[reviewFile.id])" @retry="retryParsing(reviewFile,$event)" @apply="applyEdits(reviewFile)" @saved="loadDocuments" />
     </el-drawer>
     <el-drawer v-model="previewVisible" :title="previewFile?.title || previewFile?.file_name || '原文出处'" size="min(720px, 96vw)">
       <div v-loading="previewLoading"><el-alert v-if="previewError" :title="previewError" type="error" :closable="false" /><el-alert v-if="previewFile?.parse_warning" :title="previewFile.parse_warning" type="warning" :closable="false" /><el-empty v-if="!previewError && !chunks.length && !previewLoading" description="暂无可读片段，请确认解析状态" /><div v-for="chunk in chunks" :key="chunk.id || chunk.chunkId" class="document-chunk"><p class="source-position">{{ chunk.page ? `第 ${chunk.page} 页 · ` : '' }}片段 {{ chunk.ordinal }}</p><pre>{{ chunk.content }}</pre></div><el-button v-if="previewFile" @click="download(previewFile)">下载原始文件</el-button></div>
@@ -244,6 +244,9 @@ async function cancelDocumentProcessing(doc) {
 }
 async function retryParsing(doc,options) {
   await processingAction(doc,()=>rag.retryDocumentParsing(documentIdOf(doc),options),'已提交重新解析任务')
+}
+async function applyEdits(doc) {
+  await processingAction(doc,()=>rag.applyPageEdits(documentIdOf(doc)),'已开始更新检索内容，完成前检索仍使用原内容')
 }
 async function rebuildIndex(doc) {
   await processingAction(doc,()=>rag.reindexDocument(documentIdOf(doc)),result=>result?.jobId ? '已提交向量重建任务' : result?.embedding_status==='indexed' ? '向量索引已重建' : '请核对当前向量索引状态')

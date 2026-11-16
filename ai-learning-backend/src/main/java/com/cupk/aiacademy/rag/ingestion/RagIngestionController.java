@@ -17,6 +17,12 @@ public class RagIngestionController {
     @PostMapping("/documents/{id}/parse-retry") public Result retry(@PathVariable String id,@RequestBody(required=false) RetryRequest request){
         return service.retry(id,request==null?List.of():request.pages(),request!=null&&request.forceOcr());
     }
+    public record PageEditRequest(Integer version,List<RagIngestionService.PageEdit> edits) { }
+    @GetMapping("/documents/{id}/page-edits") public Result pageEdits(@PathVariable String id,@RequestParam(required=false) Integer version){return service.pageEdits(id,version);}
+    @PostMapping("/documents/{id}/page-edits") public Result savePageEdits(@PathVariable String id,@RequestBody PageEditRequest request){
+        return service.savePageEdits(id,request.version(),request.edits());
+    }
+    @PostMapping("/documents/{id}/page-edits/apply") public Result applyPageEdits(@PathVariable String id){return service.applyPageEdits(id);}
     @GetMapping("/documents/{id}/pages") public Result pages(@PathVariable String id,@RequestParam(required=false) Integer version){return service.pages(id,version);}
     @GetMapping("/documents/{id}/pages/{page}/preview") public ResponseEntity<byte[]> preview(@PathVariable String id,@PathVariable int page,@RequestParam(required=false) Integer version){
         return ResponseEntity.ok().contentType(MediaType.IMAGE_PNG).header(HttpHeaders.CACHE_CONTROL,"private, no-store")

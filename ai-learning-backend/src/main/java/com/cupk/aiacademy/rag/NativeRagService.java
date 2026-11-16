@@ -22,12 +22,14 @@ import java.security.MessageDigest;
 import java.sql.SQLException;
 import java.util.ArrayList;
 import java.util.Comparator;
+import java.util.HashMap;
 import java.util.HexFormat;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 import java.util.Set;
+import java.util.TreeMap;
 import java.util.function.Supplier;
 
 @Service
@@ -597,7 +599,15 @@ public class NativeRagService {
         }
         view.put("unindexed_pages", List.copyOf(withoutText));
         view.put("parse_warning",Set.of("QUEUED","PARSING","OCR","CHUNKING","EMBEDDING").contains(processing)
-                ?"资料正在逐页处理，上传完成不表示已可用。":withoutText.isEmpty()?"":"部分页面未纳入有效索引，请查看逐页结果并重试或核验。");
+                ?"资料正在处理，完成的部分会陆续可用。":withoutText.isEmpty()?"":"部分页面没有取得文字，可在逐页结果中重试。");
+        // Saved page edits whose text the published revision does not carry yet.
+        Map<Integer,String> published=new HashMap<>();
+        for(var page:jdbc.queryForList("SELECT page_no,chosen_text FROM native_rag_page WHERE document_id=? AND document_version=? AND parse_revision=?",row.get("id"),row.get("document_version"),row.get("parse_revision")))
+            published.put(((Number)page.get("page_no")).intValue(),text(page,"chosen_text"));
+        Map<Integer,String> edited=new TreeMap<>();
+        for(var edit:jdbc.queryForList("SELECT page_no,edited_text FROM native_rag_page_edit WHERE document_id=? AND document_version=? ORDER BY id",row.get("id"),row.get("document_version")))
+            edited.put(((Number)edit.get("page_no")).intValue(),text(edit,"edited_text"));
+        view.put("pending_edit_pages",edited.entrySet().stream().filter(edit->!edit.getValue().equals(published.get(edit.getKey()))).map(Map.Entry::getKey).toList());
         view.put("needs_review_pages",jdbc.queryForList("SELECT page_no FROM native_rag_page WHERE document_id=? AND document_version=? AND parse_revision=? AND needs_review=TRUE ORDER BY page_no",Integer.class,row.get("id"),row.get("document_version"),row.get("parse_revision")));
         return view;
     }

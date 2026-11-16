@@ -23,6 +23,12 @@ export const reindexDocument = (id) => checked(request.post(`${BASE}/documents/$
 export const getDocumentPages = (id, version, config = {}) => checked(request.get(`${BASE}/documents/${id}/pages`, {
   params: { version }, silentError: true, ...config
 }))
+export const getPageEdits = (id, version, config = {}) => checked(request.get(`${BASE}/documents/${id}/page-edits`, {
+  params: { version }, silentError: true, ...config
+}))
+// Saving stores the text only; applyPageEdits is the separate, optional step that refreshes retrieval.
+export const savePageEdits = (id, version, edits) => checked(request.post(`${BASE}/documents/${id}/page-edits`, { version, edits }, { silentError: true }))
+export const applyPageEdits = (id) => checked(request.post(`${BASE}/documents/${id}/page-edits/apply`))
 export const getDocumentPagePreview = async (id, page, version, config = {}) => {
   const blob = await request.get(`${BASE}/documents/${id}/pages/${page}/preview`, {
     params: { version }, responseType: 'blob', silentError: true, ...config

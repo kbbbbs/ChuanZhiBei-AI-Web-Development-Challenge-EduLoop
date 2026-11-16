@@ -97,21 +97,35 @@ class K02IngestionServiceTest {
         assertFalse(metadata.path("blocks").get(0).has("bbox"));
         var response=(java.util.List<?>)service.pages(id,1).getData();
         var page=(Map<?,?>)response.getFirst();assertEquals(1,((java.util.List<?>)page.get("formulas")).size());
-        assertEquals(true,page.get("needsReview"));assertEquals("TEXT",page.get("formulaSource"));
+        assertEquals(false,page.get("needsReview"));assertEquals("TEXT",page.get("formulaSource"));
         data(service.retry(id,List.of(1),false));service.runNext("formula-retry");
         new RagSchemaMigrator(db).migrate();
         assertEquals(stored,db.queryForObject("SELECT formula_json FROM native_rag_page WHERE document_id=? AND parse_revision=1",String.class,id));
         assertEquals(2,db.queryForObject("SELECT COUNT(*) FROM native_rag_page WHERE document_id=?",Integer.class,id));
     }
 
-    @Test void invalidFormulaRemainsReviewableButIsExcludedFromRetrieval() throws Exception {
-        String broken="Loss $$\\frac{a}{b";
+    @Test void invalidFormulaKeepsThePageSearchableAndFlagsOnlyTheFormula() throws Exception {
+        String broken="Loss surface notes $$\\frac{a}{b";
         when(ocr.recognize(any())).thenReturn(new OcrResult(broken,broken,null,"ocr-fixture",1,true));
         var uploaded=data(service.submit(base,pdf(true),"formula-scan.pdf"));String id=value(uploaded,"documentId");
         service.runNext("formula-worker");var page=jobs.pages(id,1,1).getFirst();
-        assertEquals("FAILED",page.state());assertEquals("FORMULA_UNCLOSED",page.errorCode());
-        assertEquals(broken,page.ocrRawText());assertEquals(broken,page.ocrText());assertEquals("",page.chosenText());
-        assertNull(page.ocrFingerprint());assertNull(doc(id).get("active_index_version"));
+        assertEquals("OCR_READY",page.state());assertNull(page.errorCode());assertTrue(page.needsReview());
+        assertEquals(broken,page.ocrRawText());assertTrue(page.chosenText().contains("Loss surface notes"));
+        assertTrue(page.formulaJson().contains("FORMULA_UNCLOSED"));
+        assertEquals("READY",doc(id).get("processing_state"));assertNotNull(doc(id).get("active_index_version"));
+        assertEquals(1,db.queryForObject("SELECT COUNT(*) FROM native_rag_chunk WHERE document_id=? AND content LIKE '%Loss surface notes%'",Integer.class,id));
+    }
+
+    @Test void recognizedMathWithoutStructureStaysSearchableWithALocalWarning() throws Exception {
+        String plain="Linear model y = wx + b predicts the label.";
+        when(ocr.recognize(any())).thenReturn(new OcrResult(plain,plain,null,"ocr-fixture",1,true));
+        var uploaded=data(service.submit(base,pdf(true),"plain-math.pdf"));String id=value(uploaded,"documentId");
+        service.runNext("plain-math-worker");var page=jobs.pages(id,1,1).getFirst();
+        assertEquals("OCR_READY",page.state());assertNull(page.errorCode());assertTrue(page.needsReview());
+        assertTrue(page.formulaJson().contains("FORMULA_STRUCTURE_MISSING"));
+        assertEquals("READY",doc(id).get("processing_state"));
+        var listed=(Map<?,?>)((List<?>)service.pages(id,1).getData()).getFirst();
+        assertEquals(List.of("FORMULA_STRUCTURE_MISSING"),listed.get("formulaIssues"));
     }
 
     @Test void uploadReturnsQueuedJobAndTextPositionsBeforeBackgroundProcessing() {
@@ -134,6 +148,8 @@ class K02IngestionServiceTest {
         assertEquals("TEXT_READY",pages.get(0).state());assertEquals("OCR_READY",pages.get(1).state());assertEquals("BLANK",pages.get(2).state());
         assertNull(pages.get(1).confidence());assertTrue(pages.get(1).ocrRawText().contains("<|ref|>"));
         assertFalse(pages.get(1).chosenText().contains("<|ref|>"));
+        // A clean OCR result is usable as-is; review is reserved for located problems.
+        assertTrue(pages.stream().noneMatch(IngestionJobRepository.Page::needsReview));
         assertEquals("READY",doc(document).get("processing_state"));
         assertEquals(0,db.queryForObject("SELECT COUNT(*) FROM native_rag_chunk WHERE page_number=3",Integer.class));
         verify(ocr,times(1)).recognize(argThat(request->request.pageNumber()==2));
@@ -211,6 +227,46 @@ class K02IngestionServiceTest {
         assertEquals(2,db.queryForObject("SELECT COUNT(*) FROM native_rag_chunk WHERE index_version=?",Integer.class,active));
         assertEquals(2,db.queryForObject("SELECT COUNT(DISTINCT ordinal_number) FROM native_rag_chunk WHERE index_version=?",Integer.class,active));
         assertEquals(0,db.queryForObject("SELECT COUNT(*) FROM native_rag_chunk WHERE index_version=? AND page_number=3",Integer.class,active));
+    }
+
+    @SuppressWarnings("unchecked") List<Map<String,Object>> edits(String document){
+        var result=service.pageEdits(document,null);assertEquals("200",result.getCode(),result.getMsg());return (List<Map<String,Object>>)result.getData();
+    }
+    String editState(String document,int page){
+        return edits(document).stream().filter(edit->Integer.valueOf(page).equals(edit.get("pageNo"))).findFirst().orElseThrow().get("state").toString();
+    }
+
+    @Test void pageEditsSaveWithoutReindexingAndOneUpdateAppliesThemTogether() throws Exception {
+        var uploaded=data(service.submit(base,pdf(false),"edited.pdf"));String document=value(uploaded,"documentId");
+        service.runNext("initial");String firstIndex=doc(document).get("active_index_version").toString();
+        String firstJob=doc(document).get("processing_job_id").toString();
+        assertEquals("200",service.savePageEdits(document,null,List.of(new RagIngestionService.PageEdit(1,"Edited native page about momentum."),
+                new RagIngestionService.PageEdit(2,"Edited scan page about zebra gradients."))).getCode());
+        assertEquals(firstIndex,doc(document).get("active_index_version"));assertEquals(firstJob,doc(document).get("processing_job_id"));
+        assertEquals("SAVED",editState(document,1));assertEquals("SAVED",editState(document,2));
+
+        var applied=data(service.applyPageEdits(document));
+        // Editing stays open while the update runs; later edits wait for the next update.
+        assertEquals("200",service.savePageEdits(document,null,List.of(new RagIngestionService.PageEdit(1,"Second thought on momentum."))).getCode());
+        service.runNext("apply");
+        assertEquals("COMPLETED",jobs.get(value(applied,"jobId")).stage());verify(ocr,times(1)).recognize(any());
+        assertNotEquals(firstIndex,doc(document).get("active_index_version"));assertEquals("READY",doc(document).get("processing_state"));
+        assertEquals(1,db.queryForObject("SELECT COUNT(*) FROM native_rag_chunk WHERE index_version=? AND content LIKE '%zebra%'",Integer.class,doc(document).get("active_index_version")));
+        assertEquals("MANUAL",jobs.pages(document,1,2).get(1).method());
+        assertEquals("ACTIVE",editState(document,2));assertEquals("SAVED",editState(document,1));
+        assertEquals(3,db.queryForObject("SELECT COUNT(*) FROM native_rag_page_edit WHERE document_id=?",Integer.class,document));
+
+        data(service.applyPageEdits(document));service.runNext("apply-again");
+        assertEquals("ACTIVE",editState(document,1));
+        assertEquals("409",service.applyPageEdits(document).getCode());
+    }
+
+    @Test void pageEditsRejectBlankTextUnknownPagesAndOtherUsers() throws Exception {
+        var uploaded=data(service.submit(base,pdf(false),"guarded.pdf"));String document=value(uploaded,"documentId");service.runNext("initial");
+        assertEquals("400",service.savePageEdits(document,null,List.of(new RagIngestionService.PageEdit(1,"  "))).getCode());
+        assertEquals("400",service.savePageEdits(document,null,List.of(new RagIngestionService.PageEdit(9,"text"))).getCode());
+        login(2);assertEquals("403",service.savePageEdits(document,null,List.of(new RagIngestionService.PageEdit(1,"text"))).getCode());
+        assertEquals("403",service.pageEdits(document,null).getCode());
     }
 
     @Test void selectedRetryWithoutACompletePriorCheckpointRequiresFullReparse() throws Exception {
