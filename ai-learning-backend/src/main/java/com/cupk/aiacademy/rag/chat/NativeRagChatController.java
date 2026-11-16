@@ -16,8 +16,12 @@ public class NativeRagChatController {
     @PostMapping("/chat/stream")
     public SseEmitter stream(@RequestBody RagChatRequest request) { return chat.stream(request); }
     @PostMapping("/sessions")
-    public Result create(@RequestBody Map<String, String> request) {
-        return Result.success(chat.createSession(request.get("knowledgeBaseId"), request.get("title")));
+    public Result create(@RequestBody Map<String, Object> request) {
+        Object course = request.get("courseId"), lesson = request.get("lessonId"), title = request.get("title");
+        if (course != null) return Result.success(chat.createCourseSession(Integer.valueOf(course.toString()),
+                lesson == null ? null : Integer.valueOf(lesson.toString()), title == null ? null : title.toString()));
+        Object base = request.get("knowledgeBaseId");
+        return Result.success(chat.createSession(base == null ? null : base.toString(), title == null ? null : title.toString()));
     }
     @GetMapping("/sessions")
     public Result list() { return Result.success(chat.listSessions()); }

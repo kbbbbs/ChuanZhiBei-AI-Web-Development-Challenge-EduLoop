@@ -14,6 +14,8 @@ export function useNativeRag() {
   const currentSessionId = ref(null)
   const currentAgentSessionId = ref(null)
   const currentKbId = ref(null)
+  // Course scope replaces a knowledge base: retrieval covers what is granted to the course.
+  const currentCourse = ref(null)
   const error = ref(null)
   const progress = ref('')
   let activeRequest = null
@@ -24,6 +26,7 @@ export function useNativeRag() {
     cancel()
     sessionVersion++
     currentSessionId.value = null
+    currentCourse.value = null
     currentKbId.value = knowledgeBaseId || null
     messages.value = []
     error.value = null
@@ -54,6 +57,19 @@ export function useNativeRag() {
       ElMessage.error(error.value)
       return null
     }
+  }
+  function useCourseContext(courseId, lessonId) {
+    resetKnowledgeContext(null)
+    currentCourse.value = { courseId, lessonId }
+  }
+  async function createCourseSession(title = '课时快问') {
+    if (!currentCourse.value) return null
+    const course = currentCourse.value, version = ++sessionVersion
+    cancel(); currentSessionId.value = null; messages.value = []
+    const data = rag.unwrapRag(await rag.createSession({ ...course, title }))
+    if (version !== sessionVersion) return null
+    currentSessionId.value = data.id
+    return data.id
   }
   async function loadSessions() {
     try {
@@ -126,7 +142,7 @@ export function useNativeRag() {
   function sendMessage(mode, query, displayContent = query) {
     if (generating.value) return Promise.reject(new Error('请等待当前回答完成或先停止生成'))
     if (mode === 'agent') return sendAgentMessage(query, displayContent)
-    if (!currentKbId.value) return Promise.reject(new Error('请先选择知识库'))
+    if (!currentKbId.value && !currentCourse.value) return Promise.reject(new Error('请先选择知识库'))
     const message = reactive({ role: 'assistant', content: '', streaming: true, citations: [], status: 'generating' })
     messages.value.push({ role: 'user', content: displayContent }, message)
     loading.value = generating.value = true
@@ -145,7 +161,8 @@ export function useNativeRag() {
           activeRequest = null
         }
       }
-      requestHandle = rag.streamChat({ query, sessionId: currentSessionId.value, knowledgeBaseIds: [currentKbId.value] }, {
+      const scope = currentCourse.value ? { knowledgeBaseIds: [], ...currentCourse.value } : { knowledgeBaseIds: [currentKbId.value] }
+      requestHandle = rag.streamChat({ query, sessionId: currentSessionId.value, ...scope }, {
         onProgress: data => { if (version === sessionVersion) progress.value = data.message || '正在处理…' },
         onDelta: data => { message.content += data.content || '' },
         onComplete: data => {
@@ -185,7 +202,7 @@ export function useNativeRag() {
 
   return {
     messages, sessions, knowledgeBases, loading, generating, currentSessionId, currentAgentSessionId, currentKbId,
-    error: readonly(error), progress: readonly(progress), cancel, resetKnowledgeContext, loadKnowledgeBases, createNewSession,
+    error: readonly(error), progress: readonly(progress), cancel, resetKnowledgeContext, loadKnowledgeBases, createNewSession, useCourseContext, createCourseSession,
     createNewAgentSession, loadSessions, restoreSession, removeSession, searchInKB, sendMessage, uploadToKB
   }
 }

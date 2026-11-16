@@ -7,19 +7,18 @@
           <span>课时快问</span>
         </div>
         <div class="chat-controls">
-          <el-select
-            v-model="selectedKbId"
-            size="small"
-            class="kb-select"
-            placeholder="知识库"
-            :disabled="!canUseAssistant"
-            @change="handleKbChange"
-          >
-            <el-option v-for="kb in knowledgeBases" :key="kb.id" :label="kb.name" :value="kb.id" />
-          </el-select>
-          <el-button size="small" :icon="RefreshRight" title="新对话" :disabled="!selectedKbId" @click="handleNewSession" />
+          <el-button size="small" :icon="RefreshRight" title="新对话" aria-label="新对话" :disabled="!ready || loading" @click="handleNewSession" />
         </div>
       </div>
+      <p class="material-scope" data-testid="lesson-chat-scope" aria-live="polite">
+        <template v-if="materialsState === 'loading'">正在读取本课程资料…</template>
+        <template v-else-if="usableMaterials.length">依据课程资料回答：{{ materialSummary }}</template>
+        <template v-else-if="materialsState === 'empty'">
+          本课程还没有可用于问答的资料。<template v-if="isTeacher">可在「知识库」上传资料并授权给本课程。</template><template v-else>请联系任课教师添加。</template>
+          <router-link v-if="isTeacher" to="/teacher-knowledge-base">去知识库</router-link>
+        </template>
+        <template v-else-if="materialsState === 'error'">课程资料暂时无法读取，请稍后刷新。</template>
+      </p>
     </template>
 
     <div ref="messagesContainer" class="chat-messages">
@@ -48,8 +47,8 @@
         type="textarea"
         :rows="2"
         resize="none"
-        placeholder="输入问题"
-        :disabled="!canUseAssistant || !selectedKbId"
+        placeholder="针对本课时提问"
+        :disabled="!ready"
         @keydown.ctrl.enter="handleSend"
       />
       <div class="input-actions">
@@ -71,6 +70,7 @@
 
 <script setup>
 import { computed, nextTick, onMounted, ref, watch } from 'vue'
+import { listCourseMaterials, listSessions, ragList, unwrapRag } from '@/api/rag'
 import { ElMessage } from 'element-plus'
 import { ChatDotRound, Position, RefreshRight } from '@element-plus/icons-vue'
 import { useUserStore } from '@/store/user'
@@ -96,6 +96,14 @@ const props = defineProps({
   currentVideoTime: {
     type: Number,
     default: 0
+  },
+  courseId: {
+    type: Number,
+    default: null
+  },
+  lessonId: {
+    type: Number,
+    default: null
   }
 })
 
@@ -103,29 +111,44 @@ const userStore = useUserStore()
 const {
   messages,
   loading,
-  knowledgeBases,
   currentSessionId,
-  loadKnowledgeBases,
-  createNewSession,
+  useCourseContext,
+  createCourseSession,
+  restoreSession,
   progress,
   cancel,
   sendMessage
 } = useNativeRag()
 
-const selectedKbId = ref('')
 const question = ref('')
 const messagesContainer = ref(null)
+const materials = ref([])
+const materialsState = ref('loading') // loading | ready | empty | error
 
 const canUseAssistant = computed(() => userStore.isLoggedIn)
-const canSend = computed(() => canUseAssistant.value && Boolean(selectedKbId.value) && Boolean(question.value.trim()) && !loading.value)
+const isTeacher = computed(() => ['teacher', 'admin'].includes(userStore.roleCode))
+const usableMaterials = computed(() => materials.value.filter(item => Number(item.searchable) === 1 || item.searchable === true))
+const materialSummary = computed(() => {
+  const names = usableMaterials.value.map(item => `《${item.title}》`)
+  return names.length > 2 ? `${names.slice(0, 2).join('、')} 等 ${names.length} 份` : names.join('、')
+})
+const ready = computed(() => canUseAssistant.value && materialsState.value === 'ready')
+const canSend = computed(() => ready.value && Boolean(question.value.trim()) && !loading.value)
 
+// Materials come from the course grants, and the latest conversation of this lesson is resumed.
 onMounted(async () => {
-  if (!canUseAssistant.value) return
-  const list = await loadKnowledgeBases()
-  if (list.length > 0) {
-    selectedKbId.value = list[0].id
-    await createNewSession(selectedKbId.value, '课时快问')
-  }
+  if (!canUseAssistant.value || !props.courseId) { materialsState.value = 'error'; return }
+  useCourseContext(props.courseId, props.lessonId)
+  try {
+    materials.value = ragList(await listCourseMaterials(props.courseId))
+    materialsState.value = usableMaterials.value.length ? 'ready' : 'empty'
+  } catch { materialsState.value = 'error'; return }
+  if (materialsState.value !== 'ready') return
+  try {
+    const previous = ragList(unwrapRag(await listSessions()))
+      .find(session => session.courseId === props.courseId && session.lessonId === props.lessonId)
+    if (previous) await restoreSession(previous)
+  } catch { /* a new conversation starts on the first question */ }
 })
 
 watch(messages, async () => {
@@ -135,25 +158,9 @@ watch(messages, async () => {
   }
 }, { deep: true })
 
-watch(
-  () => props.lessonTitle,
-  () => {
-    messages.value = []
-    if (selectedKbId.value) {
-      createNewSession(selectedKbId.value, '课时快问')
-    }
-  }
-)
-
-const handleKbChange = async (kbId) => {
-  messages.value = []
-  await createNewSession(kbId, '课时快问')
-}
-
 const handleNewSession = async () => {
-  if (!selectedKbId.value) return
-  messages.value = []
-  await createNewSession(selectedKbId.value, '课时快问')
+  if (!ready.value) return
+  try { await createCourseSession('课时快问') } catch { ElMessage.error('新对话创建失败，请重试') }
 }
 
 const handleSend = async () => {
@@ -162,10 +169,7 @@ const handleSend = async () => {
     ElMessage.warning('请先登录后使用 AI')
     return
   }
-  if (!selectedKbId.value) {
-    ElMessage.warning('请选择知识库')
-    return
-  }
+  if (!ready.value) return
   if (!value || loading.value) return
 
   const prompt = buildLessonAiPrompt({
@@ -180,9 +184,7 @@ const handleSend = async () => {
 
   question.value = ''
   try {
-    if (!currentSessionId.value) {
-      await createNewSession(selectedKbId.value, '课时快问')
-    }
+    if (!currentSessionId.value) await createCourseSession('课时快问')
     await sendMessage('knowledge', prompt, value)
   } catch (e) {
     // useNativeRag 已提示
@@ -222,8 +224,12 @@ const readSelectedText = () => {
   gap: 6px;
 }
 
-.kb-select {
-  width: 128px;
+.material-scope {
+  margin: 8px 0 0;
+  color: var(--text-subtle);
+  font-size: var(--text-xs);
+  font-weight: 400;
+  line-height: 1.6;
 }
 
 .chat-messages {

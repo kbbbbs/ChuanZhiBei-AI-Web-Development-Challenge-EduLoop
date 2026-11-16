@@ -81,6 +81,8 @@ export const search = (data, config = {}) => checked(request.post(`${BASE}/searc
 }, { silentError:true, ...config }))
 export const chat = (data, config = {}) => checked(request.post(`${BASE}/chat`, data, { timeout: 120000, ...config }))
 export const createSession = (data) => checked(request.post(`${BASE}/sessions`, data))
+// Materials the course owner granted to this course; course members may ask about them.
+export const listCourseMaterials = (courseId) => checked(request.get(`${BASE}/courses/${courseId}/materials`, { silentError: true }))
 export const listSessions = () => checked(request.get(`${BASE}/sessions`))
 export const getSessionMessages = (id) => checked(request.get(`${BASE}/sessions/${id}/messages`))
 export const deleteSession = (id) => checked(request.delete(`${BASE}/sessions/${id}`))

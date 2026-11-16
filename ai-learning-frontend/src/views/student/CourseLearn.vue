@@ -164,6 +164,8 @@
           <el-tab-pane label="问答" name="chat">
             <LessonQuickChat
               :key="`chat-${currentLesson.id}`"
+              :course-id="courseId"
+              :lesson-id="currentLesson.id"
               :lesson-title="currentLesson.title"
               :note-content="noteContent"
               :video-summary-md="playback?.summaryMd || ''"

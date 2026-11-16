@@ -70,6 +70,8 @@ public class NativeRagController {
         return service.revokeDocumentGrant(id,courseId,version);
     }
 
+    @GetMapping("/courses/{courseId}/materials")
+    public Result courseMaterials(@PathVariable Integer courseId) { return service.courseMaterials(courseId); }
     @GetMapping("/courses/{courseId}/documents/{id}/versions/{version}")
     public Result courseContent(@PathVariable Integer courseId,@PathVariable String id,@PathVariable int version) {
         return service.courseContent(courseId,id,version);

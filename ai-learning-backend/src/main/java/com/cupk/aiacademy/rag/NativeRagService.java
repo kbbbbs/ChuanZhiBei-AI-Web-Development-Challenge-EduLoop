@@ -483,6 +483,10 @@ public class NativeRagService {
         return unique;
     }
 
+    private static final String SEARCH_SELECT="SELECT c.*,d.title,iv.embedding_fingerprint AS index_embedding_fingerprint,iv.embedding_model AS index_embedding_model,iv.dimensions AS index_dimensions,iv.normalized AS index_normalized,iv.chunk_revision AS index_chunk_revision,iv.state AS index_state,iv.parser_revision AS index_parser_revision,iv.document_version AS index_document_version,iv.parse_revision AS index_parse_revision FROM native_rag_chunk c JOIN native_rag_document d ON c.document_id=d.id JOIN native_rag_index_version iv ON iv.id=d.active_index_version AND iv.document_id=d.id";
+    private static final String SEARCH_READY="c.index_version=d.active_index_version AND c.document_version=iv.document_version AND c.parse_revision=iv.parse_revision AND iv.state IN ('KEYWORD_READY','HYBRID_READY')";
+    private static final String COURSE_GRANT_JOIN=" JOIN native_rag_course_grant g ON g.document_id=d.id AND g.document_version=c.document_version AND g.course_id=? AND g.revoked_at IS NULL AND g.read_excerpt=TRUE";
+
     public Result search(RagSearchRequest request) {
         if (request == null) return Result.error("400", "检索参数不能为空");
         return searchForOwner(request.kbIds(), request.query(), UserContext.getCurrentUserId(), request.limit() == null ? 6 : request.limit());
@@ -494,18 +498,63 @@ public class NativeRagService {
             if (query == null || query.isBlank() || query.length() > 2000) throw invalid("检索问题不能为空且不能超过 2000 字");
             var before=activeSnapshot(ids);
             String placeholders=String.join(",",java.util.Collections.nCopies(ids.size(),"?"));
-            List<Map<String,Object>> rows=jdbc.queryForList("SELECT c.*,d.title,iv.embedding_fingerprint AS index_embedding_fingerprint,iv.embedding_model AS index_embedding_model,iv.dimensions AS index_dimensions,iv.normalized AS index_normalized,iv.chunk_revision AS index_chunk_revision,iv.state AS index_state,iv.parser_revision AS index_parser_revision,iv.document_version AS index_document_version,iv.parse_revision AS index_parse_revision FROM native_rag_chunk c JOIN native_rag_document d ON c.document_id=d.id JOIN native_rag_index_version iv ON iv.id=d.active_index_version AND iv.document_id=d.id WHERE c.index_version=d.active_index_version AND c.document_version=iv.document_version AND c.parse_revision=iv.parse_revision AND iv.state IN ('KEYWORD_READY','HYBRID_READY') AND c.kb_id IN ("+placeholders+") ORDER BY c.id LIMIT "+(MAX_SEARCH_CHUNKS+1),ids.toArray());
+            List<Map<String,Object>> rows=jdbc.queryForList(SEARCH_SELECT+" WHERE "+SEARCH_READY+" AND c.kb_id IN ("+placeholders+") ORDER BY c.id LIMIT "+(MAX_SEARCH_CHUNKS+1),ids.toArray());
+            return rank(query,limit,rows,()->{
+                requireReadableBaseIdsForOwner(ids,ownerId);
+                if(!before.equals(activeSnapshot(ids)))throw new RagAccessException("409","资料索引已改变，请重新检索");
+            },ownerId);
+        });
+    }
+
+    public void requireCourseRead(Integer courseId) { authorization.requireCourseRead(authorization.currentActor(), courseId); }
+
+    /** Course members search only documents granted to that course, at the granted version, without seeing the owner's library. */
+    public Result searchForCourse(Integer courseId, String query, Integer userId, int limit) {
+        return result(() -> {
+            Runnable allowed=()->authorization.requireCourseRead(authorization.actorForUser(userId),courseId);
+            allowed.run();
+            if (query == null || query.isBlank() || query.length() > 2000) throw invalid("检索问题不能为空且不能超过 2000 字");
+            var before=courseSnapshot(courseId);
+            List<Map<String,Object>> rows=jdbc.queryForList(SEARCH_SELECT+COURSE_GRANT_JOIN+" WHERE "+SEARCH_READY+" ORDER BY c.id LIMIT "+(MAX_SEARCH_CHUNKS+1),courseId);
+            return rank(query,limit,rows,()->{
+                allowed.run();
+                if(!before.equals(courseSnapshot(courseId)))throw new RagAccessException("409","资料索引已改变，请重新检索");
+            },null);
+        });
+    }
+
+    /** Granted course materials, for showing what a lesson conversation draws on. */
+    public Result courseMaterials(Integer courseId) {
+        return result(() -> {
+            authorization.requireCourseRead(authorization.currentActor(), courseId);
+            return jdbc.queryForList("SELECT d.id AS document_id,v.file_name AS title,g.document_version,"
+                    + "CASE WHEN d.document_version=g.document_version AND d.active_index_version IS NOT NULL THEN 1 ELSE 0 END AS searchable "
+                    + "FROM native_rag_course_grant g JOIN native_rag_document d ON d.id=g.document_id "
+                    + "JOIN native_rag_document_version v ON v.document_id=g.document_id AND v.document_version=g.document_version "
+                    + "WHERE g.course_id=? AND g.revoked_at IS NULL AND g.read_excerpt=TRUE ORDER BY v.file_name,d.id", courseId);
+        });
+    }
+
+    private Map<String,String> courseSnapshot(Integer courseId) {
+        var result=new java.util.TreeMap<String,String>();
+        for(var row:jdbc.queryForList("SELECT d.id,d.active_index_version,d.document_version,d.parse_revision,g.document_version AS granted FROM native_rag_document d"
+                +" JOIN native_rag_course_grant g ON g.document_id=d.id WHERE g.course_id=? AND g.revoked_at IS NULL AND g.read_excerpt=TRUE",courseId))
+            result.put(text(row,"id")+":"+row.get("granted"),String.valueOf(row.get("active_index_version"))+":"+row.get("document_version")+":"+row.get("parse_revision"));
+        return result;
+    }
+
+    /** Ranks authorized rows; {@code stillAuthorized} re-checks access and index stability around ranking. */
+    private RagSearchResponse rank(String query,int limit,List<Map<String,Object>> rows,Runnable stillAuthorized,Integer visualActor) {
             if(rows.size()>MAX_SEARCH_CHUNKS)throw invalid("检索范围超过 2 万片段，请缩小知识库范围");
             var retrieved=retrieval.retrieve(query,rows,Math.max(1,Math.min(20,limit)));
-            requireReadableBaseIdsForOwner(ids,ownerId);
-            if(!before.equals(activeSnapshot(ids)))throw new RagAccessException("409","资料索引已改变，请重新检索");
+            stillAuthorized.run();
             var numbered=new ArrayList<RagSearchHit>();
             for(var ranked:retrieved.ranked()) {
                 var h=hit(ranked.row(),ranked.score());
-                numbered.add(withVisuals(new RagSearchHit(h.chunkId(),h.documentId(),h.kbId(),h.title(),h.content(),h.page(),h.ordinal(),h.score(),"["+(numbered.size()+1)+"]",h.visuals(),h.indexVersion(),h.documentVersion(),h.parseRevision()),ownerId));
+                var numberedHit=new RagSearchHit(h.chunkId(),h.documentId(),h.kbId(),h.title(),h.content(),h.page(),h.ordinal(),h.score(),"["+(numbered.size()+1)+"]",h.visuals(),h.indexVersion(),h.documentVersion(),h.parseRevision());
+                numbered.add(visualActor==null?numberedHit:withVisuals(numberedHit,visualActor));
             }
-            requireReadableBaseIdsForOwner(ids,ownerId);
-            if(!before.equals(activeSnapshot(ids)))throw new RagAccessException("409","资料索引已改变，请重新检索");
+            stillAuthorized.run();
             String warning=retrieved.warning()==null?"":retrieved.warning();
             if(numbered.stream().anyMatch(h->!com.cupk.aiacademy.rag.formula.FormulaText.analyze(h.content()).blocks().isEmpty()))
                 warning+=" 检索结果包含公式，请对照原页核验；可排版不代表识别准确。";
@@ -515,7 +564,6 @@ public class NativeRagService {
                 snapshots.putIfAbsent(id,new RagIndexSnapshot(text(row,"document_id"),id,((Number)row.get("document_version")).intValue(),((Number)row.get("parse_revision")).intValue(),textOrNull(row,"index_embedding_model"),((Number)row.get("index_dimensions")).intValue(),Boolean.TRUE.equals(row.get("index_normalized")) || row.get("index_normalized") instanceof Number n && n.intValue()!=0,text(row,"index_chunk_revision"),text(row,"index_parser_revision"),textOrNull(row,"index_embedding_fingerprint")));
             }
             return new RagSearchResponse(List.copyOf(numbered),"HYBRID".equals(retrieved.actualMode())?"hybrid":"bm25",warning,retrieved.actualMode(),retrieved.degradedReason(),List.copyOf(snapshots.values()));
-        });
     }
 
     private Map<String,String> activeSnapshot(List<String> ids) {
