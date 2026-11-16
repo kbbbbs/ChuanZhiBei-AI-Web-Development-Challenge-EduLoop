@@ -60,6 +60,7 @@ import { VueFlow } from '@vue-flow/core'
 import '@vue-flow/core/dist/style.css'
 import '@vue-flow/core/dist/theme-default.css'
 import * as kbApi from '@/api/knowledgeBase'
+import { renderWikiMarkdown } from '@/utils/wikiMarkdown'
 
 const props = defineProps({
   kbId: { type: String, default: '' },
@@ -247,22 +248,6 @@ async function handleNodeClick({ node }) {
   } finally {
     wikiLoading.value = false
   }
-}
-
-function renderWikiMarkdown(content) {
-  if (!content) return ''
-  return content
-    .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
-    .replace(/^### (.+)$/gm, '<h4>$1</h4>')
-    .replace(/^## (.+)$/gm, '<h3>$1</h3>')
-    .replace(/^# (.+)$/gm, '<h2>$1</h2>')
-    .replace(/\*\*(.+?)\*\*/g, '<strong>$1</strong>')
-    .replace(/\[([^\]]+)\]\(([^)]+)\)/g, '<a href="$2" target="_blank">$1</a>')
-    .replace(/\[\[([^\]|]+)\|([^\]]+)\]\]/g, '<span class="wiki-link">$2</span>')
-    .replace(/\[\[([^\]]+)\]\]/g, '<span class="wiki-link">$1</span>')
-    .replace(/\n\n/g, '</p><p>')
-    .replace(/\n/g, '<br>')
-    .replace(/^/, '<p>').replace(/$/, '</p>')
 }
 
 function emitLoaded() {
