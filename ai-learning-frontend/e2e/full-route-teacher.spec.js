@@ -58,7 +58,7 @@ for (const role of ['teacher', 'admin']) {
     for (const [path, text, action] of [
       ['/questions', '验收题目内容', '新建题目'],
       ['/papers', '验收试卷名称', '创建试卷'],
-      ['/exams/21/grading', '学生42', null],
+      ['/exams/21/grading', '验收学生', null],
       ['/courses/5', '验收章节', null],
       ['/grade-analysis', '班级成绩矩阵', null],
     ]) {

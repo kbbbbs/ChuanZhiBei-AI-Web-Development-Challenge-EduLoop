@@ -34,7 +34,7 @@
         <el-table-column prop="id" label="ID" width="80" />
         <el-table-column label="学生" width="150">
           <template #default="{ row }">
-            学生{{ row.studentId }}
+            {{ studentLabel(row.studentId) }}
           </template>
         </el-table-column>
         <el-table-column label="提交时间" width="180">
@@ -95,7 +95,7 @@
     <el-dialog v-model="gradingDialogVisible" title="批改主观题" width="900px" top="5vh">
       <div v-if="currentSubmission.id">
         <el-descriptions :column="2" border class="desc-block">
-          <el-descriptions-item label="学生">学生{{ currentSubmission.studentId }}</el-descriptions-item>
+          <el-descriptions-item label="学生">{{ studentLabel(currentSubmission.studentId) }}</el-descriptions-item>
           <el-descriptions-item label="提交时间">
             {{ currentSubmission.submitTime ? new Date(currentSubmission.submitTime).toLocaleString() : '-' }}
           </el-descriptions-item>
@@ -176,6 +176,18 @@ const pageTitle = computed(() => {
   return title ? `${assessmentLabel.value}批改：${title}` : `${assessmentLabel.value}批改`
 })
 const allSubmissions = ref([])
+// Submissions carry only ids; names are looked up once per student and fall back to the id.
+const studentNames = reactive({})
+const studentLabel = (studentId) => studentNames[studentId] || `学生${studentId}`
+
+const loadStudentNames = async (records) => {
+  const ids = [...new Set(records.map(r => r.studentId).filter(id => id && !(id in studentNames)))]
+  const results = await Promise.all(ids.map(id => request.get(`/users/${id}`, { silentError: true }).catch(() => null)))
+  results.forEach((res, index) => {
+    const user = res?.code === '200' ? res.data : null
+    if (user) studentNames[ids[index]] = user.nickname || user.username
+  })
+}
 const pagination = reactive({
   pageNum: 1,
   pageSize: 10
@@ -238,6 +250,7 @@ const loadSubmissions = () => guarded(async (isCurrent) => {
   if (!isCurrent()) return
   allSubmissions.value = getRecords(res.data).map(mapSubmission)
   normalizePage()
+  await loadStudentNames(allSubmissions.value)
 })
 
 const normalizePage = () => {
