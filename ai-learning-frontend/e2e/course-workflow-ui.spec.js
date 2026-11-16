@@ -144,3 +144,15 @@ test('legacy assignment previews original versions and can be rolled back', asyn
   await expect(page.getByRole('button', { name: '确认归属', exact: true })).toBeVisible()
   expect(calls.some(call => call.path.endsWith('/rollback') && call.method === 'POST')).toBe(true)
 })
+
+test('legacy preparation links open the requested course draft from nested config', async ({ page }) => {
+  await fixture(page)
+  await page.route('**/backend/api/preparations/11', route => route.fulfill({ json: { code: '200', data: {
+    id: 11, title: '指定草稿', teacherId: 7, projectStatus: 'DRAFT', currentStage: 'CONFIG', generationStatus: 'IDLE',
+    config: { title: '课程流程测试', targetCourseId: 41, categoryId: 1, audience: '指定草稿对象', difficulty: 'beginner', questionConfig: { countPerChapter: 5, types: [] } },
+    sourceFiles: [], knowledgeBaseIds: [], lessons: [], questions: [],
+  } } }))
+  await page.goto('/resource-gen?projectId=11')
+  await expect(page).toHaveURL(/courses\/41\?tab=preparation&projectId=11/)
+  await expect(page.getByPlaceholder('例如：计算机专业大二本科生')).toHaveValue('指定草稿对象')
+})

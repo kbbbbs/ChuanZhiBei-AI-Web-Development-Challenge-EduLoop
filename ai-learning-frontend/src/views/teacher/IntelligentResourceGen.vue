@@ -369,7 +369,7 @@
 <script setup>
 import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import { useAutosave } from '@/composables/useAutosave'
-import { useRouter } from 'vue-router'
+import { useRouter, useRoute } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { Check, Delete, Lightning, Plus, Refresh, Upload } from '@element-plus/icons-vue'
 import { MdEditor } from 'md-editor-v3'
@@ -398,6 +398,7 @@ const applicationVisible = ref(false), applicationPreview = ref(null), replaceme
 const applicationLessons = computed(() => lessons.value.map(lesson => ({ lessonKey: lesson.lessonKey, title: lesson.title })))
 const existingCourseLessons = computed(() => applicationPreview.value?.existingLessons || [])
 const router = useRouter()
+const route = useRoute()
 const narrow = useNarrowScreen()
 const { resolvedTheme } = useTheme()
 const configFormRef = ref()
@@ -549,7 +550,9 @@ async function loadInitialData() {
   if (props.courseId) {
     applyCourseConfig()
     const latest = recentDrafts.value.find(draft => draft.projectStatus === 'DRAFT')
-    if (latest) await resumeDraft(latest.id)
+    const requestedId = Number(route.query.projectId || route.query.draftId)
+    if (Number.isInteger(requestedId) && requestedId > 0) await resumeDraft(requestedId)
+    else if (latest) await resumeDraft(latest.id)
     const local = configSave.readLocal()
     if (local && (!local.projectId || Number(local.projectId) === Number(project.value?.id)) && activeStep.value === 0) {
       Object.assign(config, defaultConfig(), local.config || {})

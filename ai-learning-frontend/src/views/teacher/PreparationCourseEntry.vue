@@ -26,8 +26,9 @@ async function load() {
   try {
     if (projectId.value) {
       const project = requireSuccess(await request.get(`/api/preparations/${projectId.value}`)).data
-      if (project.targetCourseId || project.publishedCourseId) {
-        await router.replace(destination(project.targetCourseId || project.publishedCourseId))
+      const courseId = project.config?.targetCourseId || project.targetCourseId || project.publishedCourseId
+      if (courseId) {
+        await router.replace(destination(courseId))
         return
       }
     }
