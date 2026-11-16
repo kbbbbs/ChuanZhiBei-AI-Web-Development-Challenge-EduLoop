@@ -15,8 +15,14 @@ export const uploadPreparationSources = (id, files) => {
 
 export const generatePreparationOutline = id => request.post(`${base}/${id}/generate-outline`)
 export const savePreparationOutline = (id, data, config = {}) => request.put(`${base}/${id}/outline`, data, config)
-export const generatePreparationLessons = id => request.post(`${base}/${id}/generate-lessons`)
+// mode: 'all' regenerates lessons the teacher has not edited; 'missing' fills only empty or failed ones.
+export const generatePreparationLessons = (id, mode = 'all') => request.post(`${base}/${id}/generate-lessons`, null, { params: { mode } })
+export const regeneratePreparationLesson = (id, lessonKey) => request.post(`${base}/${id}/lessons/${encodeURIComponent(lessonKey)}/regenerate`)
 export const savePreparationLessons = (id, data, config = {}) => request.put(`${base}/${id}/lessons`, data, config)
-export const generatePreparationQuestions = id => request.post(`${base}/${id}/generate-questions`)
+export const generatePreparationQuestions = (id, mode = 'all') => request.post(`${base}/${id}/generate-questions`, null, { params: { mode } })
+export const regeneratePreparationQuestions = (id, chapterKey) => request.post(`${base}/${id}/questions/${encodeURIComponent(chapterKey)}/regenerate`)
+// One background run: outline, lessons and (if chosen) questions. Without restart it continues what is missing.
+export const generatePreparationAll = (id, restart = false) => request.post(`${base}/${id}/generate-all`, null, { params: { restart } })
+export const markPreparationReady = id => request.post(`${base}/${id}/ready`)
 export const savePreparationQuestions = (id, data, config = {}) => request.put(`${base}/${id}/questions`, data, config)
 export const publishPreparation = id => request.post(`${base}/${id}/publish`)

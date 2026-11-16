@@ -29,7 +29,7 @@ test('outline generation starts by itself once uploaded materials stop processin
       return route.fulfill({ json: ok(project(reads <= 2 ? [usable, processing] : [usable, partial])) })
     }
     if (path === '/api/preparations/1/config') return route.fulfill({ json: ok(project([usable, processing])) })
-    if (path === '/api/preparations/1/generate-outline') {
+    if (path === '/api/preparations/1/generate-outline' || path === '/api/preparations/1/generate-all') {
       generated++
       return route.fulfill({ json: ok({ ...project([usable, partial]), currentStage: 'OUTLINE_REVIEW', generationStatus: 'RUNNING' }) })
     }
@@ -40,8 +40,8 @@ test('outline generation starts by itself once uploaded materials stop processin
   await page.getByRole('option', { name: /人工智能导论/ }).click()
   const sources = page.getByTestId('source-status-list')
   await expect(sources).toContainText('处理中 40%')
-  await page.getByRole('button', { name: /保存并生成章节骨架/ }).click()
-  await expect(sources).toContainText('有可用内容后会自动生成章节骨架')
+  await page.getByRole('button', { name: /保存并生成/ }).click()
+  await expect(sources).toContainText('有可用内容后会自动开始生成')
   expect(generated).toBe(0)
   await expect.poll(() => generated, { timeout: 15000 }).toBe(1)
 })

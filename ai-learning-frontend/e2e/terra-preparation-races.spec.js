@@ -71,8 +71,8 @@ test('a delayed publish cannot mark a different draft published', async ({ page 
 
 for (const [stage, button, endpoint] of [
   ['OUTLINE_REVIEW', '重新生成', 'generate-outline'],
-  ['LESSON_REVIEW', '重新生成全部课时', 'generate-lessons'],
-  ['QUESTION_REVIEW', '重新生成全部章节题目', 'generate-questions'],
+  ['LESSON_REVIEW', '重新生成未修改的课时', 'generate-lessons'],
+  ['QUESTION_REVIEW', '重新生成未修改的章节题目', 'generate-questions'],
 ]) {
   test(`${endpoint} network failure is handled`, async ({ page }) => {
     const errors = []
@@ -95,7 +95,7 @@ for (const [stage, button, endpoint] of [
     await page.getByRole('button', { name: button, exact: true }).click()
     await (await response).finished()
     await expect.poll(() => attempts).toBe(1)
-    await expect(page.getByText(/生成失败|请求失败|服务器/).first()).toBeVisible()
+    await expect(page.getByText(/生成失败|请求失败|服务器|服务暂时不可用/).first()).toBeVisible()
     await expect(page.getByRole('button', { name: button, exact: true })).toBeEnabled()
     expect(errors).toEqual([])
   })

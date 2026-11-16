@@ -52,15 +52,17 @@
       type="error"
       show-icon
       :closable="false"
-    />
+    >
+      <el-button v-if="project.outline?.chapters?.length" size="small" type="primary" :loading="regenerating" :disabled="contextBusy" data-testid="resume-generation" @click="resumeGeneration">继续生成未完成部分</el-button>
+    </el-alert>
 
     <section class="content-panel workspace-card" aria-label="备课流程">
       <el-steps :active="activeStep" finish-status="success" align-center class="stage-steps">
         <el-step title="课程与资料" description="确定生成依据" />
         <el-step title="章节骨架" description="审核课程结构" />
         <el-step title="课时 Markdown" description="审核教学正文" />
-        <el-step title="章节题目" description="审核题库内容" />
-        <el-step title="发布草稿" description="事务化写入" />
+        <el-step title="章节题目" :description="config.includeQuestions ? '审核题库内容' : '本次不生成'" />
+        <el-step title="发布草稿" description="集中检查后写入" />
       </el-steps>
 
       <div v-if="isGenerating" class="generation-banner" role="status">
@@ -131,7 +133,21 @@
             <el-input v-model="config.extraInstructions" type="textarea" :rows="3" placeholder="例如：案例驱动，包含代码示例与课堂活动" />
           </el-form-item>
 
-          <div class="subsection">
+          <div class="subsection" data-testid="generation-options">
+            <div class="subsection-heading"><h4>生成方式与交付内容</h4><span>默认一次生成完整草稿，完成后统一检查</span></div>
+            <el-form-item label="生成方式">
+              <el-radio-group v-model="config.generationMode">
+                <el-radio value="CONTINUOUS">一次生成完整草稿（可离开页面）</el-radio>
+                <el-radio value="STEP">逐步审核（每个阶段确认后再继续）</el-radio>
+              </el-radio-group>
+            </el-form-item>
+            <el-form-item label="交付内容">
+              <el-checkbox :model-value="true" disabled>章节与课时正文</el-checkbox>
+              <el-checkbox v-model="config.includeQuestions">章节题目</el-checkbox>
+            </el-form-item>
+          </div>
+
+          <div v-if="config.includeQuestions" class="subsection">
             <div class="subsection-heading"><h4>题目生成设置</h4><span>题目将在课时完成后按章节生成</span></div>
             <el-form-item label="题型">
               <el-checkbox-group v-model="config.questionConfig.types">
@@ -178,7 +194,7 @@
               <template #tip><div class="el-upload__tip">首次上传时会自动创建本备课项目的专属知识库。</div></template>
             </el-upload>
             <div v-if="project?.sourceFiles?.length" class="source-status-list" data-testid="source-status-list" aria-live="polite">
-              <p v-if="waitingForSources" class="source-wait">资料处理中，有可用内容后会自动生成章节骨架，可以留在本页等待。</p>
+              <p v-if="waitingForSources" class="source-wait">资料处理中，有可用内容后会自动开始生成，可以留在本页等待。</p>
               <div v-for="file in project.sourceFiles" :key="file.knowledgeId || file.name">
                 <span>{{ file.name }}</span>
                 <el-tag size="small" :type="sourceStatus(file).type">{{ sourceStatus(file).label }}</el-tag>
@@ -194,7 +210,7 @@
 
         <div class="stage-actions">
           <el-button type="primary" size="large" :loading="submitting" :disabled="isGenerating || categoryUnavailable" @click="saveConfigAndGenerateOutline">
-            <el-icon><Lightning /></el-icon> 保存并生成章节骨架
+            <el-icon><Lightning /></el-icon> {{ config.generationMode === 'STEP' ? '保存并生成章节骨架' : '保存并生成完整草稿' }}
           </el-button>
         </div>
       </section>
@@ -226,26 +242,34 @@
         </div>
         <el-empty v-else description="尚未生成章节骨架" />
         <div class="stage-actions between-actions">
-          <el-button @click="activeStep = 0">返回配置</el-button>
+          <el-button @click="goToStep(0)">返回配置</el-button>
           <div><el-button :loading="regenerating" :disabled="submitting" @click="retryOutline">重新生成</el-button><el-button type="primary" :loading="submitting" :disabled="regenerating" @click="approveOutlineAndGenerateLessons">确认骨架并生成课时</el-button></div>
         </div>
       </section>
 
       <section v-else-if="activeStep === 2" class="stage-panel lesson-stage">
-        <div class="section-title"><div><span>STEP 03</span><h3>审核课时 Markdown</h3></div><p>逐课时检查正文；所有课时均需保留有效内容。</p></div>
+        <div class="section-title"><div><span>STEP 03</span><h3>审核课时 Markdown</h3></div><p>修改会自动保存；改过的课时在重新生成时保留，可单独重写。</p></div>
         <el-tabs v-if="lessons.length" v-model="activeLessonKey" tab-position="left" class="lesson-tabs">
-          <el-tab-pane v-for="lesson in lessons" :key="lesson.lessonKey" :name="lesson.lessonKey" :label="lesson.title">
+          <el-tab-pane v-for="lesson in lessons" :key="lesson.lessonKey" :name="lesson.lessonKey" :label="lessonTabLabel(lesson)">
             <div class="lesson-editor-heading">
               <el-input v-model="lesson.title" placeholder="课时名称" />
               <el-tag>{{ lesson.durationMinutes || 45 }} 分钟</el-tag>
+              <el-tag v-if="lesson.edited" type="info">已手工修改</el-tag>
+              <el-button size="small" :disabled="contextBusy || isGenerating" :data-testid="`rewrite-lesson-${lesson.lessonKey}`" @click="rewriteLesson(lesson)">{{ lesson.status === 'FAILED' || !lesson.contentMd?.trim() ? '重试本课时' : '重写本课时' }}</el-button>
             </div>
+            <el-alert v-if="lesson.status === 'FAILED'" class="item-alert" type="warning" :closable="false" show-icon :title="`本课时未生成成功：${lesson.errorMessage || '请重试'}`" />
+            <details v-if="lesson.previousContentMd" class="previous-version">
+              <summary>上一版本</summary>
+              <pre>{{ lesson.previousContentMd }}</pre>
+              <el-button size="small" @click="restorePreviousLesson(lesson)">恢复为上一版本</el-button>
+            </details>
             <MdEditor v-model="lesson.contentMd" language="zh-CN" :theme="resolvedTheme" :toolbars-exclude="['github']" class="markdown-editor" />
           </el-tab-pane>
         </el-tabs>
         <el-empty v-else description="尚未生成课时内容" />
         <div class="stage-actions between-actions">
-          <el-button @click="activeStep = 1">返回骨架</el-button>
-          <div><el-button :loading="regenerating" :disabled="submitting" @click="retryLessons">重新生成全部课时</el-button><el-button type="primary" :loading="submitting" :disabled="regenerating" @click="approveLessonsAndGenerateQuestions">确认课时并生成题目</el-button></div>
+          <el-button @click="goToStep(1)">返回骨架</el-button>
+          <div><el-button v-if="missingLessons.length" type="warning" plain :loading="regenerating" :disabled="submitting" data-testid="fill-missing-lessons" @click="fillMissingLessons">补齐未完成的 {{ missingLessons.length }} 个课时</el-button><el-button :loading="regenerating" :disabled="submitting" @click="retryLessons">重新生成未修改的课时</el-button><el-button type="primary" :loading="submitting" :disabled="regenerating" @click="approveLessonsAndGenerateQuestions">{{ config.includeQuestions ? '确认课时并生成题目' : '确认课时，进入发布' }}</el-button></div>
         </div>
       </section>
 
@@ -253,7 +277,12 @@
         <div class="section-title"><div><span>STEP 04</span><h3>审核章节题目</h3></div><p>题目最终统一关联新课程，章节分组只用于本次审核。</p></div>
         <el-collapse v-if="questionGroups.length" v-model="openQuestionGroups">
           <el-collapse-item v-for="group in questionGroups" :key="group.chapterKey" :name="group.chapterKey">
-            <template #title><strong>{{ group.chapterTitle }}</strong><el-tag size="small" class="question-count">{{ group.questions.length }} 题</el-tag></template>
+            <template #title><strong>{{ group.chapterTitle }}</strong><el-tag size="small" class="question-count">{{ group.questions.length }} 题</el-tag><el-tag v-if="group.status === 'FAILED'" size="small" type="warning" class="question-count">未生成成功</el-tag><el-tag v-else-if="group.edited" size="small" type="info" class="question-count">已手工修改</el-tag></template>
+            <el-alert v-if="group.status === 'FAILED'" class="item-alert" type="warning" :closable="false" show-icon :title="`本章题目未生成成功：${group.errorMessage || '请重试'}`" />
+            <div class="group-actions">
+              <el-button size="small" :disabled="contextBusy || isGenerating" :data-testid="`rewrite-questions-${group.chapterKey}`" @click="rewriteQuestions(group)">{{ group.status === 'FAILED' || !group.questions.length ? '重试本章题目' : '重写本章题目' }}</el-button>
+              <el-button v-if="group.previousQuestions?.length" size="small" @click="restorePreviousQuestions(group)">恢复上一版本（{{ group.previousQuestions.length }} 题）</el-button>
+            </div>
             <el-table :data="group.questions" stripe>
               <el-table-column prop="type" label="题型" width="130"><template #default="{ row }">{{ typeLabel(row.type) }}</template></el-table-column>
               <el-table-column prop="content" label="题干" min-width="320" show-overflow-tooltip />
@@ -273,20 +302,20 @@
         </el-collapse>
         <el-empty v-else description="尚未生成题目" />
         <div class="stage-actions between-actions">
-          <el-button @click="activeStep = 2">返回课时</el-button>
-          <div><el-button :loading="regenerating" :disabled="submitting" @click="retryQuestions">重新生成全部章节题目</el-button><el-button type="primary" :loading="submitting" :disabled="regenerating" @click="approveQuestions">确认题目并进入发布</el-button></div>
+          <el-button @click="goToStep(2)">返回课时</el-button>
+          <div><el-button v-if="missingQuestionGroups.length" type="warning" plain :loading="regenerating" :disabled="submitting" @click="fillMissingQuestions">补齐未完成的 {{ missingQuestionGroups.length }} 章题目</el-button><el-button :loading="regenerating" :disabled="submitting" @click="retryQuestions">重新生成未修改的章节题目</el-button><el-button type="primary" :loading="submitting" :disabled="regenerating" @click="approveQuestions">确认题目并进入发布</el-button></div>
         </div>
       </section>
 
       <section v-else class="stage-panel publish-stage">
         <div v-if="project?.projectStatus !== 'PUBLISHED'" class="publish-summary">
           <el-icon><Check /></el-icon>
-          <h3>备课内容已审核完成</h3>
-          <p>发布时将一次创建课程草稿、章节、Markdown 课时和题库题目。任一项失败都会全部回滚。</p>
+          <h3>发布前检查</h3>
+          <p>发布时将一次创建课程草稿、章节和课时{{ config.includeQuestions ? '，以及题库题目' : '；本次未选择生成题目，不会创建题目' }}。任一项失败都会全部回滚。可以返回前面的步骤查看和修改各项草稿。</p>
           <div class="summary-grid">
             <div><strong>{{ outline.chapters.length }}</strong><span>章节</span></div>
             <div><strong>{{ lessons.length }}</strong><span>课时</span></div>
-            <div><strong>{{ totalQuestions }}</strong><span>题目</span></div>
+            <div><strong>{{ config.includeQuestions ? totalQuestions : '—' }}</strong><span>{{ config.includeQuestions ? '题目' : '题目（未选择）' }}</span></div>
             <div><strong>草稿</strong><span>课程状态</span></div>
           </div>
           <el-button type="primary" size="large" :loading="publishing" @click="publishCourse">发布到课程管理</el-button>
@@ -320,7 +349,7 @@
 import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import { useAutosave } from '@/composables/useAutosave'
 import { useRouter } from 'vue-router'
-import { ElMessage } from 'element-plus'
+import { ElMessage, ElMessageBox } from 'element-plus'
 import { Check, Delete, Lightning, Plus, Refresh, Upload } from '@element-plus/icons-vue'
 import { MdEditor } from 'md-editor-v3'
 import 'md-editor-v3/lib/style.css'
@@ -336,7 +365,8 @@ import { listKnowledgeBases } from '@/api/knowledgeBase.js'
 import {
   createPreparation, generatePreparationLessons, generatePreparationOutline, generatePreparationQuestions,
   getPreparation, listPreparations, publishPreparation, savePreparationLessons, savePreparationOutline,
-  savePreparationQuestions, updatePreparationConfig, uploadPreparationSources
+  savePreparationQuestions, updatePreparationConfig, uploadPreparationSources, generatePreparationAll,
+  markPreparationReady, regeneratePreparationLesson, regeneratePreparationQuestions
 } from '@/api/preparation.js'
 
 const router = useRouter()
@@ -345,10 +375,12 @@ const { resolvedTheme } = useTheme()
 const configFormRef = ref()
 const activeStep = ref(0)
 const project = ref(null)
-const REVIEW_STAGES = ['OUTLINE_REVIEW', 'LESSON_REVIEW', 'QUESTION_REVIEW']
-// Edits in a review stage are saved as the draft of that stage, separately from moving to the next stage.
+const STEP_STAGES = { 1: 'OUTLINE_REVIEW', 2: 'LESSON_REVIEW', 3: 'QUESTION_REVIEW' }
+// The step on screen decides which draft is saved, so a finished draft can still be revised before publishing.
+const viewedStage = computed(() => STEP_STAGES[activeStep.value] || null)
 const draftEditable = computed(() => !!project.value?.id && project.value.projectStatus === 'DRAFT'
-  && project.value.generationStatus !== 'RUNNING' && REVIEW_STAGES.includes(project.value.currentStage))
+  && project.value.generationStatus !== 'RUNNING' && !!viewedStage.value
+  && stepFromStage(project.value.currentStage) >= activeStep.value)
 let applyingProject = false
 const waitingForSources = ref(false)
 let sourceWaitTimer = null, sourceWaitRun = 0
@@ -388,7 +420,8 @@ const {
 const defaultConfig = () => ({
   title: '', categoryId: null, description: '', difficulty: 'beginner', audience: '', totalHours: 32,
   chapterCount: 6, lessonsPerChapter: 3, teachingGoals: '', extraInstructions: '', knowledgeBaseIds: [],
-  questionConfig: { countPerChapter: 5, types: ['SINGLE_CHOICE', 'TRUE_FALSE', 'SHORT_ANSWER'], difficulty: 'MEDIUM', instructions: '' }
+  questionConfig: { countPerChapter: 5, types: ['SINGLE_CHOICE', 'TRUE_FALSE', 'SHORT_ANSWER'], difficulty: 'MEDIUM', instructions: '' },
+  includeQuestions: true, generationMode: 'CONTINUOUS'
 })
 const config = reactive(defaultConfig())
 const configRules = {
@@ -406,8 +439,16 @@ const generatingLabel = computed(() => {
   const stage = project.value?.currentStage
   if (stage === 'CONFIG') return '正在设计课程骨架'
   if (stage === 'OUTLINE_REVIEW') return '正在生成课时 Markdown'
-  return '正在按章节生成题目'
+  if (stage === 'LESSON_REVIEW') return `正在生成课时与题目（已完成 ${lessons.value.filter(lesson => lesson.status === 'GENERATED').length}/${lessons.value.length} 个课时）`
+  if (stage === 'QUESTION_REVIEW') return '正在按章节生成题目'
+  return '正在重写所选内容'
 })
+const missingLessons = computed(() => lessons.value.filter(lesson => lesson.status === 'FAILED' || !lesson.contentMd?.trim()))
+const missingQuestionGroups = computed(() => questionGroups.value.filter(group => group.status === 'FAILED' || !group.questions?.length))
+function lessonTabLabel(lesson) {
+  if (lesson.status === 'FAILED' || !lesson.contentMd?.trim()) return `⚠ ${lesson.title}`
+  return lesson.edited ? `${lesson.title}（已改）` : lesson.title
+}
 const totalQuestions = computed(() => questionGroups.value.reduce((sum, group) => sum + (group.questions?.length || 0), 0))
 // A draft that already has a category can still generate; only a required, unknown choice blocks.
 const categoryUnavailable = computed(() => categoriesFailed.value && !config.categoryId)
@@ -515,7 +556,7 @@ function applyProject(data) {
     restoreStageDraft()
   })
 }
-function stageContent(stage = project.value?.currentStage) {
+function stageContent(stage = viewedStage.value) {
   if (stage === 'OUTLINE_REVIEW') return JSON.parse(JSON.stringify({ courseDescription: outline.courseDescription, chapters: outline.chapters }))
   if (stage === 'LESSON_REVIEW') return JSON.parse(JSON.stringify(lessons.value))
   if (stage === 'QUESTION_REVIEW') return JSON.parse(JSON.stringify(questionGroups.value))
@@ -528,12 +569,12 @@ function saveStageDraft(id, stage, content) {
   return savePreparationQuestions(id, content, config)
 }
 const draftSave = useAutosave({
-  key: () => draftEditable.value ? `eduloop:preparation:${project.value.id}:${project.value.currentStage}` : '',
+  key: () => draftEditable.value ? `eduloop:preparation:${project.value.id}:${viewedStage.value}` : '',
   snapshot: () => stageContent(),
   save: async () => {
     // The stage moved on (approve or generation); the explicit step already saved its content.
     if (!draftEditable.value) return true
-    const id = project.value.id, stage = project.value.currentStage
+    const id = project.value.id, stage = viewedStage.value
     const res = await saveStageDraft(id, stage, stageContent(stage))
     // Keep the form as typed; only the bookkeeping fields follow the server.
     if (res?.code === '200' && project.value?.id === id) project.value = { ...project.value, version: res.data?.version, updatedAt: res.data?.updatedAt }
@@ -546,8 +587,8 @@ function restoreStageDraft() {
   const local = draftSave.readLocal()
   if (!local || JSON.stringify(local) === JSON.stringify(stageContent())) { draftSave.clearLocal(); return }
   applyingProject = true
-  if (project.value.currentStage === 'OUTLINE_REVIEW') Object.assign(outline, { courseDescription: local.courseDescription || '', chapters: local.chapters || [] })
-  else if (project.value.currentStage === 'LESSON_REVIEW') { lessons.value = local; activeLessonKey.value = local[0]?.lessonKey || '' }
+  if (viewedStage.value === 'OUTLINE_REVIEW') Object.assign(outline, { courseDescription: local.courseDescription || '', chapters: local.chapters || [] })
+  else if (viewedStage.value === 'LESSON_REVIEW') { lessons.value = local; activeLessonKey.value = local[0]?.lessonKey || '' }
   else questionGroups.value = local
   nextTick(() => { applyingProject = false; draftSave.touch() })
   ElMessage.info('已恢复上次未保存的修改')
@@ -555,6 +596,12 @@ function restoreStageDraft() {
 watch([outline, lessons, questionGroups], () => {
   if (!applyingProject && draftEditable.value) draftSave.touch()
 }, { deep: true })
+// Pending edits belong to the stage they were typed in, so they are sent before the view changes.
+async function goToStep(step) {
+  await draftSave.flush()
+  activeStep.value = step
+  nextTick(restoreStageDraft)
+}
 const warnBeforeLeave = event => {
   if (['pending', 'saving', 'error', 'offline'].includes(draftSave.state.value)) { event.preventDefault(); event.returnValue = '' }
 }
@@ -599,7 +646,10 @@ function schedulePoll() {
 function stopPoll() { pollRun += 1; if (pollTimer) window.clearTimeout(pollTimer); pollTimer = null }
 // The teacher already asked for an outline: follow material processing and start once nothing is still pending.
 // Only the source list is refreshed meanwhile, so form edits on screen are never overwritten.
-function waitForSourcesThenGenerate(target) {
+function startConfiguredGeneration(id, restart) {
+  return config.generationMode === 'STEP' ? generatePreparationOutline(id) : generatePreparationAll(id, restart)
+}
+function waitForSourcesThenGenerate(target, restart = false) {
   stopSourceWait()
   waitingForSources.value = true
   const run = ++sourceWaitRun
@@ -613,8 +663,8 @@ function waitForSourcesThenGenerate(target) {
         if (!res.data.sourceFiles?.some(file => file.availability === 'PROCESSING')) {
           stopSourceWait()
           if (!res.data.sourcesReady) return ElMessage.error('上传的资料都没有取得可用文字，可到知识库补处理，或移除资料后继续')
-          const started = await generatePreparationOutline(target.id)
-          if (started.code !== '200') return reportWriteFailure('章节骨架未开始生成', started)
+          const started = await startConfiguredGeneration(target.id, restart)
+          if (started.code !== '200') return reportWriteFailure('生成未开始', started)
           if (isSameContext(target)) { applyProject(started.data); schedulePoll() }
           return
         }
@@ -649,8 +699,14 @@ async function saveConfigAndGenerateOutline() {
       applyProject(res.data); uploadFiles.value = []; uploadFileList.value = []
     }
     const target = { id: project.value.id, context: editingContext }
-    if (project.value.sourceFiles?.some(file => file.availability === 'PROCESSING')) return waitForSourcesThenGenerate(target)
-    res = await generatePreparationOutline(project.value.id)
+    let restart = false
+    if (config.generationMode !== 'STEP' && project.value.outline?.chapters?.length) {
+      try { await ElMessageBox.confirm('将按当前设置重新生成完整草稿，现有骨架、课时和题目会被替换。', '重新生成完整草稿', { type: 'warning', confirmButtonText: '重新生成', cancelButtonText: '取消' }) }
+      catch { return }
+      restart = true
+    } else restart = config.generationMode !== 'STEP'
+    if (project.value.sourceFiles?.some(file => file.availability === 'PROCESSING')) return waitForSourcesThenGenerate(target, restart)
+    res = await startConfiguredGeneration(target.id, restart)
     if (res.code === '200') { applyProject(res.data); schedulePoll() }
   } catch (error) {
     reportWriteFailure('配置未保存或骨架未开始生成', error)
@@ -671,8 +727,28 @@ async function regenerate(generate, title) {
   } finally { regenerating.value = false }
 }
 const retryOutline = () => regenerate(generatePreparationOutline, '课程骨架未重新生成')
-const retryLessons = () => regenerate(generatePreparationLessons, '课时未重新生成')
-const retryQuestions = () => regenerate(generatePreparationQuestions, '章节题目未重新生成')
+const retryLessons = () => regenerate(id => generatePreparationLessons(id, 'all'), '课时未重新生成')
+const retryQuestions = () => regenerate(id => generatePreparationQuestions(id, 'all'), '章节题目未重新生成')
+const fillMissingLessons = () => regenerate(id => generatePreparationLessons(id, 'missing'), '未完成的课时没有开始生成')
+const fillMissingQuestions = () => regenerate(id => generatePreparationQuestions(id, 'missing'), '未完成的章节题目没有开始生成')
+// Pending edits are saved first so a rewrite never starts from, or overwrites, unsent text.
+async function rewriteLesson(lesson) {
+  await draftSave.flush()
+  await regenerate(id => regeneratePreparationLesson(id, lesson.lessonKey), `课时「${lesson.title}」未开始重写`)
+}
+async function rewriteQuestions(group) {
+  await draftSave.flush()
+  await regenerate(id => regeneratePreparationQuestions(id, group.chapterKey), `「${group.chapterTitle}」的题目未开始重写`)
+}
+function restorePreviousLesson(lesson) { lesson.contentMd = lesson.previousContentMd }
+function restorePreviousQuestions(group) { group.questions = structuredClone(group.previousQuestions) }
+// After a failure: the continuous flow picks up where it stopped; the step flow refills the stage on screen.
+function resumeGeneration() {
+  if (config.generationMode !== 'STEP') return regenerate(id => generatePreparationAll(id, false), '没有继续生成')
+  if (project.value.currentStage === 'QUESTION_REVIEW') return fillMissingQuestions()
+  if (project.value.currentStage === 'LESSON_REVIEW' || project.value.currentStage === 'OUTLINE_REVIEW') return fillMissingLessons()
+  return retryOutline()
+}
 
 function addChapter() { outline.chapters.push({ chapterKey: newKey('chapter'), title: '新章节', description: '', lessons: [{ lessonKey: newKey('lesson'), title: '新课时', objectives: '', knowledgePoints: [], durationMinutes: 45 }] }) }
 function removeChapter(index) { if (outline.chapters.length <= 1) return ElMessage.warning('至少保留一个章节'); outline.chapters.splice(index, 1) }
@@ -700,7 +776,7 @@ async function approveLessonsAndGenerateQuestions() {
     let res = await savePreparationLessons(target.id, lessons.value)
     if (res.code !== '200') return
     draftSave.clearLocal()
-    res = await generatePreparationQuestions(target.id)
+    res = config.includeQuestions ? await generatePreparationQuestions(target.id, 'missing') : await markPreparationReady(target.id)
     if (res.code === '200' && isSameContext(target)) { applyProject(res.data); schedulePoll() }
   } catch (error) {
     reportWriteFailure('课时未保存或题目未开始生成', error)
@@ -711,8 +787,10 @@ async function approveQuestions() {
   const target = pinEditingContext()
   submitting.value = true
   try {
-    const res = await savePreparationQuestions(target.id, questionGroups.value)
-    if (res.code === '200') draftSave.clearLocal()
+    let res = await savePreparationQuestions(target.id, questionGroups.value)
+    if (res.code !== '200') return
+    draftSave.clearLocal()
+    res = await markPreparationReady(target.id)
     if (res.code === '200' && isSameContext(target)) applyProject(res.data)
   } catch (error) {
     reportWriteFailure('题目未保存', error)
@@ -788,6 +866,11 @@ onBeforeUnmount(() => {
 
 <style scoped>
 .draft-select { width: min(280px, 100%); }
+.item-alert { margin: var(--space-2) 0; }
+.previous-version { margin: var(--space-2) 0; font-size: var(--text-sm); }
+.previous-version pre { max-height: 240px; overflow: auto; white-space: pre-wrap; padding: var(--space-3); background: var(--surface-sunken); border-radius: var(--radius-md); }
+.group-actions { display: flex; flex-wrap: wrap; gap: var(--space-2); margin-bottom: var(--space-2); }
+.group-actions .el-button + .el-button { margin-left: 0; }
 .context-lock-note { margin: 0; color: var(--text-subtle); font-size: var(--text-sm); }
 .stage-panel { margin-top: var(--space-6); min-height: 480px; }
 .stage-notice { margin-bottom: var(--space-4); }
