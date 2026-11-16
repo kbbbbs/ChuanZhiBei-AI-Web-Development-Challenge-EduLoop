@@ -112,7 +112,8 @@ async function fixture(
       })
     if (path === '/api/courses/41/knowledge-graph') {
       if (recoverable && !generated)
-        return ok({ ...readyGraph, nodes: [], relations: [], job: {
+        return ok({ ...readyGraph, nodes: [], relations: [], generatedAt: null,
+          sourceSummary: { includedChunks: 0, includedDocuments: 0 }, job: {
           id: 'failed-job', status: 'FAILED', currentChunk: 9, totalChunks: 50,
           savedChunks: 9, error: '模型响应超时，已保存进度，可以继续生成。',
         } })
@@ -238,6 +239,8 @@ test('returning to a failed graph restores saved progress and offers continue', 
   const calls = await fixture(page, { recoverable: true })
   await page.goto('/courses/41?tab=graph')
   await expect(page.getByText('已保存 9/50 个资料片段，可继续生成。', { exact: true })).toBeVisible()
+  await expect(page.getByText('已保存部分进度，点击继续生成完成知识图谱。', { exact: true })).toBeVisible()
+  await expect(page.getByText(/已覆盖片段 0\/0/)).toHaveCount(0)
   await page.goto('/courses/42?tab=graph')
   await page.goto('/courses/41?tab=graph')
   await expect(page.getByRole('button', { name: '继续生成', exact: true })).toBeVisible()

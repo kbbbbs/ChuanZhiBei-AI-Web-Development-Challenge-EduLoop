@@ -62,13 +62,7 @@
     <div v-loading="loading" class="graph-content">
       <el-empty
         v-if="!loading && !error && !graph.nodes.length"
-        :description="
-          running
-            ? '图谱生成中'
-            : canManage
-              ? '课程图谱尚未生成，请先上传可用资料，再生成知识图谱'
-              : '当前课程暂无已开放的知识图谱'
-        "
+        :description="emptyDescription"
       />
       <template v-if="graph.nodes.length">
         <div class="graph-controls">
@@ -221,6 +215,14 @@ const savedChunks = computed(() => Number(job.value.savedChunks || 0))
 const generateLabel = computed(() => retryable.value
   ? (savedChunks.value ? '继续生成' : '重新生成')
   : (graph.value.nodes.length ? '更新知识图谱' : '生成知识图谱'))
+const emptyDescription = computed(() => {
+  if (running.value) return '图谱生成中'
+  if (!canManage.value) return '当前课程暂无已开放的知识图谱'
+  if (retryable.value && savedChunks.value) return '已保存部分进度，点击继续生成完成知识图谱。'
+  if (retryable.value) return '上次生成未完成，点击重新生成。'
+  if (job.value.status === 'COMPLETED') return '已处理全部可用资料，未提取到知识点，可更新资料后重新生成。'
+  return '点击生成知识图谱，使用课程中已处理完成的资料。'
+})
 const jobError = computed(() =>
   ['FAILED', 'INTERRUPTED', 'CANCELLED'].includes(
     String(job.value.status).toUpperCase(),
@@ -243,6 +245,7 @@ const progressTotal = computed(() =>
   ),
 )
 const sourceSummary = computed(() => {
+  if (!graph.value.generatedAt && !graph.value.nodes.length) return ''
   const summary = graph.value.sourceSummary
   if (typeof summary === 'string') return summary
   if (!summary || typeof summary !== 'object') return ''
