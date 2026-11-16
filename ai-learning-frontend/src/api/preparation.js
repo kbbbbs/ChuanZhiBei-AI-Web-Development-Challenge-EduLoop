@@ -14,9 +14,9 @@ export const uploadPreparationSources = (id, files) => {
 }
 
 export const generatePreparationOutline = id => request.post(`${base}/${id}/generate-outline`)
-export const savePreparationOutline = (id, data) => request.put(`${base}/${id}/outline`, data)
+export const savePreparationOutline = (id, data, config = {}) => request.put(`${base}/${id}/outline`, data, config)
 export const generatePreparationLessons = id => request.post(`${base}/${id}/generate-lessons`)
-export const savePreparationLessons = (id, data) => request.put(`${base}/${id}/lessons`, data)
+export const savePreparationLessons = (id, data, config = {}) => request.put(`${base}/${id}/lessons`, data, config)
 export const generatePreparationQuestions = id => request.post(`${base}/${id}/generate-questions`)
-export const savePreparationQuestions = (id, data) => request.put(`${base}/${id}/questions`, data)
+export const savePreparationQuestions = (id, data, config = {}) => request.put(`${base}/${id}/questions`, data, config)
 export const publishPreparation = id => request.post(`${base}/${id}/publish`)

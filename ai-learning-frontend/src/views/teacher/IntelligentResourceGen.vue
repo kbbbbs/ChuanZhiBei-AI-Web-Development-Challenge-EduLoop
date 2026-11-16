@@ -20,6 +20,7 @@
     </PageHeader>
 
     <p v-if="contextBusy" class="context-lock-note" role="status">正在提交当前草稿，完成前不能切换草稿或新建备课。</p>
+    <p v-if="draftEditable && draftSave.label.value" class="draft-save-status" :class="`is-${draftSave.state.value}`" data-testid="draft-save-status" role="status">{{ draftSave.label.value }}</p>
 
     <ErrorNotice
       v-if="visibleWriteError"
@@ -316,7 +317,8 @@
 </template>
 
 <script setup>
-import { computed, onBeforeUnmount, onMounted, reactive, ref } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
+import { useAutosave } from '@/composables/useAutosave'
 import { useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
 import { Check, Delete, Lightning, Plus, Refresh, Upload } from '@element-plus/icons-vue'
@@ -343,6 +345,11 @@ const { resolvedTheme } = useTheme()
 const configFormRef = ref()
 const activeStep = ref(0)
 const project = ref(null)
+const REVIEW_STAGES = ['OUTLINE_REVIEW', 'LESSON_REVIEW', 'QUESTION_REVIEW']
+// Edits in a review stage are saved as the draft of that stage, separately from moving to the next stage.
+const draftEditable = computed(() => !!project.value?.id && project.value.projectStatus === 'DRAFT'
+  && project.value.generationStatus !== 'RUNNING' && REVIEW_STAGES.includes(project.value.currentStage))
+let applyingProject = false
 const waitingForSources = ref(false)
 let sourceWaitTimer = null, sourceWaitRun = 0
 const recentDrafts = ref([])
@@ -486,6 +493,7 @@ function reportWriteFailure(title, failure) {
   writeError.value = { projectId: project.value?.id ?? null, title, message: `${outcome}。当前页面内容已保留。` }
 }
 function applyProject(data) {
+  applyingProject = true
   if (data.id !== project.value?.id) editingContext += 1
   project.value = data
   selectedDraftId.value = data.id
@@ -502,7 +510,55 @@ function applyProject(data) {
     lastShownGenerationErrorKey = ''
     schedulePoll()
   }
+  nextTick(() => {
+    applyingProject = false
+    restoreStageDraft()
+  })
 }
+function stageContent(stage = project.value?.currentStage) {
+  if (stage === 'OUTLINE_REVIEW') return JSON.parse(JSON.stringify({ courseDescription: outline.courseDescription, chapters: outline.chapters }))
+  if (stage === 'LESSON_REVIEW') return JSON.parse(JSON.stringify(lessons.value))
+  if (stage === 'QUESTION_REVIEW') return JSON.parse(JSON.stringify(questionGroups.value))
+  return null
+}
+function saveStageDraft(id, stage, content) {
+  const config = { silent: true }
+  if (stage === 'OUTLINE_REVIEW') return savePreparationOutline(id, content, config)
+  if (stage === 'LESSON_REVIEW') return savePreparationLessons(id, content, config)
+  return savePreparationQuestions(id, content, config)
+}
+const draftSave = useAutosave({
+  key: () => draftEditable.value ? `eduloop:preparation:${project.value.id}:${project.value.currentStage}` : '',
+  snapshot: () => stageContent(),
+  save: async () => {
+    // The stage moved on (approve or generation); the explicit step already saved its content.
+    if (!draftEditable.value) return true
+    const id = project.value.id, stage = project.value.currentStage
+    const res = await saveStageDraft(id, stage, stageContent(stage))
+    // Keep the form as typed; only the bookkeeping fields follow the server.
+    if (res?.code === '200' && project.value?.id === id) project.value = { ...project.value, version: res.data?.version, updatedAt: res.data?.updatedAt }
+    return res?.code === '200'
+  }
+})
+// A local copy that differs from the server draft is newer: put it back and send it.
+function restoreStageDraft() {
+  if (!draftEditable.value) return
+  const local = draftSave.readLocal()
+  if (!local || JSON.stringify(local) === JSON.stringify(stageContent())) { draftSave.clearLocal(); return }
+  applyingProject = true
+  if (project.value.currentStage === 'OUTLINE_REVIEW') Object.assign(outline, { courseDescription: local.courseDescription || '', chapters: local.chapters || [] })
+  else if (project.value.currentStage === 'LESSON_REVIEW') { lessons.value = local; activeLessonKey.value = local[0]?.lessonKey || '' }
+  else questionGroups.value = local
+  nextTick(() => { applyingProject = false; draftSave.touch() })
+  ElMessage.info('已恢复上次未保存的修改')
+}
+watch([outline, lessons, questionGroups], () => {
+  if (!applyingProject && draftEditable.value) draftSave.touch()
+}, { deep: true })
+const warnBeforeLeave = event => {
+  if (['pending', 'saving', 'error', 'offline'].includes(draftSave.state.value)) { event.preventDefault(); event.returnValue = '' }
+}
+window.addEventListener('beforeunload', warnBeforeLeave)
 function startNewDraft() {
   if (contextBusy.value) return
   stopPoll(); stopSourceWait(); resetProjectRead(); project.value = null; selectedDraftId.value = null; activeStep.value = 0
@@ -629,6 +685,7 @@ async function approveOutlineAndGenerateLessons() {
   try {
     let res = await savePreparationOutline(target.id, outline)
     if (res.code !== '200') return
+    draftSave.clearLocal()
     res = await generatePreparationLessons(target.id)
     if (res.code === '200' && isSameContext(target)) { applyProject(res.data); schedulePoll() }
   } catch (error) {
@@ -642,6 +699,7 @@ async function approveLessonsAndGenerateQuestions() {
   try {
     let res = await savePreparationLessons(target.id, lessons.value)
     if (res.code !== '200') return
+    draftSave.clearLocal()
     res = await generatePreparationQuestions(target.id)
     if (res.code === '200' && isSameContext(target)) { applyProject(res.data); schedulePoll() }
   } catch (error) {
@@ -654,6 +712,7 @@ async function approveQuestions() {
   submitting.value = true
   try {
     const res = await savePreparationQuestions(target.id, questionGroups.value)
+    if (res.code === '200') draftSave.clearLocal()
     if (res.code === '200' && isSameContext(target)) applyProject(res.data)
   } catch (error) {
     reportWriteFailure('题目未保存', error)
@@ -720,6 +779,7 @@ function openPublishedCourse() { router.push(`/courses/${project.value.published
 
 onMounted(loadInitialData)
 onBeforeUnmount(() => {
+  window.removeEventListener('beforeunload', warnBeforeLeave)
   stopPoll()
   stopSourceWait()
   editingContext += 1
@@ -746,6 +806,8 @@ onBeforeUnmount(() => {
 .source-wait { margin: 0 0 var(--space-2); color: var(--text-subtle); font-size: var(--text-sm); }
 .source-error { flex-basis: 100%; color: var(--critical); }
 .source-status-list > div { display: flex; justify-content: space-between; flex-wrap: wrap; gap: var(--space-2); margin-bottom: var(--space-2); overflow-wrap: anywhere; }
+.draft-save-status { margin: 0 0 var(--space-3); color: var(--text-subtle); font-size: var(--text-xs); }
+.draft-save-status.is-error, .draft-save-status.is-offline { color: var(--caution); }
 .stage-actions { display: flex; justify-content: flex-end; flex-wrap: wrap; gap: var(--space-2); padding: var(--space-6) 0 var(--space-2); }
 .between-actions { justify-content: space-between; }
 .between-actions > div { display: flex; flex-wrap: wrap; gap: var(--space-2); }
