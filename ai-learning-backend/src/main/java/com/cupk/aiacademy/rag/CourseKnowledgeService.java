@@ -29,7 +29,7 @@ public class CourseKnowledgeService {
         if (actor == null) throw new RagAccessException("401", "请先登录");
         var rows = jdbc.queryForList("SELECT teacher_id FROM t_course WHERE id=?", courseId);
         if (rows.isEmpty()) throw new RagAccessException("404", "课程不存在");
-        if (!(List.of("teacher","admin").contains(actor.getRoleCode())
+        if (!("teacher".equals(actor.getRoleCode())
                 && Objects.equals(actor.getUserId(), ((Number) rows.getFirst().get("teacher_id")).intValue())))
             throw new RagAccessException("403", "无权管理该课程资料");
     }

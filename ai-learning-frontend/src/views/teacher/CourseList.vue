@@ -1,9 +1,14 @@
 <template>
   <div class="course-list workspace-page">
-    <PageHeader eyebrow="课程与班级" title="课程管理" description="创建课程、维护章节内容，并控制课程的上架状态。">
+    <PageHeader
+      eyebrow="课程与班级"
+      :title="isDraftBox ? '草稿箱' : '课程管理'"
+      :description="isDraftBox ? '继续完成课程创建。' : isAdmin ? '维护课程基本信息与教学班开放范围。' : '维护课程内容并选择教学班发布。'"
+    >
       <template #actions>
-        <el-button @click="router.push('/teacher-knowledge-base')">整理旧资料归属</el-button>
-        <el-button type="primary" @click="handleCreate">新建课程</el-button>
+        <el-button v-if="isDraftBox" @click="router.push('/courses')">返回课程管理</el-button>
+        <el-button v-else-if="!isAdmin" @click="router.push('/courses/drafts')">草稿箱</el-button>
+        <el-button v-if="!isAdmin" type="primary" @click="router.push('/courses/create')">新建课程</el-button>
       </template>
     </PageHeader>
 
@@ -32,173 +37,157 @@
       :busy="loading"
       @retry="loadCourses"
     />
-
     <section v-else class="table-panel" aria-label="课程列表">
       <el-table :data="courses" stripe v-loading="loading">
         <el-table-column prop="id" label="ID" width="80" />
         <el-table-column prop="title" label="课程名称" min-width="220">
           <template #default="{ row }"><span class="row-title">{{ row.title }}</span></template>
         </el-table-column>
-        <el-table-column prop="difficulty" label="难度" width="130" />
-        <el-table-column prop="studentCount" label="学生数" width="100" />
-        <el-table-column prop="viewCount" label="浏览量" width="100" />
-        <el-table-column label="状态" width="100">
-          <template #default="{ row }">
-            <el-tag v-if="row.status === 1" type="success">正常</el-tag>
-            <el-tag v-else-if="row.status === 2" type="info">草稿</el-tag>
-            <el-tag v-else type="danger">下架</el-tag>
-          </template>
+        <el-table-column v-if="isDraftBox" label="当前步骤" min-width="150">
+          <template #default="{ row }">{{ stageLabel(row.setupStage) }}</template>
         </el-table-column>
-        <el-table-column label="操作" :width="narrow ? ROW_SHEET_COLUMN_WIDTH : 320" fixed="right">
+        <el-table-column v-if="isDraftBox" prop="updatedAt" label="最近修改" min-width="180" />
+        <template v-else>
+          <el-table-column prop="difficulty" label="难度" width="130" />
+          <el-table-column prop="studentCount" label="学生数" width="100" />
+          <el-table-column label="状态" width="120">
+            <template #default="{ row }">
+              <el-tag :type="row.status === 1 ? 'success' : 'info'">{{ row.status === 1 ? '已发布' : row.setupStage === 'COMPLETED' ? '未发布' : '创建中' }}</el-tag>
+            </template>
+          </el-table-column>
+        </template>
+        <el-table-column label="操作" :width="narrow ? ROW_SHEET_COLUMN_WIDTH : isAdmin || isDraftBox ? 340 : 420" fixed="right">
           <template #default="{ row }">
             <RowActions :label="row.title">
-              <el-button size="small" @click="handleDetail(row)">进入课程</el-button>
-              <el-button v-if="row.status === 2" size="small" @click="router.push({ path: `/courses/${row.id}`, query: { setup: 'materials' } })">继续准备</el-button>
-              <el-button size="small" type="primary" @click="handleEdit(row)">编辑</el-button>
-              <el-button v-if="row.status !== 1" size="small" type="success" @click="handleEnable(row)">启用</el-button>
-              <el-button size="small" type="danger" @click="handleDelete(row)">删除</el-button>
+              <el-button v-if="isDraftBox" size="small" @click="router.push(`/courses/${row.id}`)">继续编辑</el-button>
+              <el-button v-else-if="!isAdmin" size="small" @click="router.push(`/courses/${row.id}`)">课程详情</el-button>
+              <el-button size="small" type="primary" @click="handleEdit(row)">编辑基本信息</el-button>
+              <el-button v-if="isAdmin" size="small" @click="openPublication(row)">调整教学班</el-button>
+              <el-button v-else-if="!isDraftBox" size="small" type="success" :disabled="row.status === 1" @click="openPublication(row)">
+                {{ row.status === 1 ? '已发布' : '发布' }}
+              </el-button>
+              <el-button size="small" type="danger" :loading="deletingId === row.id" @click="handleDelete(row)">删除</el-button>
             </RowActions>
           </template>
         </el-table-column>
-        <template #empty>
-          <AppEmpty />
-        </template>
+        <template #empty><AppEmpty /></template>
       </el-table>
-
       <el-pagination
         v-model:current-page="pagination.pageNum"
         v-model:page-size="pagination.pageSize"
         :total="pagination.total"
         :page-sizes="[5, 10, 20, 50]"
         layout="total, sizes, prev, pager, next, jumper"
-        @current-change="loadCourses"
+        @current-change="writeListQuery"
         @size-change="handleSizeChange"
       />
     </section>
+    <CoursePublicationDialog
+      v-model="publicationVisible"
+      :course-id="publicationCourse?.id"
+      :course-title="publicationCourse?.title"
+      :administrative="isAdmin"
+      @saved="loadCourses"
+    />
   </div>
 </template>
 
 <script setup>
-import { ref, reactive, onMounted } from 'vue'
-import { useRouter } from 'vue-router'
+import { computed, ref, reactive, onMounted, watch } from 'vue'
+import { useRoute, useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
+import { useUserStore } from '@/store/user'
 import { useConfirm } from '@/composables/useConfirm'
 import AppEmpty from '@/components/AppEmpty.vue'
 import ErrorNotice from '@/components/ui/ErrorNotice.vue'
 import PageHeader from '@/components/ui/PageHeader.vue'
 import RowActions from '@/components/ui/RowActions.vue'
+import CoursePublicationDialog from '@/components/course/CoursePublicationDialog.vue'
 import { useGuardedLoad } from '@/composables/useGuardedLoad'
 import { ROW_SHEET_COLUMN_WIDTH, useNarrowScreen } from '@/composables/useNarrowScreen'
-import { enableCourse, getCourses, deleteCourse } from '@/utils/course'
-import { getCategories } from '@/utils/course'
+import { getCourses, deleteCourse, getCategories } from '@/utils/course'
 import { getRecords, getTotal, requireSuccess } from '@/utils/apiHelpers'
 
 const router = useRouter()
+const route = useRoute()
+const userStore = useUserStore()
+const isAdmin = computed(() => userStore.isAdmin)
+const isDraftBox = computed(() => route.name === 'CourseDrafts')
 const { confirmDelete } = useConfirm()
 const narrow = useNarrowScreen()
-
+const courses = ref([]), categories = ref([]), deletingId = ref(null)
+const publicationVisible = ref(false), publicationCourse = ref(null)
+const searchForm = reactive({ title: '', categoryId: null })
+const pagination = reactive({ pageNum: 1, pageSize: 10, total: 0 })
 const { loading, loadFailed, guarded } = useGuardedLoad(() => {
   courses.value = []
   pagination.total = 0
 })
-const deleteLoading = ref(false)
-const searchForm = reactive({
-  title: '',
-  categoryId: null
-})
 
-const pagination = reactive({
-  pageNum: 1,
-  pageSize: 10,
-  total: 0
-})
+const stageLabel = stage => ({ BASIC: '基本信息', MATERIALS: '课程资料', CONTENT: '课程内容' }[stage] || '基本信息')
 
-const courses = ref([])
-const categories = ref([])
-
-const loadCourses = () => guarded(async (isCurrent) => {
-  const params = {
-    ...searchForm,
-    pageNum: pagination.pageNum,
-    pageSize: pagination.pageSize
-  }
-  const res = requireSuccess(await getCourses(params))
+const loadCourses = () => guarded(async isCurrent => {
+  const res = requireSuccess(await getCourses({
+    ...searchForm, pageNum: pagination.pageNum, pageSize: pagination.pageSize,
+    ...(!isAdmin.value ? { box: isDraftBox.value ? 'drafts' : 'completed' } : {}),
+  }))
   if (!isCurrent()) return
   courses.value = getRecords(res.data)
   pagination.total = getTotal(res.data)
+  if (!courses.value.length && pagination.total > 0 && pagination.pageNum > 1) {
+    pagination.pageNum = Math.ceil(pagination.total / pagination.pageSize)
+    writeListQuery()
+  }
 })
 
-const handleSizeChange = () => {
+function writeListQuery() {
+  const query = { pageNum: String(pagination.pageNum), pageSize: String(pagination.pageSize) }
+  if (searchForm.title.trim()) query.title = searchForm.title.trim()
+  if (searchForm.categoryId) query.categoryId = String(searchForm.categoryId)
+  const target = { path: route.path, query }
+  if (router.resolve(target).fullPath === route.fullPath) loadCourses()
+  else router.replace(target)
+}
+function handleSearch() {
   pagination.pageNum = 1
-  loadCourses()
+  writeListQuery()
 }
-
-const handleSearch = () => {
+function handleSizeChange() {
   pagination.pageNum = 1
-  loadCourses()
+  writeListQuery()
 }
-
-const loadCategories = async () => {
-  try {
-    const res = await getCategories()
-    if (res.code === '200') {
-      categories.value = res.data
-    }
-  } catch (e) {
-    // 全局已提示
-  }
-}
-
-const handleCreate = () => {
-  router.push('/courses/create')
-}
-
-const handleDetail = (row) => {
-  router.push(`/courses/${row.id}`)
-}
-
-const handleEdit = (row) => {
-  router.push({ name: 'CourseCreate', query: { id: row.id } })
-}
-
-const handleEnable = async (row) => {
-  try {
-    const res = await enableCourse(row.id)
-    if (res.code === '200') {
-      ElMessage.success('课程已启用')
-      loadCourses()
-    }
-  } catch (e) {
-    // 全局已提示
-  }
-}
-
-const handleDelete = async (row) => {
-  try {
-    const confirmed = await confirmDelete('确认删除此课程？')
-    if (!confirmed) return
-    deleteLoading.value = true
-    const res = await deleteCourse(row.id)
-    if (res.code === '200') {
-      ElMessage.success('删除成功')
-      loadCourses()
-    }
-  } catch (e) {
-    // 全局已提示
-  } finally {
-    deleteLoading.value = false
-  }
-}
-
-const handleReset = () => {
+function handleReset() {
   searchForm.title = ''
   searchForm.categoryId = null
-  pagination.pageNum = 1
-  loadCourses()
+  handleSearch()
+}
+function handleEdit(row) {
+  router.push({ name: 'CourseCreate', query: { id: row.id, returnTo: route.fullPath } })
+}
+function openPublication(row) {
+  publicationCourse.value = row
+  publicationVisible.value = true
 }
 
-onMounted(() => {
-  loadCategories()
+async function handleDelete(row) {
+  if (deletingId.value !== null || !await confirmDelete('确认删除此课程？')) return
+  deletingId.value = row.id
+  try {
+    requireSuccess(await deleteCourse(row.id))
+    ElMessage.success('删除成功')
+    await loadCourses()
+  } catch { /* The request client reports the failure and the row remains available. */ }
+  finally { deletingId.value = null }
+}
+
+watch(() => route.fullPath, () => {
+  searchForm.title = typeof route.query.title === 'string' ? route.query.title : ''
+  searchForm.categoryId = Number(route.query.categoryId) || null
+  pagination.pageNum = Math.max(1, Number(route.query.pageNum) || 1)
+  pagination.pageSize = [5, 10, 20, 50].includes(Number(route.query.pageSize)) ? Number(route.query.pageSize) : 10
   loadCourses()
+}, { immediate: true })
+onMounted(async () => {
+  try { categories.value = getRecords(requireSuccess(await getCategories()).data) } catch { /* The course list remains available. */ }
 })
 </script>

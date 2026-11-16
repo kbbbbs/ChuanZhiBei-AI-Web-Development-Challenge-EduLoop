@@ -36,6 +36,12 @@ export const layoutChildren = [
     meta: { title: '课程管理', icon: 'Reading', roles: ['admin', 'teacher'], requiresAuth: true }
   },
   {
+    path: 'courses/drafts',
+    name: 'CourseDrafts',
+    component: () => import('../views/teacher/CourseList.vue'),
+    meta: { title: '草稿箱', hidden: true, roles: ['teacher'], requiresAuth: true }
+  },
+  {
     path: 'courses/create',
     name: 'CourseCreate',
     component: () => import('../views/teacher/CourseForm.vue'),
@@ -45,7 +51,7 @@ export const layoutChildren = [
     path: 'courses/:id',
     name: 'CourseDetail',
     component: () => import('../views/teacher/CourseDetail.vue'),
-    meta: { title: '课程详情', hidden: true, roles: ['admin', 'teacher', 'student'], requiresAuth: true }
+    meta: { title: '课程详情', hidden: true, roles: ['teacher', 'student'], requiresAuth: true }
   },
   {
     path: 'teaching-classes',
@@ -128,10 +134,7 @@ export const layoutChildren = [
   {
     path: 'agent-chat',
     name: 'AgentChat',
-    redirect: to => ({
-      path: '/console',
-      query: { ...to.query, openAgent: '1' }
-    }),
+    redirect: to => ({ path: '/knowledge-base', query: to.query }),
     meta: { title: 'Agent 助手', icon: 'Cpu', roles: ['admin', 'teacher', 'student'], requiresAuth: true, hidden: true, fullWidth: true }
   },
   {
@@ -241,6 +244,12 @@ export const layoutChildren = [
 
   // Admin routes
   {
+    path: 'settings/assistants',
+    name: 'AssistantSettings',
+    component: () => import('../views/admin/AssistantSettings.vue'),
+    meta: { title: '助手设置', icon: 'Cpu', roles: ['admin'], requiresAuth: true }
+  },
+  {
     path: 'settings/models',
     name: 'ModelSettings',
     component: () => import('../views/admin/ModelSettings.vue'),
@@ -349,6 +358,10 @@ router.beforeEach((to, from, next) => {
   if (requiresAuth && !userStore.isLoggedIn) {
     ElMessage.warning('请先登录')
     return next({ path: '/login', query: { redirect: to.fullPath } })
+  }
+
+  if (userStore.isAdmin && (['CourseDetail', 'CourseDrafts', 'CourseLearn', 'LearningMap'].includes(to.name) || (to.name === 'CourseCreate' && !(Number(to.query.id) > 0)))) {
+    return next({ name: 'CourseList' })
   }
 
   // Check role permission

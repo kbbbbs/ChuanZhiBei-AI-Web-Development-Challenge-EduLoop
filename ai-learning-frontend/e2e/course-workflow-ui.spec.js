@@ -1,8 +1,9 @@
 import { test, expect } from '@playwright/test'
 
 const course = { id: 41, title: '课程流程测试', categoryId: 1, teacherId: 7, difficulty: 'beginner', status: 2, description: '可恢复课程草稿' }
-async function fixture(page, { owner = 7, role = 'teacher', materialFiles = [] } = {}) {
+async function fixture(page, { owner = 7, role = 'teacher', materialFiles = [], setupStage = 'COMPLETED' } = {}) {
   const calls = []
+  let workflow = { ...course, teacherId: owner, setupStage, contentMode: null, preparationId: null, workflowVersion: 1 }
   await page.addInitScript(({ role }) => {
     localStorage.setItem('token', 'course-ui-fixture')
     localStorage.setItem('userId', '7')
@@ -15,8 +16,13 @@ async function fixture(page, { owner = 7, role = 'teacher', materialFiles = [] }
     calls.push({ path, method: request.method(), data: request.postData() })
     let data = []
     if (path === '/categories') data = [{ id: 1, name: '计算机' }]
-    if (path === '/courses' || path === '/courses/my') data = request.method() === 'POST' ? { id: 41, courseId: 41, knowledgeBaseId: 'course-base' } : { records: [{ ...course, teacherId: owner }], total: 1 }
-    if (path === '/courses/41') data = { ...course, teacherId: owner }
+    if (path === '/courses' && request.method() === 'POST') { workflow.setupStage = 'MATERIALS'; data = { id: 41, courseId: 41, knowledgeBaseId: 'course-base' } }
+    else if (path === '/courses' || path === '/courses/my') data = { records: [workflow], total: 1 }
+    if (path === '/courses/41' || path === '/courses/41/setup') {
+      if (request.method() === 'PUT') workflow = { ...workflow, ...request.postDataJSON(), workflowVersion: workflow.workflowVersion + 1 }
+      data = workflow
+    }
+    if (path === '/courses/41/complete') { workflow.setupStage = 'COMPLETED'; data = workflow }
     if (path === '/api/rag/courses/41/knowledge-base') data = { id: 'course-base', name: course.title, owner_id: owner, course_id: 41 }
     if (path === '/api/rag/knowledge-bases') data = [{ id: 'course-base', name: course.title, owner_id: owner, course_id: 41 }]
     if (path === '/api/rag/legacy-knowledge-bases') data = [{ id: 'old-base', name: '旧教材库', documentCount: 2, suggestedCourseId: 41 }]
@@ -50,19 +56,20 @@ test('create saves a draft and resumes its materials step after refresh', async 
   await page.getByRole('button', { name: '下一步，准备课程内容' }).click()
   await expect(page.getByRole('button', { name: '一键生成课程内容', exact: true })).toBeVisible()
   await page.screenshot({ path: './test-results.codex_tmp/course-workflow/content-choices.png', fullPage: true })
-  await page.getByRole('button', { name: '暂不生成，进入课程', exact: true }).click()
-  await expect(page.getByRole('tab', { name: '课程资料', exact: true })).toBeVisible()
+  await page.getByRole('button', { name: '手动维护', exact: true }).click()
+  await page.getByRole('button', { name: '完成创建', exact: true }).click()
+  await expect(page).toHaveURL(/\/courses$/)
   expect(calls.filter(call => call.path === '/courses' && call.method === 'POST')).toHaveLength(1)
 })
 
-test('course owner sees six workspace tabs and private material controls', async ({ page }) => {
+test('course owner sees four workspace tabs and private material controls', async ({ page }) => {
   await fixture(page)
   await page.goto('/courses/41')
-  for (const name of ['课程内容', '课程资料', '智能问答', '检索与验证', '智能备课', '课程设置']) {
+  for (const name of ['课程内容', '课程资料', '智能问答', '检索与验证']) {
     await expect(page.getByRole('tab', { name, exact: true })).toBeVisible()
   }
-  await page.getByRole('tab', { name: '课程设置', exact: true }).click()
-  await expect(page.getByRole('button', { name: '编辑基本信息' })).toBeVisible()
+  await expect(page.getByRole('tab')).toHaveCount(4)
+  await expect(page.getByRole('button', { name: '课程设置与发布' })).toHaveCount(0)
 })
 
 test('another teacher cannot see course management tabs', async ({ page }) => {
@@ -88,12 +95,13 @@ test('legacy materials can be assigned to a course from their old entry', async 
 
 
 test('uploaded course files organize lessons without uploading or creating another course', async ({ page }) => {
-  const calls = await fixture(page, { materialFiles: [{ id: 'file-a', title: '已上传课件', file_name: 'lesson.pdf', page_count: 2 }] })
+  const calls = await fixture(page, { setupStage: 'CONTENT', materialFiles: [{ id: 'file-a', title: '已上传课件', file_name: 'lesson.pdf', page_count: 2 }] })
   await page.goto('/courses/41?setup=content')
   await page.getByRole('button', { name: '按课件页面组织课程', exact: true }).click()
   await page.getByRole('dialog').locator('.el-table__body-wrapper .el-checkbox').first().click()
   await page.getByRole('button', { name: '组织章节与课时', exact: true }).click()
-  await expect(page).toHaveURL(/courses\/41\?tab=content/)
+  await expect(page.getByRole('button', { name: '完成创建', exact: true })).toBeEnabled()
+  expect(calls.some(call => call.path.endsWith('/complete'))).toBe(false)
   const imported = calls.find(call => call.path.endsWith('/import-materials'))
   expect(JSON.parse(imported.data)).toMatchObject({ documentIds: ['file-a'] })
   expect(JSON.parse(imported.data).requestId).toBeTruthy()
@@ -115,22 +123,22 @@ test('old owned knowledge link lands in its assigned course', async ({ page }) =
 })
 
 test('a legacy preparation draft binds to the chosen course before continuing', async ({ page }) => {
-  const calls = await fixture(page)
+  const calls = await fixture(page, { setupStage: 'CONTENT' })
   await page.goto('/resource-gen?projectId=11')
   await page.locator('.el-select__wrapper').last().click()
   await page.getByRole('option', { name: course.title }).click()
   await page.getByRole('button', { name: '关联草稿并继续', exact: true }).click()
-  await expect(page).toHaveURL(/courses\/41\?tab=preparation&projectId=11/)
+  await expect(page).toHaveURL(/courses\/41\?setup=content/)
   expect(calls.find(call => call.path.endsWith('/11/bind-course'))?.data).toBe('{"courseId":41}')
 })
 
-test('administrator can maintain another course without seeing its private materials', async ({ page }) => {
+test('administrator course detail entry returns to course administration', async ({ page }) => {
   await fixture(page, { role: 'admin', owner: 8 })
   await page.goto('/courses/41?tab=materials')
-  await expect(page.getByRole('tab', { name: '课程设置', exact: true })).toBeVisible()
+  await expect(page).toHaveURL(/\/courses$/)
   await expect(page.getByRole('tab', { name: '课程资料', exact: true })).toHaveCount(0)
   await expect(page.getByRole('tab', { name: '智能备课', exact: true })).toHaveCount(0)
-  await expect(page.getByRole('heading', { name: '章节与课时' })).toBeVisible()
+  await expect(page.getByRole('heading', { name: '章节与课时' })).toHaveCount(0)
 })
 
 test('legacy assignment previews original versions and can be rolled back', async ({ page }) => {
@@ -146,13 +154,13 @@ test('legacy assignment previews original versions and can be rolled back', asyn
 })
 
 test('legacy preparation links open the requested course draft from nested config', async ({ page }) => {
-  await fixture(page)
+  await fixture(page, { setupStage: 'CONTENT' })
   await page.route('**/backend/api/preparations/11', route => route.fulfill({ json: { code: '200', data: {
     id: 11, title: '指定草稿', teacherId: 7, projectStatus: 'DRAFT', currentStage: 'CONFIG', generationStatus: 'IDLE',
     config: { title: '课程流程测试', targetCourseId: 41, categoryId: 1, audience: '指定草稿对象', difficulty: 'beginner', questionConfig: { countPerChapter: 5, types: [] } },
     sourceFiles: [], knowledgeBaseIds: [], lessons: [], questions: [],
   } } }))
   await page.goto('/resource-gen?projectId=11')
-  await expect(page).toHaveURL(/courses\/41\?tab=preparation&projectId=11/)
+  await expect(page).toHaveURL(/courses\/41\?setup=content/)
   await expect(page.getByPlaceholder('例如：计算机专业大二本科生')).toHaveValue('指定草稿对象')
 })

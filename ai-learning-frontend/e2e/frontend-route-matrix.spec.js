@@ -34,6 +34,9 @@ for (const width of [375, 768, 1080, 1440]) {
         currentErrors = []
         try {
           await page.goto(path, { waitUntil: 'domcontentloaded' })
+          if (['/courses/create', '/courses/1', '/learning-map/1', '/course-learn/1'].includes(path)) {
+            await expect(page).toHaveURL(/\/courses$/)
+          }
           await page.waitForTimeout(250)
           const state = await page.evaluate(() => ({
             rendered: !!document.querySelector('#app')?.getBoundingClientRect().height &&

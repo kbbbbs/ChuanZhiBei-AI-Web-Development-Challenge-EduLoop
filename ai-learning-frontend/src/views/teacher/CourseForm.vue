@@ -1,9 +1,9 @@
 <template>
   <div class="course-form workspace-page workspace-page--narrow">
-    <PageHeader
+    <PageHeader v-if="!creationStep"
       eyebrow="课程与班级"
-      :title="isEdit ? '编辑课程' : '新建课程'"
-      :description="isEdit ? '修改课程信息与发布状态。' : '先保存课程信息，再上传资料并准备课程内容。'"
+      :title="isEdit ? '编辑基本信息' : '新建课程'"
+      :description="isEdit ? '修改课程名称、分类、简介和封面等基本信息。' : '先保存课程信息，再上传资料并准备课程内容。'"
     />
 
     <el-steps v-if="!isEdit" :active="0" align-center class="course-steps">
@@ -58,25 +58,12 @@
           <el-input v-model="form.coverUrl" placeholder="请输入封面URL" />
         </el-form-item>
 
-        <el-form-item v-if="isEdit" label="状态" prop="status">
-          <el-radio-group v-model="form.status">
-            <el-radio :label="2">草稿</el-radio>
-            <el-radio :label="1">发布</el-radio>
-          </el-radio-group>
-        </el-form-item>
-
-        <el-form-item v-if="isEdit && form.status === 1" label="发布通知">
-          <div class="notice-option">
-            <el-checkbox v-model="form.publishNotice">同时发布一条课程通知</el-checkbox>
-            <span>通知将作为全站课程通知展示给学生。</span>
-          </div>
-        </el-form-item>
       </el-form>
 
       <div class="form-actions">
-        <el-button @click="handleCancel">{{ isEdit ? '返回课程' : '返回列表' }}</el-button>
-        <el-button v-if="!isEdit" :loading="submitLoading" :disabled="!canSubmit" @click="handleSubmit(true)">保存草稿并退出</el-button>
-        <el-button type="primary" :loading="submitLoading" :disabled="!canSubmit" @click="handleSubmit(false)">{{ isEdit ? '保存课程设置' : '下一步，上传资料' }}</el-button>
+        <el-button v-if="!creationStep" @click="handleCancel">返回列表</el-button>
+        <el-button v-if="!isEdit || creationStep" :loading="submitLoading" :disabled="!canSubmit" @click="handleSubmit(true)">保存草稿并退出</el-button>
+        <el-button type="primary" :loading="submitLoading" :disabled="!canSubmit" @click="handleSubmit(false)">{{ isEdit && !creationStep ? '保存基本信息' : '下一步，上传资料' }}</el-button>
       </div>
     </section>
   </div>
@@ -97,10 +84,15 @@ const router = useRouter()
 const route = useRoute()
 const userStore = useUserStore()
 const formRef = ref(null)
-
+const props = defineProps({ courseId: Number, creationStep: Boolean })
+const emit = defineEmits(['saved'])
+const returnPath = computed(() => {
+  const destination = String(route.query.returnTo || '')
+  return /^\/courses(?:\/drafts)?(?:\?.*)?$/.test(destination) ? destination : '/courses'
+})
 
 const editingId = computed(() => {
-  const id = Number(route.query.id)
+  const id = Number(props.courseId || route.query.id)
   return Number.isFinite(id) && id > 0 ? id : null
 })
 const isEdit = computed(() => editingId.value !== null)
@@ -182,7 +174,11 @@ const handleSubmit = async (exitAfterSave = false) => {
   // Checked after validation, which awaits, so a route change cannot redirect this save.
   if (!canSubmit.value) return
   const courseId = editingId.value
-  const data = { ...form, ...(!courseId ? { status: 2, publishNotice: false, creationKey: creationKey.value } : {}) }
+  const data = {
+    title: form.title, categoryId: form.categoryId, teacherId: form.teacherId,
+    difficulty: form.difficulty, description: form.description, coverUrl: form.coverUrl,
+    ...(!courseId ? { status: 2, publishNotice: false, creationKey: creationKey.value } : {})
+  }
   let res
 
   submitLoading.value = true
@@ -195,14 +191,15 @@ const handleSubmit = async (exitAfterSave = false) => {
 
     requireSuccess(res)
     if (courseId) {
-      ElMessage.success(data.publishNotice ? '课程已保存，通知已发布' : '课程设置已保存')
-      router.push({ path: `/courses/${courseId}`, query: { tab: 'settings' } })
+      ElMessage.success('基本信息已保存')
+      if (props.creationStep) emit('saved', { exit: exitAfterSave })
+      else router.push(returnPath.value)
     } else {
       const id = Number(res.data?.id || res.data?.courseId)
       if (!id) throw new Error('课程保存结果缺少课程编号，请重试')
       try { localStorage.removeItem(draftStorageKey) } catch { /* Storage unavailable. */ }
       ElMessage.success('课程草稿已保存')
-      router.replace(exitAfterSave ? '/courses' : { path: `/courses/${id}`, query: { setup: 'materials' } })
+      router.replace(exitAfterSave ? '/courses/drafts' : { path: `/courses/${id}`, query: { setup: 'materials' } })
     }
   } catch (e) {
     ElMessage.error(e.message || '课程保存失败，填写内容已保留，可重试')
@@ -212,7 +209,7 @@ const handleSubmit = async (exitAfterSave = false) => {
 }
 
 const handleCancel = () => {
-  router.push(isEdit.value ? `/courses/${editingId.value}` : '/courses')
+  router.push(returnPath.value)
 }
 
 onMounted(() => {
@@ -234,29 +231,15 @@ watch(
 
 watch(form, persistCreateDraft, { deep: true })
 
-watch(
-  () => form.status,
-  (status) => {
-    if (status !== 1) {
-      form.publishNotice = false
-    }
-  }
-)
 </script>
 
 <style scoped>
+.course-form { padding-bottom: 96px; }
 .course-steps { margin: 12px 0 24px; }
 .field-pair {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: var(--space-4);
-}
-
-.notice-option {
-  display: flex;
-  flex-direction: column;
-  color: var(--text-subtle);
-  line-height: 1.5;
 }
 
 .form-actions {

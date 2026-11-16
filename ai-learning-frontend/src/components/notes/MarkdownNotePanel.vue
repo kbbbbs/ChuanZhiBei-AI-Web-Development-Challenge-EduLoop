@@ -14,6 +14,8 @@
 
     <el-input v-model="title" class="note-title" />
     <AiNoteAssistant
+      :course-id="courseId"
+      :lesson-id="lessonId"
       :lesson-title="lessonTitle"
       :note-content="content"
       :video-summary-md="videoSummaryMd"
@@ -45,6 +47,7 @@ import { useTheme } from '@/composables/useTheme'
 import { useAutosave } from '@/composables/useAutosave'
 
 const props = defineProps({
+  courseId: Number,
   lessonId: {
     type: Number,
     required: true

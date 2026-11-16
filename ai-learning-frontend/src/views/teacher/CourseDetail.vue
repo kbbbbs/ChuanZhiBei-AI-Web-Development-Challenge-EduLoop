@@ -1,14 +1,13 @@
 <template>
   <div class="course-detail workspace-page" v-loading="loading">
     <PageHeader
-      eyebrow="课程工作台"
-      :title="course?.title || '课程工作台'"
+      :eyebrow="setupStep ? '新建课程' : '课程工作台'"
+      :title="course?.title || (setupStep ? '新建课程' : '课程工作台')"
       :description="course?.description || ''"
     >
       <template #actions>
-        <el-tag v-if="course.id" :type="course.status === 1 ? 'success' : 'info'">{{ course.status === 1 ? '已发布' : course.status === 2 ? '草稿' : '已下架' }}</el-tag>
-        <el-button v-if="canManageCourse" @click="router.push({ name: 'CourseCreate', query: { id: courseId } })">课程设置与发布</el-button>
-        <el-button @click="router.push(isStudent ? '/my-classes' : '/courses')">返回列表</el-button>
+        <el-tag v-if="course.id" :type="course.status === 1 ? 'success' : 'info'">{{ course.status === 1 ? '已发布' : setupStep ? '创建中' : '未发布' }}</el-tag>
+        <el-button v-if="!setupStep" @click="router.push(isStudent ? '/my-classes' : '/courses')">返回列表</el-button>
       </template>
     </PageHeader>
 
@@ -53,23 +52,15 @@
       </div>
     </section>
 
-    <CourseSetup v-if="canManageMaterials && setupStep" :key="courseId" :course-id="courseId" :step="setupStep" @updated="reloadContent" />
+    <CourseSetup v-if="canManageMaterials && setupStep" :key="courseId" :course-id="courseId" @updated="loadCourse" />
     <template v-else>
       <el-tabs v-if="canManageCourse" v-model="workspaceTab" class="course-workspace-tabs">
         <el-tab-pane label="课程内容" name="content" />
         <el-tab-pane v-if="canManageMaterials" label="课程资料" name="materials" />
         <el-tab-pane v-if="canManageMaterials" label="智能问答" name="chat" />
         <el-tab-pane v-if="canManageMaterials" label="检索与验证" name="search" />
-        <el-tab-pane v-if="canManageMaterials" label="智能备课" name="preparation" />
-        <el-tab-pane label="课程设置" name="settings" />
       </el-tabs>
       <TeacherKnowledgeBase v-if="canManageMaterials && ['materials', 'chat', 'search'].includes(workspaceTab)" :key="`${courseId}:${workspaceTab}`" :course-id="courseId" :workspace-tab="workspaceTab === 'materials' ? 'documents' : workspaceTab" embedded />
-      <IntelligentResourceGen :key="`preparation:${courseId}`" v-if="canManageMaterials && workspaceTab === 'preparation'" :course-id="courseId" embedded @applied="reloadContent" />
-      <section v-if="canManageCourse && workspaceTab === 'settings'" class="content-panel">
-        <h2>课程设置</h2><p>{{ course.title }} · {{ course.status === 1 ? '已发布' : '未发布' }}</p>
-        <el-button type="primary" @click="router.push({ name: 'CourseCreate', query: { id: courseId } })">编辑基本信息与发布状态</el-button>
-        <el-button v-if="canManageMaterials && course.status === 2" @click="router.replace({ path: `/courses/${courseId}`, query: { setup: 'materials' } })">继续准备课程</el-button>
-      </section>
     <section v-show="!canManageCourse || workspaceTab === 'content'" class="content-panel" aria-labelledby="chapter-heading">
       <div class="section-head">
         <div>
@@ -313,6 +304,7 @@
 
 <script setup>
 import { computed, onUnmounted, ref, reactive, watch } from 'vue'
+import { assistantPageContext } from '@/composables/useAssistant'
 import { useRoute, useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
 import { useUserStore } from '@/store/user'
@@ -322,7 +314,6 @@ import ErrorNotice from '@/components/ui/ErrorNotice.vue'
 import PageHeader from '@/components/ui/PageHeader.vue'
 import CourseSetup from '@/components/course/CourseSetup.vue'
 import TeacherKnowledgeBase from './TeacherKnowledgeBase.vue'
-import IntelligentResourceGen from './IntelligentResourceGen.vue'
 import { requireSuccess } from '@/utils/apiHelpers'
 import { getCourseById } from '@/utils/course'
 import {
@@ -339,8 +330,8 @@ const router = useRouter()
 const userStore = useUserStore()
 const courseId = computed(() => Number(route.params.id))
 const { confirmDelete } = useConfirm()
-const canManageCourse = computed(() => course.value.id && (userStore.roleCode === 'admin' || (userStore.roleCode === 'teacher' && Number(course.value.teacherId) === Number(userStore.userId))))
-const canManageMaterials = computed(() => course.value.id && ['teacher', 'admin'].includes(userStore.roleCode) && Number(course.value.teacherId) === Number(userStore.userId))
+const canManageCourse = computed(() => course.value.id && userStore.roleCode === 'teacher' && Number(course.value.teacherId) === Number(userStore.userId))
+const canManageMaterials = canManageCourse
 const isStudent = computed(() => userStore.roleCode === 'student')
 
 const loading = ref(false)
@@ -351,12 +342,18 @@ const uploadLoading = ref(false)
 const retryingResourceId = ref(null)
 const videoResourcesLoading = ref(false)
 const course = ref({})
-const validWorkspaceTabs = ['content', 'materials', 'chat', 'search', 'preparation', 'settings']
+watch(() => [courseId.value, course.value.title], () => { Object.assign(assistantPageContext, { courseId: courseId.value, lessonId: null, courseTitle: course.value.title || '', lessonTitle: '' }) }, { immediate: true })
+onUnmounted(() => { Object.assign(assistantPageContext, { courseId: null, lessonId: null, courseTitle: '', lessonTitle: '' }) })
+const validWorkspaceTabs = ['content', 'materials', 'chat', 'search']
 const workspaceTab = computed({
-  get: () => validWorkspaceTabs.includes(route.query.tab) && (canManageMaterials.value || ['content', 'settings'].includes(route.query.tab)) ? route.query.tab : 'content',
+  get: () => validWorkspaceTabs.includes(route.query.tab) && (canManageMaterials.value || route.query.tab === 'content') ? route.query.tab : 'content',
   set: tab => router.replace({ path: route.path, query: { ...route.query, tab } }),
 })
-const setupStep = computed(() => ['materials', 'content'].includes(route.query.setup) ? route.query.setup : null)
+const setupStep = computed(() => {
+  if (!canManageMaterials.value) return null
+  if (course.value.setupStage) return course.value.setupStage === 'COMPLETED' ? null : course.value.setupStage.toLowerCase()
+  return ['basic', 'materials', 'content'].includes(route.query.setup) ? route.query.setup : null
+})
 
 const publicCourse = ref(null)
 const joinedClassId = ref(null)
@@ -450,7 +447,14 @@ const loadCourse = async () => {
   const id = courseId.value
   try {
     const res = requireSuccess(await getCourseById(id))
-    if (id === courseId.value) course.value = res.data
+    if (id === courseId.value) {
+      course.value = res.data
+      if (canManageCourse.value && !setupStep.value && route.query.tab === 'settings') {
+        await router.replace({ name: 'CourseCreate', query: { id, returnTo: '/courses' } })
+      } else if (!setupStep.value && (route.query.setup || route.query.tab === 'preparation')) {
+        await router.replace({ path: route.path, query: { tab: 'content' } })
+      }
+    }
   } catch {
     if (id === courseId.value) contentFailed.value = true
   }
@@ -534,9 +538,10 @@ const loadChapters = async () => {
   }
 }
 
-const reloadContent = () => {
+const reloadContent = async () => {
   contentFailed.value = false
-  loadCourse()
+  await loadCourse()
+  if (setupStep.value) return
   return loadChapters()
 }
 
@@ -792,7 +797,7 @@ const handleDeleteLesson = async (lesson) => {
   } catch {}
 }
 
-const loadPage = () => {
+const loadPage = async () => {
   stopVideoResourcePolling()
   course.value = {}
   chapters.value = []
@@ -801,7 +806,8 @@ const loadPage = () => {
   contentFailed.value = false
   // The instance also sees navigation away from this route; that must load nothing.
   if (!route.params.id) return
-  loadCourse()
+  await loadCourse()
+  if (setupStep.value || userStore.roleCode === 'admin') return
   loadPublicCourseState()
   loadTemplateLibrary()
   loadChapters()

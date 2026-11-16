@@ -2,12 +2,12 @@
   <Teleport to="body">
     <transition name="agent-panel">
       <section
-        v-if="userStore.isLoggedIn && panelOpen"
+        v-if="userStore.isLoggedIn && panelOpen && !hideLauncher"
         ref="panelRef"
         class="agent-floating-panel"
         :class="{ 'is-dragging': dragState.kind === 'panel' }"
         :style="panelStyle"
-        aria-label="Agent 侧边助手"
+        aria-label="智能助手"
       >
         <header class="floating-panel-header" title="拖动窗口" @pointerdown="startPanelDrag">
           <div class="floating-panel-title">
@@ -15,7 +15,7 @@
               <el-icon><Cpu /></el-icon>
             </span>
             <div>
-              <strong>Agent 助手</strong>
+              <strong>智能助手</strong>
               <span>{{ permissionLabel }}</span>
             </div>
           </div>
@@ -23,7 +23,7 @@
             text
             circle
             data-agent-no-drag
-            aria-label="关闭 Agent 助手"
+            aria-label="关闭智能助手"
             @pointerdown.stop
             @click="closePanel"
           >
@@ -38,6 +38,7 @@
             :draft-prompt="draftPrompt"
             :draft-version="draftVersion"
             @context-consumed="clearSelectedContext"
+            @expand="closePanel"
           />
         </div>
       </section>
@@ -45,7 +46,7 @@
 
     <el-tooltip
       v-if="userStore.isLoggedIn && !panelOpen && !hideLauncher"
-      content="打开 Agent 助手"
+      content="打开智能助手"
       placement="left"
     >
       <button
@@ -54,25 +55,25 @@
         :class="{ 'is-dragging': dragState.kind === 'launcher' }"
         :style="launcherStyle"
         type="button"
-        aria-label="打开 Agent 助手，拖动可调整位置"
+        aria-label="打开智能助手，拖动可调整位置"
         @pointerdown="startLauncherDrag"
         @click="handleLauncherClick"
       >
         <el-icon><Cpu /></el-icon>
-        <span>Agent</span>
+        <span>助手</span>
         <i v-if="selectedContext" class="context-dot"></i>
       </button>
     </el-tooltip>
 
     <button
-      v-if="selectionAction.visible && userStore.isLoggedIn"
+      v-if="selectionAction.visible && userStore.isLoggedIn && !hideLauncher"
       class="selection-agent-action"
       type="button"
       :style="selectionActionStyle"
       @click="openFromSelection"
     >
       <el-icon><ChatDotRound /></el-icon>
-      <span>用 Agent 提问</span>
+      <span>向助手提问</span>
     </button>
   </Teleport>
 </template>
@@ -118,11 +119,11 @@ const ANCHOR_GAP = 10
 const DEFAULT_LAUNCHER_WIDTH = 104
 const DEFAULT_LAUNCHER_HEIGHT = 48
 
-const hideLauncher = computed(() => Boolean(route.meta?.hideChrome) || route.name === 'AgentChat')
+const hideLauncher = computed(() => Boolean(route.meta?.hideChrome) || ['AgentChat', 'KnowledgeBase'].includes(route.name) || (route.name === 'CourseDetail' && route.query.tab === 'chat'))
 const permissionLabel = computed(() => {
-  if (userStore.isAdmin) return '管理员 · 全部权限'
-  if (userStore.isTeacher) return '教师 · 教学协作权限'
-  return '学生 · 仅对话权限'
+  if (userStore.isAdmin) return '管理查询与操作'
+  if (userStore.isTeacher) return '课程问答与教学操作'
+  return '课程学习与个人查询'
 })
 const selectionActionStyle = computed(() => ({
   left: `${selectionAction.left}px`,

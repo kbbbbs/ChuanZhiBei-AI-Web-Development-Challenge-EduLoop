@@ -2,7 +2,7 @@
   <div class="teaching-class-list workspace-page">
     <PageHeader eyebrow="课程与班级" title="教学班管理" description="为课程开设教学班并维护学生名单，作业、考试和通知都以教学班为范围。">
       <template #actions>
-        <el-button type="primary" @click="handleCreate">创建教学班</el-button>
+        <el-button v-if="isAdmin" type="primary" @click="handleCreate">创建教学班</el-button>
       </template>
     </PageHeader>
 
@@ -37,18 +37,20 @@
         <el-table-column prop="id" label="ID" width="80" />
         <el-table-column prop="className" label="班级名称" min-width="200" />
         <el-table-column prop="semester" label="学期" width="120" />
+        <el-table-column label="课程开放" width="110"><template #default="{ row }"><el-tag :type="row.courseOpen ? 'success' : 'info'">{{ row.courseOpen ? '已开放' : '未开放' }}</el-tag></template></el-table-column>
         <el-table-column label="状态" width="100">
           <template #default="{ row }">
             <el-tag v-if="row.status === 1" type="success">进行中</el-tag>
             <el-tag v-else type="info">已结束</el-tag>
           </template>
         </el-table-column>
-        <el-table-column label="操作" :width="narrow ? ROW_SHEET_COLUMN_WIDTH : 280" fixed="right">
+        <el-table-column label="操作" :width="narrow ? ROW_SHEET_COLUMN_WIDTH : isAdmin ? 390 : 150" fixed="right">
           <template #default="{ row }">
             <RowActions :label="row.className || `教学班 ${row.id}`">
-              <el-button size="small" @click="handleStudents(row)">学生管理</el-button>
-              <el-button size="small" type="primary" @click="handleEdit(row)">编辑</el-button>
-              <el-button size="small" type="danger" @click="handleDelete(row)">删除</el-button>
+              <el-button size="small" @click="handleStudents(row)">{{ isAdmin ? '学生管理' : '查看学生' }}</el-button>
+              <el-button v-if="isAdmin" size="small" type="primary" @click="handleEdit(row)">编辑</el-button>
+              <el-button v-if="isAdmin" size="small" @click="openPublication(row)">课程开放</el-button>
+              <el-button v-if="isAdmin" size="small" type="danger" @click="handleDelete(row)">删除</el-button>
             </RowActions>
           </template>
         </el-table-column>
@@ -99,8 +101,8 @@
     </el-dialog>
 
     <!-- Student Management Dialog -->
-    <el-dialog v-model="studentDialogVisible" title="学生管理" width="700px">
-      <div class="student-toolbar">
+    <el-dialog v-model="studentDialogVisible" :title="isAdmin ? '学生管理' : '学生名单'" width="700px">
+      <div v-if="isAdmin" class="student-toolbar">
         <el-input v-model="studentUsername" aria-label="学生用户名" placeholder="输入学生用户名" class="student-input" />
         <el-button type="primary" :loading="studentLoading" @click="handleAddStudent">添加学生</el-button>
       </div>
@@ -112,7 +114,7 @@
           </template>
         </el-table-column>
         <el-table-column prop="joinTime" label="加入时间" min-width="170" />
-        <el-table-column label="操作" width="120">
+        <el-table-column v-if="isAdmin" label="操作" width="120">
           <template #default="{ row }">
             <el-button size="small" type="danger" :loading="deleteLoading" @click="handleRemoveStudent(row)">移除</el-button>
           </template>
@@ -122,11 +124,12 @@
         </template>
       </el-table>
     </el-dialog>
+    <CoursePublicationDialog v-model="publicationVisible" :course-id="publicationCourseId" :course-title="publicationCourseTitle" administrative @saved="loadClasses" />
   </div>
 </template>
 
 <script setup>
-import { ref, reactive, onMounted } from 'vue'
+import { computed, ref, reactive, onMounted } from 'vue'
 import { ElMessage } from 'element-plus'
 import { useUserStore } from '@/store/user'
 import { useConfirm } from '@/composables/useConfirm'
@@ -134,15 +137,23 @@ import AppEmpty from '@/components/AppEmpty.vue'
 import ErrorNotice from '@/components/ui/ErrorNotice.vue'
 import PageHeader from '@/components/ui/PageHeader.vue'
 import RowActions from '@/components/ui/RowActions.vue'
+import CoursePublicationDialog from '@/components/course/CoursePublicationDialog.vue'
 import { useGuardedLoad } from '@/composables/useGuardedLoad'
 import { ROW_SHEET_COLUMN_WIDTH, useNarrowScreen } from '@/composables/useNarrowScreen'
 import { getTeachingClasses, createTeachingClass, updateTeachingClass, deleteTeachingClass, getClassStudents } from '@/api/teachingClass'
 import { addClassStudent, removeClassStudent } from '@/api/teachingClass'
 import { getCourses } from '@/utils/course'
-import { currentUserId, getRecords, getTotal, requireSuccess, scopedTeacherParams } from '@/utils/apiHelpers'
+import { getRecords, getTotal, requireSuccess, scopedTeacherParams } from '@/utils/apiHelpers'
 import request from '@/utils/request'
 
 const userStore = useUserStore()
+const isAdmin = computed(() => userStore.isAdmin)
+const publicationVisible = ref(false), publicationCourseId = ref(null), publicationCourseTitle = ref('')
+function openPublication(row) {
+  publicationCourseId.value = row.courseId
+  publicationCourseTitle.value = courses.value.find(course => course.id === row.courseId)?.title || ''
+  publicationVisible.value = true
+}
 const { confirmDelete } = useConfirm()
 const formRef = ref(null)
 const narrow = useNarrowScreen()
@@ -177,7 +188,7 @@ const studentUsername = ref('')
 const form = reactive({
   id: null,
   courseId: null,
-  teacherId: currentUserId(userStore),
+  teacherId: null,
   className: '',
   semester: '',
   description: '',
@@ -226,16 +237,25 @@ const handleReset = () => {
 
 const loadCourses = async () => {
   try {
-    const res = await getCourses(scopedTeacherParams(userStore, { pageSize: 100 }))
-    if (res.code === '200') {
-      courses.value = getRecords(res.data)
-    }
+    const available = []
+    let pageNum = 1
+    let total = 0
+    do {
+      const res = requireSuccess(await getCourses(scopedTeacherParams(userStore, { box: 'all', pageNum, pageSize: 100 })))
+      const records = getRecords(res.data)
+      available.push(...records)
+      total = getTotal(res.data)
+      pageNum += 1
+      if (!records.length) break
+    } while (available.length < total)
+    courses.value = available
   } catch (e) {
     // 全局已提示
   }
 }
 
 const handleCreate = async () => {
+  if (!isAdmin.value) return
   if (!courses.value || courses.value.length === 0) {
     await loadCourses()
   }
@@ -246,29 +266,38 @@ const handleCreate = async () => {
   Object.assign(form, {
     id: null,
     courseId: null,
-    teacherId: currentUserId(userStore),
+    teacherId: null,
     className: '',
     semester: '',
     description: '',
-    status: 1
+    status: 1,
+    courseOpen: false
   })
   dialogVisible.value = true
 }
 
 const handleEdit = (row) => {
+  if (!isAdmin.value) return
   Object.assign(form, row)
   dialogVisible.value = true
 }
 
 const handleSubmit = async () => {
+  if (!isAdmin.value || submitLoading.value) return
   await formRef.value.validate()
 
   submitLoading.value = true
   try {
-    const selectedCourse = courses.value.find(course => course.id === form.courseId)
+    const selectedCourse = courses.value.find(course => Number(course.id) === Number(form.courseId))
+    const teacherId = Number(selectedCourse?.teacherId)
+    if (!Number.isInteger(teacherId) || teacherId <= 0) {
+      ElMessage.error('课程授课教师未加载，请重新选择课程后重试')
+      await loadCourses()
+      return
+    }
     const payload = {
       ...form,
-      teacherId: Number(selectedCourse?.teacherId || form.teacherId || currentUserId(userStore))
+      teacherId
     }
     let res
     if (form.id) {

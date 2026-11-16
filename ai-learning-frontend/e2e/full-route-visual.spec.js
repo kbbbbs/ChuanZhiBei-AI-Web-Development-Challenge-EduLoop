@@ -123,8 +123,10 @@ for (const width of [375, 768, 1080, 1440]) {
         if (message.type() === 'error') errors.push(message.text())
       })
       await page.goto(item.path)
-      await expect(page.getByRole('heading', { name: item.title, exact: true })).toBeVisible()
-      await expect(page.locator('main').getByText(item.content, { exact: true }).first()).toBeVisible()
+      const adminCreationRedirect = role === 'admin' && item.path === '/courses/create'
+      if (adminCreationRedirect) await expect(page).toHaveURL(/\/courses$/)
+      await expect(page.getByRole('heading', { name: adminCreationRedirect ? '课程管理' : item.title, exact: true })).toBeVisible()
+      await expect(page.locator('main').getByText(adminCreationRedirect ? '浏览器测试课程' : item.content, { exact: true }).first()).toBeVisible()
       await expect(page.locator('.el-loading-mask:visible')).toHaveCount(0)
       await expect(page.locator('html')).toHaveClass(theme === 'dark' ? /dark/ : /^(?!.*\bdark\b).*$/)
       await page.screenshot({ path: testInfo.outputPath('page.png'), fullPage: true })

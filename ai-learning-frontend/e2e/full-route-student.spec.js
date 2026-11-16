@@ -37,8 +37,15 @@ for (const width of [375, 768, 1080, 1440]) {
           })
           try {
             await page.goto(item.path)
-            if (item.title) await expect(page.getByText(item.title, { exact: true }).first()).toBeVisible()
-            await expect(page.getByText(item.content, { exact: true }).first()).toBeVisible()
+            const adminCourseRedirect = role === 'admin' && ['/learning-map/5', '/course-learn/5'].includes(item.path)
+            if (adminCourseRedirect) {
+              await expect(page).toHaveURL(/\/courses$/)
+              await expect(page.getByRole('heading', { name: '课程管理', exact: true })).toBeVisible()
+              await expect(page.getByRole('button', { name: '新建课程', exact: true })).toHaveCount(0)
+            } else {
+              if (item.title) await expect(page.getByText(item.title, { exact: true }).first()).toBeVisible()
+              await expect(page.getByText(item.content, { exact: true }).first()).toBeVisible()
+            }
             await expect(page.locator('.el-loading-mask:visible')).toHaveCount(0)
             await expect(page.locator('html')).toHaveClass(theme === 'dark' ? /dark/ : /^(?!.*\bdark\b).*$/)
             await page.keyboard.press('Tab')

@@ -206,7 +206,8 @@ import { useAutosave } from '@/composables/useAutosave'
 import { getCourses } from '@/utils/course'
 import { currentUserId, scopedTeacherParams, getRecords } from '@/utils/apiHelpers'
 import { useUserStore } from '@/store/user'
-import { useNativeRag } from '@/composables/useNativeRag'
+import { useAssistant } from '@/composables/useAssistant'
+import { deleteAssistantSession } from '@/api/assistant'
 
 const props = defineProps({ courseId: Number, workspaceTab: String, embedded: Boolean })
 function unwrapData(data) {
@@ -236,7 +237,10 @@ const graphRefreshKey = ref(0)
 const statusPollTimer = ref(null)
 
 // 历史对话
-const { sessions, loadSessions, removeSession } = useNativeRag()
+const assistant = useAssistant()
+const sessions = computed(() => assistant.workspace.sessions)
+const loadSessions = assistant.loadSessions
+async function removeSession(id) { await deleteAssistantSession(id); await loadSessions() }
 const sessionsLoading = ref(false)
 const activeSessionId = ref(null)
 

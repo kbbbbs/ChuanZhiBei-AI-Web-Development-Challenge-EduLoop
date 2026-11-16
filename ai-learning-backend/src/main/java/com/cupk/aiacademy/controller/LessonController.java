@@ -10,6 +10,7 @@ import com.cupk.aiacademy.mapper.LessonMapper;
 import com.cupk.aiacademy.pojo.Chapter;
 import com.cupk.aiacademy.pojo.Lesson;
 import com.cupk.aiacademy.service.CourseResourceService;
+import com.cupk.aiacademy.service.PermissionService;
 import com.cupk.aiacademy.videoresource.VideoResourceService;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.JsonNode;
@@ -40,6 +41,9 @@ public class LessonController {
     private CourseResourceService courseResourceService;
 
     @Autowired
+    private PermissionService permissionService;
+
+    @Autowired
     private VideoResourceService videoResourceService;
 
     @Autowired
@@ -57,7 +61,17 @@ public class LessonController {
         QueryWrapper<Lesson> queryWrapper = new QueryWrapper<>();
         queryWrapper.inSql("chapter_id", "SELECT id FROM t_chapter WHERE status = 1");
         if (chapterId != null && chapterId > 0) {
+            requireChapterAccess(chapterId, false);
             queryWrapper.eq("chapter_id", chapterId);
+        } else {
+            var user = permissionService.currentUser();
+            if (permissionService.isTeacher(user)) queryWrapper.inSql("chapter_id", "SELECT ch.id FROM t_chapter ch JOIN t_course c ON c.id=ch.course_id WHERE c.teacher_id=" + user.getUserId());
+            else if (permissionService.isStudent(user)) {
+                var courseIds = permissionService.studentCourseIds(user.getUserId());
+                if (courseIds.isEmpty()) return Result.success(page);
+                String ids = courseIds.stream().map(String::valueOf).collect(java.util.stream.Collectors.joining(","));
+                queryWrapper.inSql("chapter_id", "SELECT id FROM t_chapter WHERE course_id IN (" + ids + ")");
+            } else throw new com.cupk.aiacademy.common.ForbiddenException("无权访问课程内容");
         }
         if (title != null && !title.trim().isEmpty()) {
             queryWrapper.like("title", title.trim());
@@ -69,6 +83,7 @@ public class LessonController {
 
     @GetMapping("/chapters/{chapterId}/lessons")
     public Result listByChapter(@PathVariable Integer chapterId) {
+        requireChapterAccess(chapterId, false);
         if (!isActiveChapter(chapterMapper.selectById(chapterId))) {
             return Result.error("404", "章节不存在");
         }
@@ -80,6 +95,7 @@ public class LessonController {
     @GetMapping("/lessons/{id}")
     public Result selectById(@PathVariable Integer id) {
         Lesson lesson = lessonMapper.selectById(id);
+        if (lesson != null) requireChapterAccess(lesson.getChapterId(), false);
         return lesson == null || !isActiveChapter(chapterMapper.selectById(lesson.getChapterId()))
                 ? Result.error("404", "课时不存在")
                 : Result.success(lesson);
@@ -106,6 +122,7 @@ public class LessonController {
     @PostMapping("/lessons")
     public Result add(@Valid @RequestBody LessonDto request) {
         Lesson lesson = request.toEntity();
+        requireChapterAccess(lesson.getChapterId(), true);
         Result checkResult = checkLesson(lesson);
         if (checkResult != null) {
             return checkResult;
@@ -123,9 +140,12 @@ public class LessonController {
     @PutMapping("/lessons/{id}")
     public Result update(@PathVariable Integer id, @Valid @RequestBody LessonDto request) {
         Lesson lesson = request.toEntity();
-        if (lessonMapper.selectById(id) == null) {
+        Lesson existing = lessonMapper.selectById(id);
+        if (existing == null) {
             return Result.error("404", "课时不存在");
         }
+        requireChapterAccess(existing.getChapterId(), true);
+        requireChapterAccess(lesson.getChapterId(), true);
         Result checkResult = checkLesson(lesson);
         if (checkResult != null) {
             return checkResult;
@@ -141,11 +161,20 @@ public class LessonController {
 
     @DeleteMapping("/lessons/{id}")
     public Result delete(@PathVariable Integer id) {
-        if (lessonMapper.selectById(id) == null) {
+        Lesson existing = lessonMapper.selectById(id);
+        if (existing == null) {
             return Result.error("404", "课时不存在");
         }
+        requireChapterAccess(existing.getChapterId(), true);
         int row = lessonMapper.deleteById(id);
         return row > 0 ? Result.success() : Result.error();
+    }
+
+    private void requireChapterAccess(Integer chapterId, boolean write) {
+        Chapter chapter = chapterId == null ? null : chapterMapper.selectById(chapterId);
+        if (!isActiveChapter(chapter)) throw new com.cupk.aiacademy.common.BusinessException("章节不存在");
+        if (write) permissionService.requireCourseContentTeacher(chapter.getCourseId());
+        else permissionService.requireCourseContentRead(chapter.getCourseId());
     }
 
     private AuthUtils.LoginUser parseLoginUser(String authorization) {

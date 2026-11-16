@@ -33,8 +33,10 @@ for (const width of [375, 768, 1080, 1440]) {
           })
           try {
             await page.goto(path)
+            const adminCourseRedirect = role === 'admin' && path === '/courses/5'
+            if (adminCourseRedirect) await expect(page).toHaveURL(/\/courses$/)
             await expect(page.getByRole('heading', {
-              name: title || (role === 'teacher' ? '学生操作日志' : '操作日志'),
+              name: adminCourseRedirect ? '课程管理' : title || (role === 'teacher' ? '学生操作日志' : '操作日志'),
               exact: true,
             })).toBeVisible()
             await expect(page.locator('.el-loading-mask:visible')).toHaveCount(0)
@@ -67,14 +69,20 @@ for (const role of ['teacher', 'admin']) {
         const unexpected = await installTeacherFixtures(page, role, 'light', true)
         try {
           await page.goto(path)
+          const adminCourseRedirect = role === 'admin' && path === '/courses/5'
+          if (adminCourseRedirect) {
+            await expect(page).toHaveURL(/\/courses$/)
+            await expect(page.getByRole('heading', { name: '课程管理', exact: true })).toBeVisible()
+            await expect(page.getByText('验收章节', { exact: true })).toHaveCount(0)
+          }
           if (path === '/grade-analysis') {
             await page.locator('.class-select').click()
             await page.getByRole('option', { name: /验收教学班/ }).click()
             await expect(page.locator('.overview-table')).toContainText('验收学生')
             await expect(page.locator('.overview-table')).toContainText('85')
           }
-          await expect(page.getByText(text, { exact: true }).first()).toBeVisible()
-          if (path === '/courses/5') {
+          await expect(page.getByText(adminCourseRedirect ? '浏览器测试课程' : text, { exact: true }).first()).toBeVisible()
+          if (path === '/courses/5' && !adminCourseRedirect) {
             await page.getByText('验收章节', { exact: true }).click()
             await expect(page.getByText('验收课时', { exact: true })).toBeVisible()
           }

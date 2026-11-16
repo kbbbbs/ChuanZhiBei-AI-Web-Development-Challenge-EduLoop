@@ -74,6 +74,10 @@
         <el-progress :percentage="project?.progress || 0" :stroke-width="10" />
       </div>
 
+      <div v-if="project?.projectStatus === 'DRAFT' && project?.currentStage === 'READY_TO_PUBLISH' && activeStep > 0 && activeStep < 4" class="stage-actions">
+        <el-button :loading="submitting" @click="returnToApplicationReview">返回应用前检查</el-button>
+      </div>
+
       <section v-if="activeStep === 0" class="stage-panel config-stage">
         <div class="section-title">
           <div><h3>{{ courseId ? '设置生成内容' : '定义新课程' }}</h3></div>
@@ -227,32 +231,32 @@
       <section v-else-if="activeStep === 1" class="stage-panel">
         <div class="section-title inline-title">
           <div><span>STEP 02</span><h3>审核章节与课时骨架</h3></div>
-          <el-button :icon="Plus" @click="addChapter">添加章节</el-button>
+          <el-button :icon="Plus" :disabled="isGenerating" @click="addChapter">添加章节</el-button>
         </div>
         <div v-if="outline.chapters.length" class="outline-list">
           <el-card v-for="(chapter, chapterIndex) in outline.chapters" :key="chapter.chapterKey" class="chapter-card" shadow="never">
             <div class="chapter-editor">
               <span class="order-badge">{{ chapterIndex + 1 }}</span>
-              <el-input v-model="chapter.title" class="chapter-title-input" placeholder="章节名称" />
-              <el-button text type="danger" :icon="Delete" @click="removeChapter(chapterIndex)">删除章节</el-button>
+              <el-input v-model="chapter.title" :disabled="isGenerating" class="chapter-title-input" placeholder="章节名称" />
+              <el-button text type="danger" :icon="Delete" :disabled="isGenerating" @click="removeChapter(chapterIndex)">删除章节</el-button>
             </div>
-            <el-input v-model="chapter.description" type="textarea" :rows="2" placeholder="章节说明" />
+            <el-input v-model="chapter.description" :disabled="isGenerating" type="textarea" :rows="2" placeholder="章节说明" />
             <div class="lesson-skeleton-list">
               <div v-for="(lesson, lessonIndex) in chapter.lessons" :key="lesson.lessonKey" class="lesson-skeleton">
                 <span>{{ chapterIndex + 1 }}.{{ lessonIndex + 1 }}</span>
-                <el-input v-model="lesson.title" placeholder="课时名称" />
-                <el-input v-model="lesson.objectives" placeholder="课时目标" />
-                <el-input-number v-model="lesson.durationMinutes" :min="10" :max="240" />
-                <el-button text type="danger" :icon="Delete" @click="removeLesson(chapter, lessonIndex)" />
+                <el-input v-model="lesson.title" :disabled="isGenerating" placeholder="课时名称" />
+                <el-input v-model="lesson.objectives" :disabled="isGenerating" placeholder="课时目标" />
+                <el-input-number v-model="lesson.durationMinutes" :disabled="isGenerating" :min="10" :max="240" />
+                <el-button text type="danger" :icon="Delete" :disabled="isGenerating" @click="removeLesson(chapter, lessonIndex)" />
               </div>
-              <el-button text type="primary" :icon="Plus" @click="addLesson(chapter)">添加课时</el-button>
+              <el-button text type="primary" :icon="Plus" :disabled="isGenerating" @click="addLesson(chapter)">添加课时</el-button>
             </div>
           </el-card>
         </div>
         <el-empty v-else description="尚未生成章节骨架" />
         <div class="stage-actions between-actions">
           <el-button @click="goToStep(0)">返回配置</el-button>
-          <div><el-button :loading="regenerating" :disabled="submitting" @click="retryOutline">重新生成</el-button><el-button type="primary" :loading="submitting" :disabled="regenerating" @click="approveOutlineAndGenerateLessons">确认骨架并生成课时</el-button></div>
+          <div><el-button :loading="regenerating" :disabled="submitting || isGenerating" @click="retryOutline">重新生成</el-button><el-button type="primary" :loading="submitting" :disabled="regenerating || isGenerating" @click="approveOutlineAndGenerateLessons">确认骨架并生成课时</el-button></div>
         </div>
       </section>
 
@@ -261,7 +265,7 @@
         <el-tabs v-if="lessons.length" v-model="activeLessonKey" tab-position="left" class="lesson-tabs">
           <el-tab-pane v-for="lesson in lessons" :key="lesson.lessonKey" :name="lesson.lessonKey" :label="lessonTabLabel(lesson)">
             <div class="lesson-editor-heading">
-              <el-input v-model="lesson.title" placeholder="课时名称" />
+              <el-input v-model="lesson.title" :disabled="isGenerating" placeholder="课时名称" />
               <el-tag>{{ lesson.durationMinutes || 45 }} 分钟</el-tag>
               <el-tag v-if="lesson.edited" type="info">已手工修改</el-tag>
               <el-button size="small" :disabled="contextBusy || isGenerating" :data-testid="`rewrite-lesson-${lesson.lessonKey}`" @click="rewriteLesson(lesson)">{{ lesson.status === 'FAILED' || !lesson.contentMd?.trim() ? '重试本课时' : '重写本课时' }}</el-button>
@@ -270,15 +274,26 @@
             <details v-if="lesson.previousContentMd" class="previous-version">
               <summary>上一版本</summary>
               <pre>{{ lesson.previousContentMd }}</pre>
-              <el-button size="small" @click="restorePreviousLesson(lesson)">恢复为上一版本</el-button>
+              <el-button size="small" :disabled="isGenerating" @click="restorePreviousLesson(lesson)">恢复为上一版本</el-button>
             </details>
-            <MdEditor v-model="lesson.contentMd" language="zh-CN" :theme="resolvedTheme" :toolbars-exclude="['github']" class="markdown-editor" />
+            <!-- Remount on completion because the editor retains its initial read-only document state. -->
+            <MdEditor
+              v-if="activeLessonKey === lesson.lessonKey"
+              :key="`${project.id}-${lesson.lessonKey}-${isGenerating}`"
+              v-model="lesson.contentMd"
+              :editor-id="`preparation-${project.id}-lesson-${lesson.lessonKey}`"
+              :read-only="isGenerating"
+              language="zh-CN"
+              :theme="resolvedTheme"
+              :toolbars-exclude="['github']"
+              class="markdown-editor"
+            />
           </el-tab-pane>
         </el-tabs>
         <el-empty v-else description="尚未生成课时内容" />
         <div class="stage-actions between-actions">
           <el-button @click="goToStep(1)">返回骨架</el-button>
-          <div><el-button v-if="missingLessons.length" type="warning" plain :loading="regenerating" :disabled="submitting" data-testid="fill-missing-lessons" @click="fillMissingLessons">补齐未完成的 {{ missingLessons.length }} 个课时</el-button><el-button :loading="regenerating" :disabled="submitting" @click="retryLessons">重新生成未修改的课时</el-button><el-button type="primary" :loading="submitting" :disabled="regenerating" @click="approveLessonsAndGenerateQuestions">{{ config.includeQuestions ? '确认课时并生成题目' : '确认课时，进入发布' }}</el-button></div>
+          <div><el-button v-if="missingLessons.length" type="warning" plain :loading="regenerating" :disabled="submitting || isGenerating" data-testid="fill-missing-lessons" @click="fillMissingLessons">补齐未完成的 {{ missingLessons.length }} 个课时</el-button><el-button :loading="regenerating" :disabled="submitting || isGenerating" @click="retryLessons">重新生成未修改的课时</el-button><el-button type="primary" :loading="submitting" :disabled="regenerating || isGenerating" @click="approveLessonsAndGenerateQuestions">{{ config.includeQuestions ? '确认课时并生成题目' : '确认课时，进入发布' }}</el-button></div>
         </div>
       </section>
 
@@ -328,10 +343,15 @@
             <div><strong>{{ config.includeQuestions ? totalQuestions : '—' }}</strong><span>{{ config.includeQuestions ? '题目' : '题目（未选择）' }}</span></div>
             <div><strong>{{ courseId && Number(courseInfo?.status) === 1 ? '已发布' : '草稿' }}</strong><span>课程状态</span></div>
           </div>
+          <div class="stage-actions">
+            <el-button v-if="outline.chapters.length" @click="goToStep(1)">查看章节骨架</el-button>
+            <el-button v-if="lessons.length" @click="goToStep(2)">查看课时正文</el-button>
+            <el-button v-if="config.includeQuestions && questionGroups.length" @click="goToStep(3)">查看章节题目</el-button>
+          </div>
           <el-button type="primary" size="large" :loading="publishing" @click="courseId ? previewApplication() : publishCourse()">{{ courseId ? '预览并应用到课程' : '发布到课程管理' }}</el-button>
         </div>
-        <el-result v-else icon="success" :title="courseId ? '生成内容已应用' : '课程草稿已发布'" :sub-title="`课程 ID：${project.publishedCourseId}`">
-          <template #extra><el-button type="primary" @click="openPublishedCourse">查看课程内容</el-button><el-button v-if="courseId && lastApplicationId" :loading="publishing" @click="rollbackApplication">回退本次应用</el-button><el-button :disabled="contextBusy" @click="startNewDraft">继续新备课</el-button></template>
+        <el-result v-else :icon="applicationRolledBack ? 'info' : 'success'" :title="applicationResultTitle" :sub-title="creationMode ? (applicationRolledBack ? '可以新建备课草稿，或更换课程内容准备方式。' : '完成创建后，可在课程详情中查看并维护教学内容。') : `课程 ID：${project.publishedCourseId}`">
+          <template #extra><el-button v-if="!creationMode" type="primary" @click="openPublishedCourse">查看课程内容</el-button><el-button v-if="courseId && lastApplicationId" :loading="publishing" @click="rollbackApplication">回退本次应用</el-button><el-button v-if="!creationMode" :disabled="contextBusy" @click="startNewDraft">继续新备课</el-button></template>
         </el-result>
       </section>
     </section>
@@ -391,10 +411,17 @@ import {
   markPreparationReady, regeneratePreparationLesson, regeneratePreparationQuestions, previewPreparationApplication, applyPreparationToCourse, rollbackPreparationApplication
 } from '@/api/preparation.js'
 
-const props = defineProps({ courseId: Number, embedded: Boolean })
-const emit = defineEmits(['applied'])
+const props = defineProps({ courseId: Number, embedded: Boolean, creationMode: Boolean, initialProjectId: Number })
+const emit = defineEmits(['applied', 'project-change', 'materials'])
 const courseInfo = ref(null), courseSourceFiles = ref([]), courseSourceError = ref(''), courseSourceLoading = ref(false)
 const applicationVisible = ref(false), applicationPreview = ref(null), replacementTargets = reactive({}), lastApplicationId = ref(null)
+const applicationRolledBack = ref(false)
+let applicationRead = 0
+const applicationResultTitle = computed(() => {
+  if (!props.courseId) return '课程草稿已发布'
+  if (applicationRolledBack.value) return '本次应用已回退'
+  return lastApplicationId.value ? '生成内容已应用' : '正在确认应用状态'
+})
 const applicationLessons = computed(() => lessons.value.map(lesson => ({ lessonKey: lesson.lessonKey, title: lesson.title })))
 const existingCourseLessons = computed(() => applicationPreview.value?.existingLessons || [])
 const router = useRouter()
@@ -550,7 +577,7 @@ async function loadInitialData() {
   if (props.courseId) {
     applyCourseConfig()
     const latest = recentDrafts.value.find(draft => draft.projectStatus === 'DRAFT')
-    const requestedId = Number(route.query.projectId || route.query.draftId)
+    const requestedId = Number(props.initialProjectId || route.query.projectId || route.query.draftId)
     if (Number.isInteger(requestedId) && requestedId > 0) await resumeDraft(requestedId)
     else if (latest) await resumeDraft(latest.id)
     const local = configSave.readLocal()
@@ -578,6 +605,7 @@ async function loadCourseContext() {
   finally { courseSourceLoading.value = false }
 }
 function openCourseMaterials() {
+  if (props.creationMode) { emit('materials'); return }
   router.push(props.courseId ? { path: `/courses/${props.courseId}`, query: { tab: 'materials' } } : { path: '/teacher-knowledge-base', query: { kbId: project.value?.ownedKnowledgeBaseId } })
 }
 
@@ -621,15 +649,25 @@ function reportWriteFailure(title, failure) {
     : '没有收到服务器结果，操作可能已完成，也可能没有完成，系统不会自动重试'
   writeError.value = { projectId: project.value?.id ?? null, title, message: `${outcome}。当前页面内容已保留。` }
 }
+function normalizeLessons(items) {
+  // Pending lessons and older local drafts can have no generated text yet.
+  return structuredClone(items || []).map(lesson => ({ ...lesson, contentMd: String(lesson.contentMd ?? '') }))
+}
 function applyProject(data) {
   applyingProject = true
-  if (data.id !== project.value?.id) editingContext += 1
+  const sameProject = data.id === project.value?.id
+  if (!sameProject) editingContext += 1
   project.value = data
-  lastApplicationId.value = data.applicationId || null
+  lastApplicationId.value = data.applicationId || (sameProject && data.projectStatus === 'PUBLISHED' ? lastApplicationId.value : null)
+  if (!sameProject || data.projectStatus !== 'PUBLISHED') applicationRolledBack.value = false
+  const applicationRun = ++applicationRead
   if (props.courseId && data.projectStatus === 'PUBLISHED') {
     previewPreparationApplication(data.id).then(response => {
-      if (project.value?.id === data.id && response.code === '200' && !response.data.rolledBack) lastApplicationId.value = response.data.applicationId
-    }).catch(() => {})
+      if (project.value?.id !== data.id || applicationRun !== applicationRead) return
+      requireSuccess(response)
+      applicationRolledBack.value = Boolean(response.data.rolledBack)
+      lastApplicationId.value = applicationRolledBack.value ? null : response.data.applicationId || null
+    }).catch(problem => { if (project.value?.id === data.id && applicationRun === applicationRead) reportWriteFailure('应用状态未读取', problem) })
   }
   selectedDraftId.value = data.id
   Object.assign(config, defaultConfig(), data.config || {})
@@ -637,9 +675,11 @@ function applyProject(data) {
   applyCourseConfig()
   config.knowledgeBaseIds = [...(data.knowledgeBaseIds || data.config?.knowledgeBaseIds || [])]
   Object.assign(outline, { courseDescription: data.outline?.courseDescription || '', chapters: structuredClone(data.outline?.chapters || []) })
-  lessons.value = structuredClone(data.lessons || [])
+  lessons.value = normalizeLessons(data.lessons)
   questionGroups.value = structuredClone(data.questions || [])
-  activeLessonKey.value = lessons.value[0]?.lessonKey || ''
+  if (!sameProject || !lessons.value.some(lesson => lesson.lessonKey === activeLessonKey.value)) {
+    activeLessonKey.value = lessons.value[0]?.lessonKey || ''
+  }
   openQuestionGroups.value = questionGroups.value.map(group => group.chapterKey)
   activeStep.value = stepFromStage(data.currentStage)
   if (['RUNNING', 'WAITING'].includes(data.generationStatus)) {
@@ -651,6 +691,9 @@ function applyProject(data) {
     restoreStageDraft()
   })
 }
+watch(() => [project.value?.id, project.value?.projectStatus, lastApplicationId.value, applicationRolledBack.value], ([id, status, applicationId, rolledBack]) => {
+  emit('project-change', { id: id || null, applied: status === 'PUBLISHED' && !!applicationId && !rolledBack })
+})
 function stageContent(stage = viewedStage.value) {
   if (stage === 'OUTLINE_REVIEW') return JSON.parse(JSON.stringify({ courseDescription: outline.courseDescription, chapters: outline.chapters }))
   if (stage === 'LESSON_REVIEW') return JSON.parse(JSON.stringify(lessons.value))
@@ -683,7 +726,7 @@ function restoreStageDraft() {
   if (!local || JSON.stringify(local) === JSON.stringify(stageContent())) { draftSave.clearLocal(); return }
   applyingProject = true
   if (viewedStage.value === 'OUTLINE_REVIEW') Object.assign(outline, { courseDescription: local.courseDescription || '', chapters: local.chapters || [] })
-  else if (viewedStage.value === 'LESSON_REVIEW') { lessons.value = local; activeLessonKey.value = local[0]?.lessonKey || '' }
+  else if (viewedStage.value === 'LESSON_REVIEW') { lessons.value = normalizeLessons(local); activeLessonKey.value = lessons.value[0]?.lessonKey || '' }
   else questionGroups.value = local
   nextTick(() => { applyingProject = false; draftSave.touch() })
   ElMessage.info('已恢复上次未保存的修改')
@@ -693,9 +736,19 @@ watch([outline, lessons, questionGroups], () => {
 }, { deep: true })
 // Pending edits belong to the stage they were typed in, so they are sent before the view changes.
 async function goToStep(step) {
-  await draftSave.flush()
+  if (!await draftSave.flush()) return
   activeStep.value = step
   nextTick(restoreStageDraft)
+}
+async function returnToApplicationReview() {
+  if (contextBusy.value || !await draftSave.flush()) return
+  const target = pinEditingContext()
+  submitting.value = true
+  try {
+    const result = requireSuccess(await markPreparationReady(target.id))
+    if (isSameContext(target)) applyProject(result.data)
+  } catch (problem) { reportWriteFailure('应用前检查未通过', problem) }
+  finally { submitting.value = false }
 }
 const warnBeforeLeave = event => {
   if (['pending', 'saving', 'error', 'offline'].includes(draftSave.state.value)) { event.preventDefault(); event.returnValue = '' }
@@ -971,8 +1024,11 @@ async function rollbackApplication() {
   publishing.value = true
   try {
     requireSuccess(await rollbackPreparationApplication(project.value.id, lastApplicationId.value))
+    applicationRead += 1
     lastApplicationId.value = null
+    applicationRolledBack.value = true
     emit('applied')
+    await readProject(project.value.id)
     ElMessage.success('已回退本次应用')
   } catch (problem) { reportWriteFailure('回退未完成', problem) }
   finally { publishing.value = false }
@@ -1000,6 +1056,15 @@ async function publishCourse() {
   } finally { publishing.value = false }
 }
 function openPublishedCourse() { router.push({ path: `/courses/${props.courseId || project.value.publishedCourseId}`, query: { tab: 'content' } }) }
+
+defineExpose({
+  async flushDraft() {
+    if (contextBusy.value) return false
+    const saved = await configSave.flush() && await draftSave.flush()
+    await nextTick()
+    return saved
+  }
+})
 
 onMounted(loadInitialData)
 onBeforeUnmount(() => {

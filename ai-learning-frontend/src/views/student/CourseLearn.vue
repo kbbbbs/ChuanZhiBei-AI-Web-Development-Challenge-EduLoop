@@ -152,6 +152,7 @@
         <el-tabs v-model="activeToolTab" class="tool-tabs">
           <el-tab-pane label="笔记" name="notes">
             <MarkdownNotePanel
+              :course-id="courseId"
               :key="`note-${currentLesson.id}`"
               :lesson-id="currentLesson.id"
               :lesson-title="currentLesson.title"
@@ -179,7 +180,7 @@
 </template>
 
 <script setup>
-import { ref, computed, watch } from 'vue'
+import { ref, computed, watch, onBeforeUnmount } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
 import { Check, Expand, Fold, Lock } from '@element-plus/icons-vue'
@@ -195,6 +196,7 @@ import { getCourseById } from '@/utils/course'
 import { currentUserId, formatLocalDateTime, getRecords, requireSuccess } from '@/utils/apiHelpers'
 import { resolveResourceUrl } from '@/utils/backendUrl'
 import request from '@/utils/request'
+import { assistantPageContext } from '@/composables/useAssistant'
 
 const route = useRoute()
 const router = useRouter()
@@ -212,6 +214,13 @@ const course = ref({})
 const chapters = ref([])
 const activeChapters = ref(null)
 const currentLesson = ref(null)
+watch(() => [courseId.value, currentLesson.value?.id, currentLesson.value?.title, course.value?.title], () => {
+  assistantPageContext.courseId = courseId.value
+  assistantPageContext.lessonId = currentLesson.value?.id || null
+  assistantPageContext.courseTitle = course.value?.title || ''
+  assistantPageContext.lessonTitle = currentLesson.value?.title || ''
+}, { immediate: true })
+onBeforeUnmount(() => { Object.assign(assistantPageContext, { courseId: null, lessonId: null, courseTitle: '', lessonTitle: '' }) })
 const playback = ref(null)
 const currentVideoTime = ref(0)
 const noteContent = ref('')

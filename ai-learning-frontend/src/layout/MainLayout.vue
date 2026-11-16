@@ -158,7 +158,7 @@ const breadcrumbs = computed(() => {
   const crumbs = []
   if (entry && entry.group.id !== 'overview') crumbs.push({ title: entry.group.title })
   if (entry) crumbs.push({ title: entry.item.title, path: entry.item.path })
-  const pageTitle = route.meta?.title
+  const pageTitle = route.name === 'KnowledgeBase' && !userStore.isStudent ? '智能助手' : route.meta?.title
   if (pageTitle && pageTitle !== entry?.item.title) crumbs.push({ title: pageTitle })
   return crumbs
 })

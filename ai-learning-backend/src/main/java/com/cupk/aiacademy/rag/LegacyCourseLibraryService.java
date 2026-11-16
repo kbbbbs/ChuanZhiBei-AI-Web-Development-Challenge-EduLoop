@@ -10,7 +10,6 @@ import org.springframework.transaction.annotation.Transactional;
 import org.springframework.transaction.support.TransactionSynchronization;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
 import java.nio.file.Files;
-import java.sql.Statement;
 import java.util.*;
 
 @Service
@@ -50,7 +49,7 @@ public class LegacyCourseLibraryService {
         var docs = jdbc.queryForList("SELECT * FROM native_rag_document WHERE kb_id=? FOR UPDATE", legacy);
         var questionTasks = questionTasks(legacy);
         if (questionTasks.stream().anyMatch(task -> "RUNNING".equals(task.get("status")))) throw new RagAccessException("409", "出题任务正在运行，请完成后再整理归属");
-        if (docs.stream().anyMatch(d -> d.get("processing_version") != null)) throw new RagAccessException("409", "资料正在处理，请完成后再整理归属");
+        if (docs.stream().anyMatch(this::hasActiveProcessing)) throw new RagAccessException("409", "资料正在处理，请完成后再整理归属");
         Map<String,Object> snapshot = new LinkedHashMap<>();
         snapshot.put("base", base); snapshot.put("documents", docs);
         snapshot.put("questionTasks", questionTasks);
@@ -184,13 +183,23 @@ public class LegacyCourseLibraryService {
         catch (Exception error) { throw new IllegalStateException(error); }
     }
 
+    private boolean hasActiveProcessing(Map<String,Object> document) {
+        Object jobId = document.get("processing_job_id");
+        if (jobId != null) {
+            var jobs = jdbc.queryForList("SELECT stage FROM native_rag_ingestion_job WHERE id=? AND document_id=?",jobId,document.get("id"));
+            if (!jobs.isEmpty()) return !Set.of("COMPLETED","FAILED","CANCELLED").contains(jobs.getFirst().get("stage"));
+        }
+        // Legacy rows can retain a processing version after their task has finished.
+        return Set.of("QUEUED","EXTRACTING","OCR","CHUNKING","INDEXING","PROCESSING").contains(document.get("processing_state"));
+    }
+
     private int createDraft(String title) {
         if (title == null || title.isBlank() || title.length() > 100) throw new RagAccessException("400", "请填写新课程名称");
         var categories = jdbc.queryForList("SELECT id FROM t_course_category ORDER BY id LIMIT 1");
         if (categories.isEmpty()) throw new RagAccessException("409", "请先创建课程分类");
         GeneratedKeyHolder key = new GeneratedKeyHolder();
         jdbc.update(connection -> {
-            var statement = connection.prepareStatement("INSERT INTO t_course(title,description,teacher_id,category_id,status,created_at,updated_at) VALUES(?,?,?,?,2,CURRENT_TIMESTAMP,CURRENT_TIMESTAMP)", Statement.RETURN_GENERATED_KEYS);
+            var statement = connection.prepareStatement("INSERT INTO t_course(title,description,teacher_id,category_id,status,created_at,updated_at) VALUES(?,?,?,?,2,CURRENT_TIMESTAMP,CURRENT_TIMESTAMP)", new String[]{"id"});
             statement.setString(1, title.trim()); statement.setString(2, ""); statement.setInt(3, writer()); statement.setObject(4, categories.getFirst().get("id")); return statement;
         }, key);
         return Objects.requireNonNull(key.getKey()).intValue();

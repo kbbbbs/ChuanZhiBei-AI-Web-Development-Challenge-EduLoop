@@ -11,7 +11,10 @@ export async function installStudentFixtures(page, role, theme, populated = fals
   const records = {
     '/api/setup/status': { state: 'READY' },
     '/users/me': { id: 2, username: 'fixture-user', nickname: '测试用户' },
+    '/courses': { records: [], total: 0 },
+    '/categories': [],
     '/class-students/student/2': [{ id: 9, classId: 7, status: 1 }],
+    '/teaching-classes/my': { records: [{ id: 7, courseId: 5, className: '测试班级', status: 1, courseOpen: true }], total: 1 },
     '/teaching-classes/7': { id: 7, courseId: 5, className: '测试班级' },
     '/courses/5': { id: 5, title: '浏览器测试课程', description: '测试课程描述' },
     '/courses/5/experience': {

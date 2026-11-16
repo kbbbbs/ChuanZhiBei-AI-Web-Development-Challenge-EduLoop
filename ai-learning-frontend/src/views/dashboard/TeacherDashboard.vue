@@ -72,7 +72,7 @@
           <p>维护课程知识资产，辅助生成教学任务、检索资料和组织备课内容。</p>
           <div class="stack-actions">
             <el-button type="primary" @click="go('/courses')">管理课程资料</el-button>
-            <el-button @click="openAgentAssistant()">打开 Agent 助手</el-button>
+            <el-button @click="openAgentAssistant()">打开智能助手</el-button>
           </div>
         </section>
 

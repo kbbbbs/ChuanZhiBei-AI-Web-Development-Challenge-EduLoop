@@ -26,7 +26,20 @@ async function open(page, current) {
     if (path.startsWith('/api/preparations/1/')) return route.fulfill(ok({ ...current(), generationStatus: 'SUCCEEDED' }))
     return route.fulfill(ok([]))
   })
-  await page.goto('/resource-gen')
+  // Mount the retained editor directly because the legacy route now redirects to course assignment.
+  const source = await (await page.request.get('/src/views/teacher/IntelligentResourceGen.vue')).text()
+  const store = await (await page.request.get('/src/store/user.js')).text()
+  const dep = name => (source + store).match(new RegExp('/node_modules/[^"\\s]*' + name + '\\.js\\?v=[a-z0-9]+'))?.[0]
+  await page.route('**/__preparation-continuous', route => route.fulfill({ contentType: 'text/html', body: `<html><body><div id="app"></div><script type="module">
+import {createApp} from '${dep('vue')}'
+import {createPinia} from '${dep('pinia')}'
+import ElementPlus from '${dep('element-plus')}'
+import {createRouter,createMemoryHistory} from '${dep('vue-router')}'
+import Component from '/src/views/teacher/IntelligentResourceGen.vue'
+const app=createApp(Component)
+app.use(createPinia());app.use(ElementPlus);app.use(createRouter({history:createMemoryHistory(),routes:[]}));app.mount('#app')
+</script></body></html>` }))
+  await page.goto('/__preparation-continuous')
   await page.getByRole('combobox', { name: '继续最近的备课草稿' }).click()
   await page.getByRole('option', { name: /人工智能导论/ }).click()
   return calls
@@ -67,4 +80,67 @@ test('without questions, confirming lessons goes straight to the ready check ins
   await page.getByRole('button', { name: '确认课时，进入发布' }).click()
   await expect.poll(() => calls.filter(call => call.path === '/api/preparations/1/ready').length).toBe(1)
   expect(calls.some(call => call.path.endsWith('/generate-questions'))).toBe(false)
+})
+
+test('partially generated lessons with null content remain navigable through polling and completion', async ({ page }) => {
+  const errors = []
+  page.on('pageerror', error => errors.push(error.message))
+  const lessons = Array.from({ length: 18 }, (_, index) => ({
+    lessonKey: `l${index + 1}`, chapterKey: 'c1', title: `课时 ${index + 1}`, durationMinutes: 45,
+    contentMd: index === 0 ? '# 已生成正文' : null, status: index === 0 ? 'GENERATED' : 'PENDING',
+  }))
+  let current = draft({ currentStage: 'LESSON_REVIEW', generationStatus: 'RUNNING', outline, lessons })
+  const calls = await open(page, () => current)
+  const editor = page.locator('.markdown-editor .cm-content')
+  await expect(editor).toHaveCount(1)
+  await expect(editor).toHaveText('# 已生成正文')
+  await expect(editor).toHaveAttribute('aria-readonly', 'true')
+  await editor.click()
+  await editor.press('x')
+  await expect(editor).toHaveText('# 已生成正文')
+  await page.getByRole('tab', { name: '⚠ 课时 2', exact: true }).click()
+  await expect(editor).toHaveText('')
+  const reads = calls.filter(call => call.path === '/api/preparations/1').length
+  await expect.poll(() => calls.filter(call => call.path === '/api/preparations/1').length).toBeGreaterThan(reads)
+  await expect(page.getByRole('tab', { name: '⚠ 课时 2', exact: true })).toHaveAttribute('aria-selected', 'true')
+  expect(calls.filter(call => call.method === 'PUT')).toHaveLength(0)
+
+  current = { ...current, generationStatus: 'SUCCEEDED' }
+  await expect(editor).toBeEditable()
+  await editor.fill('人工补充课时正文')
+  await expect.poll(() => calls.findLast(call => call.path === '/api/preparations/1/lessons')?.body?.[1]?.contentMd).toBe('人工补充课时正文')
+  await page.getByRole('button', { name: '返回骨架', exact: true }).click()
+  await expect(page.getByRole('button', { name: '返回配置', exact: true })).toBeVisible()
+  await page.getByRole('button', { name: '返回配置', exact: true }).click()
+  await expect(page.getByRole('button', { name: /保存并生成完整草稿/ })).toBeVisible()
+  expect(errors).toEqual([])
+})
+
+test('a locally restored legacy lesson with null content can be edited and saved', async ({ page }) => {
+  const errors = []
+  page.on('pageerror', error => errors.push(error.message))
+  await page.addInitScript(() => {
+    localStorage.setItem('eduloop:preparation:1:LESSON_REVIEW', JSON.stringify({ at: Date.now(), value: [
+      { lessonKey: 'l1', title: '恢复的课时', contentMd: null, status: 'FAILED' },
+    ] }))
+  })
+  const calls = await open(page, () => draft({ currentStage: 'LESSON_REVIEW', outline, lessons: [
+    { lessonKey: 'l1', title: '服务器课时', contentMd: '已有正文', status: 'GENERATED' },
+  ] }))
+  const editor = page.locator('.markdown-editor .cm-content')
+  await expect(page.getByPlaceholder('课时名称')).toHaveValue('恢复的课时')
+  await expect(editor).toHaveText('')
+  await editor.fill('恢复后编辑')
+  await expect.poll(() => calls.findLast(call => call.path === '/api/preparations/1/lessons')?.body?.[0]?.contentMd).toBe('恢复后编辑')
+  expect(errors).toEqual([])
+})
+
+test('outline generation allows viewing while keeping unsavable edits disabled', async ({ page }) => {
+  const calls = await open(page, () => draft({ currentStage: 'OUTLINE_REVIEW', generationStatus: 'RUNNING', outline }))
+  await expect(page.getByPlaceholder('章节名称')).toBeDisabled()
+  await expect(page.getByPlaceholder('课时名称').first()).toBeDisabled()
+  await expect(page.getByRole('button', { name: '添加章节', exact: true })).toBeDisabled()
+  await expect(page.getByRole('button', { name: '确认骨架并生成课时', exact: true })).toBeDisabled()
+  await expect(page.getByRole('button', { name: '返回配置', exact: true })).toBeEnabled()
+  expect(calls.filter(call => call.method === 'PUT')).toHaveLength(0)
 })

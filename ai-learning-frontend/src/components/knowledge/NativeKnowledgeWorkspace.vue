@@ -1,5 +1,6 @@
 <template>
-  <div class="native-kb-workspace" :class="{ 'course-workspace': courseId, embedded }">
+  <AssistantConversation v-if="workspaceTab === 'chat'" :course-id="courseId" />
+  <div v-else class="native-kb-workspace" :class="{ 'course-workspace': courseId, embedded }">
     <aside v-if="!courseId" class="library-panel" v-loading="kbLoading">
       <div class="panel-heading"><strong>课程知识库</strong><el-button v-if="manage" size="small" type="primary" @click="openCreate">新建</el-button></div>
       <el-input v-model="keyword" clearable placeholder="搜索名称或描述" aria-label="搜索知识库" />
@@ -61,24 +62,7 @@
             <el-pagination v-if="selected.knowledge_count > 100" v-model:current-page="documentPage" :page-size="100" :total="selected.knowledge_count" layout="prev, pager, next" @current-change="loadDocuments" />
           </el-tab-pane>
           <el-tab-pane label="知识问答" name="chat">
-            <div class="chat-toolbar"><el-select v-model="historyId" clearable placeholder="历史对话" @change="switchHistory"><el-option v-for="session in currentSessions" :key="session.id" :label="session.title || '学习对话'" :value="session.id" /></el-select><el-button :disabled="generating" @click="newConversation">新对话</el-button><el-button v-if="historyId" :disabled="generating" @click="deleteConversation">删除对话</el-button></div>
-            <div ref="chatContainer" class="conversation" aria-live="polite">
-              <el-empty v-if="!messages.length" description="向课程资料提问，回答会附原文出处" />
-              <article v-for="(message,index) in messages" :key="message.id || index" class="chat-message" :class="message.role">
-                <strong class="message-role">{{ message.role === 'user' ? '你' : '学习助手' }}</strong>
-                <div v-if="message.content" v-html="renderMarkdown(message.content)"></div>
-                <p v-if="message.streaming" class="muted">{{ progress || '正在生成…' }}</p>
-                <el-alert v-if="message.error" :title="message.errorMessage || '回答未完成，请重试'" type="error" :closable="false" />
-                <p v-if="message.status === 'cancelled'" class="muted">已停止生成，此回答未完成。</p>
-                <p v-if="message.status === 'no_hits'" class="muted">资料中未找到相关内容，可以调整问题或添加资料。</p>
-                <p v-if="message.status === 'extractive' || message.status === 'model_unavailable'" class="muted">模型暂不可用，以下为检索到的原文资料。</p>
-                <RagCitations :course-id="courseId" :citations="message.citations || []" />
-                <RagAnswerStatus :status="message.status" :warning="message.warning" :mode="message.mode" :actual-mode="message.actualMode" :degraded-reason="message.degradedReason" />
-              </article>
-            </div>
-            <el-input v-model="question" type="textarea" :rows="3" placeholder="例如：这节课的核心概念是什么？" :disabled="generating" @keydown.ctrl.enter="ask" />
-            <div class="input-footer"><span class="muted">Ctrl + Enter 发送 · 以资料来源核实回答</span><el-button v-if="generating" @click="cancel">停止生成</el-button><el-button type="primary" :loading="generating" :disabled="!question.trim() || generating" @click="ask">发送</el-button></div>
-            <el-alert v-if="error && !generating" :title="String(error)" type="error" :closable="false" show-icon />
+            <AssistantConversation :course-id="courseId" :course-title="selected?.name" />
           </el-tab-pane>
           <el-tab-pane label="检索与验证" name="search">
             <div class="search-toolbar"><el-input v-model="searchQuery" placeholder="输入关键词或问题，查看实际命中的原文" @keydown.enter="runSearch" /><el-button v-if="searching" @click="cancelSearch">停止检索</el-button><el-button type="primary" :loading="searching" :disabled="!searchQuery.trim() || searching" @click="runSearch">检索</el-button></div>
@@ -125,7 +109,7 @@ import { ElMessage, ElMessageBox } from 'element-plus'
 import { useRoute } from 'vue-router'
 import { useUserStore } from '@/store/user'
 import * as rag from '@/api/rag'
-import { useNativeRag } from '@/composables/useNativeRag'
+import AssistantConversation from '@/components/assistant/AssistantConversation.vue'
 import { renderMarkdown } from '@/utils/markdown'
 import { actualRetrievalMode, retrievalModeLabel, retrievalWarning, sourceVersionLabel } from '@/utils/retrievalStatus'
 import RagCitations from './RagCitations.vue'
@@ -157,11 +141,8 @@ const searchEffectiveMode = computed(() => actualRetrievalMode(searchActualMode.
 const searchModeLabel = computed(() => retrievalModeLabel(searchActualMode.value, searchMode.value))
 const searchWarningText = computed(() => retrievalWarning(searchDegradedReason.value, searchWarning.value))
 const snapshotTitle = snapshot => hits.value.find(hit => hit.documentId === snapshot.documentId)?.title || '资料'
-const question = ref(''), historyId = ref(''), chatContainer = ref(null)
-const { messages, sessions, generating, currentSessionId, progress, error, cancel, resetKnowledgeContext, createNewSession, useCourseContext, createCourseSession, loadSessions, restoreSession, removeSession, sendMessage } = useNativeRag()
 const canWrite = computed(() => props.manage && selected.value && !selected.value.read_only && (String(selected.value.owner_id) === String(user.userId) || user.roleCode === 'admin'))
 const filteredLibraries = computed(() => libraries.value.filter(kb => `${kb.name} ${kb.description || ''}`.toLowerCase().includes(keyword.value.trim().toLowerCase())))
-const currentSessions = computed(() => sessions.value.filter(session => props.courseId ? Number(session.courseId ?? session.course_id) === props.courseId && !(session.lessonId ?? session.lesson_id) : (session.knowledgeBaseId || session.kb_id) === selected.value?.id))
 let documentVersion = 0, libraryVersion = 0, previewVersion = 0, pollTimer = null, searchController = null
 const failure = (e, fallback) => e?.response?.data?.msg || e?.message || fallback
 function cancelSearch() {
@@ -170,11 +151,11 @@ function cancelSearch() {
   searched.value = false; searchCancelled.value = true
 }
 onBeforeUnmount(() => { clearTimeout(pollTimer); cancelSearch(); documentVersion++; libraryVersion++; previewVersion++ })
-onMounted(() => { loadLibraries(); loadSessions() })
-watch(() => props.courseId, () => { loadLibraries(); loadSessions() })
+onMounted(loadLibraries)
+watch(() => props.courseId, loadLibraries)
 watch(() => props.workspaceTab, value => { if (value) activeTab.value = value })
-watch(messages, async () => { await nextTick(); if (chatContainer.value) chatContainer.value.scrollTop = chatContainer.value.scrollHeight }, { deep:true })
 async function loadLibraries(preferredId) {
+  if (props.workspaceTab === 'chat') return
   const version = ++libraryVersion
   kbLoading.value = true; kbError.value = ''
   try {
@@ -192,7 +173,6 @@ async function chooseLibrary(kb) {
   clearTimeout(pollTimer); cancelSearch(); documentVersion++; previewVersion++; previewVisible.value = false; pageReviewVisible.value = false; reviewFile.value = null; documentJobs.value = {}; jobErrors.value = {}; processingBusy.value = {}
   selected.value = kb; documents.value = []; hits.value = []; searched.value = false; searchCancelled.value = false; searchMode.value = ''; searchError.value = ''; searchWarning.value = ''; searchActualMode.value = ''; searchDegradedReason.value = null; searchIndexVersions.value = []
   documentPage.value = 1
-  historyId.value = ''; if (props.courseId) useCourseContext(props.courseId); else resetKnowledgeContext(kb?.id)
   emit('select', kb)
   if (kb) await loadDocuments()
 }
@@ -349,18 +329,6 @@ async function runSearch() {
     }
   } catch (e) { if (!controller.signal.aborted) searchError.value = failure(e,'检索失败，请重试') }
   finally { if (searchController === controller) { searching.value = false; searchController = null } }
-}
-async function ask() {
-  if (!question.value.trim() || generating.value) return
-  const query = question.value.trim(); question.value = ''
-  try { await sendMessage('knowledge',query); historyId.value = currentSessionId.value; await loadSessions() }
-  catch (e) { ElMessage.error(failure(e,'回答生成失败')) }
-}
-async function newConversation() { historyId.value = ''; await (props.courseId ? createCourseSession('课程问答') : createNewSession(selected.value.id,'学习对话')); historyId.value = currentSessionId.value; await loadSessions() }
-async function switchHistory(id) { if (!id) return; const session = currentSessions.value.find(s => s.id === id); if (session) { try { await restoreSession(session) } catch(e) { ElMessage.error(failure(e,'加载对话失败')) } } }
-async function deleteConversation() {
-  try { await ElMessageBox.confirm('删除这段对话记录？','删除对话',{type:'warning'}) } catch { return }
-  try { await removeSession(historyId.value); historyId.value = '' } catch(e) { ElMessage.error(failure(e,'删除失败')) }
 }
 defineExpose({openCreate,loadLibraries})
 </script>

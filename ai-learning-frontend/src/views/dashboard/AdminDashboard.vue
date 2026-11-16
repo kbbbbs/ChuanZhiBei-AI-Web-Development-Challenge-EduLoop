@@ -73,7 +73,7 @@
           <p>通过操作日志追踪关键行为，维护知识资产和勤工俭学业务。</p>
           <div class="stack-actions">
             <el-button type="primary" @click="go('/operation-logs')">查看操作日志</el-button>
-            <el-button @click="openAgentAssistant()">打开 Agent 助手</el-button>
+            <el-button @click="openAgentAssistant()">打开智能助手</el-button>
           </div>
         </section>
 

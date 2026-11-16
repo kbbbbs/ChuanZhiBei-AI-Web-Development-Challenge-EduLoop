@@ -29,11 +29,11 @@
     />
 
     <div v-if="!loading && !allClassList.length && !loadFailed && !skippedCount" class="empty-panel">
-      <AppEmpty description="你还没有加入教学班。加入后，课程会出现在这里。" />
+      <AppEmpty description="暂无已开放的课程，请联系任课教师或管理员。" />
     </div>
 
     <section v-if="classList.length" class="card-collection" aria-label="我的课程">
-      <article v-for="row in classList" :key="`card-${row.classStudentId}`" class="item-card course-card">
+      <article v-for="row in classList" :key="`card-${row.classId}`" class="item-card course-card">
         <div class="course-card-main">
           <StatusBadge :label="row.semester || '当前学期'" tone="accent" />
           <h2>{{ row.courseName }}</h2>
@@ -84,17 +84,15 @@
 import { computed, reactive, ref, onMounted } from 'vue'
 import { useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
-import { useUserStore } from '@/store/user'
 import AppEmpty from '@/components/AppEmpty.vue'
 import ErrorNotice from '@/components/ui/ErrorNotice.vue'
 import PageHeader from '@/components/ui/PageHeader.vue'
 import StatusBadge from '@/components/ui/StatusBadge.vue'
 import { useGuardedLoad } from '@/composables/useGuardedLoad'
-import { getRecords, paginateRecords, requireSuccess } from '@/utils/apiHelpers'
+import { getRecords, getTotal, paginateRecords, requireSuccess } from '@/utils/apiHelpers'
 import request from '@/utils/request'
 
 const router = useRouter()
-const userStore = useUserStore()
 
 const allClassList = ref([])
 const pagination = reactive({
@@ -108,20 +106,16 @@ const { loading, loadFailed, guarded } = useGuardedLoad(() => {
   skippedCount.value = 0
 })
 
-const loadClassRow = async (item) => {
-  const classRes = requireSuccess(await request.get(`/teaching-classes/${item.classId}`, { silentError: true }))
-  const teachingClass = classRes.data
+const loadClassRow = async (teachingClass) => {
   if (!teachingClass?.courseId) return null
   const courseRes = requireSuccess(await request.get(`/courses/${teachingClass.courseId}`, { silentError: true }))
   const course = courseRes.data
   if (!course?.id || !course?.title) return null
   return {
-    ...item,
     ...teachingClass,
-    classStudentId: item.id,
-    classId: item.classId,
+    classId: teachingClass.id,
     courseId: teachingClass.courseId,
-    className: teachingClass.className || `教学班${item.classId}`,
+    className: teachingClass.className || `教学班${teachingClass.id}`,
     courseName: course.title || '-',
     courseDescription: course.description || '',
     difficulty: course.difficulty || '',
@@ -135,12 +129,22 @@ const loadClassRow = async (item) => {
 }
 
 const loadClasses = () => guarded(async (isCurrent) => {
-  const res = requireSuccess(await request.get(`/class-students/student/${userStore.userId}`))
-  if (!isCurrent()) return
-  const memberships = getRecords(res.data).filter(isActiveMembership)
+  // The server returns only classes with current learning access.
+  const teachingClasses = []
+  let pageNum = 1
+  let total = 0
+  do {
+    const res = requireSuccess(await request.get('/teaching-classes/my', { params: { pageNum, pageSize: 100 } }))
+    if (!isCurrent()) return
+    const records = getRecords(res.data)
+    teachingClasses.push(...records)
+    total = getTotal(res.data)
+    pageNum += 1
+    if (!records.length) break
+  } while (teachingClasses.length < total)
   const rows = []
   let skipped = 0
-  for (const item of memberships) {
+  for (const item of teachingClasses) {
     try {
       const row = await loadClassRow(item)
       if (row) rows.push(row)
@@ -190,8 +194,6 @@ const loadPaperDirections = async (row) => {
     row.paperLoading = false
   }
 }
-
-const isActiveMembership = (item) => Number(item.status ?? 1) === 1
 
 const canOpenCourse = (row) => {
   return Number.isFinite(Number(row?.courseId)) && Number(row.courseId) > 0 && Number.isFinite(Number(row?.classId)) && Number(row.classId) > 0

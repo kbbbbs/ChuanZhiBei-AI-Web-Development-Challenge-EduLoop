@@ -462,6 +462,41 @@ public class AgentChatService {
         return toChatResponse(sessionId, userMessage.getId(), assistantMessage);
     }
 
+    /** Shared tool step used by the unified assistant without a second chat/model pipeline. */
+    public record AssistantToolStep(AgentDirectActionReply reply, String context) {}
+
+    public Integer assistantAgentId() {
+        String role = UserContext.getCurrentRoleCode();
+        String code = "teacher".equals(role) ? "teacher_assistant" : "admin".equals(role) ? "admin_assistant" : DEFAULT_AGENT_CODE;
+        var selected = agentDefinitionMapper.selectOne(new QueryWrapper<AgentDefinition>().eq("code", code).eq("status", ACTIVE_STATUS));
+        return ensureAgentDefinition(selected == null ? DEFAULT_AGENT_ID : selected.getId()).getId();
+    }
+
+    public Prompt assistantPrompt(Integer sessionId, List<org.springframework.ai.chat.messages.Message> messages) {
+        var session = ensureSession(sessionId);
+        return promptAssembler.buildAssistantPrompt(ensureAgentDefinition(session.getAgentId()), messages);
+    }
+
+    public AssistantToolStep planAssistantTools(Integer sessionId, String content) {
+        AgentSession session = ensureSession(sessionId);
+        AgentDefinition agent = ensureAgentDefinition(session.getAgentId());
+        // Course evidence is selected by the session scope, independently of Agent bindings.
+        agent.setKnowledgeBaseIds("[]");
+        var history = loadMessages(sessionId);
+        if (!history.isEmpty() && "user".equals(history.getLast().getRole()))
+            history = history.subList(0, history.size() - 1);
+        var draft = readActiveClarificationDraft(history);
+        if (draft != null && isClarificationCancellation(content))
+            return new AssistantToolStep(new AgentDirectActionReply("已取消本次操作。", null), "");
+        if (draft != null && schemaDrivenAgentPlanner != null) {
+            var continuation = schemaDrivenAgentPlanner.tryContinue(agent, draft, content);
+            if (continuation.isPresent()) return new AssistantToolStep(continuation.get(), "");
+        }
+        if (unifiedAgentPlanner == null) return new AssistantToolStep(null, "");
+        var outcome = unifiedAgentPlanner.plan(agent, content);
+        return new AssistantToolStep(outcome.getDirectReply(), outcome.getToolContext());
+    }
+
     private String guardUnsupportedOperationClaim(String content) {
         if (isBlank(content)) {
             return content;

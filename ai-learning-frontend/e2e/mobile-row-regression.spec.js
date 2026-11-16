@@ -3,7 +3,7 @@ import { installRouteFixtures } from './helpers/full-route-fixtures'
 import { installTeacherFixtures } from './helpers/teacher-route-fixtures'
 
 const routes = [
-  { path: '/courses', roles: ['teacher', 'admin'], identity: '浏览器测试课程', actions: ['详情', '编辑', '启用', '删除'] },
+  { path: '/courses', roles: ['teacher', 'admin'], identity: '浏览器测试课程', actions: ['课程详情', '编辑基本信息', '发布', '删除'], adminActions: ['编辑基本信息', '调整教学班', '删除'] },
   { path: '/users', roles: ['admin'], identity: 'fixture-user', actions: ['编辑', '删除'] },
   { path: '/categories', roles: ['admin'], identity: '测试分类', actions: ['编辑', '删除'] },
   { path: '/questions', roles: ['teacher', 'admin'], identity: '验收题目内容', actions: ['编辑', '删除'], teacherFixture: true },
@@ -63,7 +63,7 @@ for (const width of [375, 768]) {
             await page.route(url => url.pathname === '/backend/courses', async route => {
               if (route.request().method() !== 'GET') return route.fallback()
               await route.fulfill({ json: { code: '200', data: {
-                records: [{ id: 5, title: '浏览器测试课程', difficulty: '初级', studentCount: 12, viewCount: 20, status: 0 }],
+                records: [{ id: 5, title: '浏览器测试课程', difficulty: '初级', studentCount: 12, viewCount: 20, status: 0, setupStage: 'COMPLETED', teacherId: 2 }],
                 total: 1,
               } } })
             })
@@ -80,7 +80,8 @@ for (const width of [375, 768]) {
           await expect(page.locator('html')).toHaveClass(theme === 'dark' ? /dark/ : /^(?!.*\bdark\b).*$/)
           const row = page.locator('tr').filter({ hasText: item.identity }).first()
           await expectReadable(row.getByText(item.identity, { exact: true }).first())
-          for (const action of item.actions) await expectActionReachable(page, row, action)
+          const actions = role === 'admin' ? item.adminActions || item.actions : item.actions
+          for (const action of actions) await expectActionReachable(page, row, action)
           if (width === 375 && item.path === '/questions' && role === 'teacher' && theme === 'light') {
             const trigger = row.getByRole('button', { name: /的操作$/ })
             await trigger.click()

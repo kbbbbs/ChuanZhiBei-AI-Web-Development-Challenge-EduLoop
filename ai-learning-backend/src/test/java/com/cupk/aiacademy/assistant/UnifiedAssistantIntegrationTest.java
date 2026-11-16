@@ -1,0 +1,210 @@
+package com.cupk.aiacademy.assistant;
+
+import com.cupk.aiacademy.agent.core.llm.ChatModelClient;
+import com.cupk.aiacademy.common.AuthUtils;
+import com.cupk.aiacademy.common.ForbiddenException;
+import com.cupk.aiacademy.common.UserContext;
+import com.cupk.aiacademy.rag.CourseKnowledgeService;
+import com.cupk.aiacademy.rag.NativeRagService;
+import com.cupk.aiacademy.rag.ingestion.RagIngestionService;
+import org.junit.jupiter.api.*;
+import org.springframework.ai.chat.messages.AssistantMessage;
+import org.springframework.ai.chat.model.ChatResponse;
+import org.springframework.ai.chat.model.Generation;
+import org.springframework.ai.chat.prompt.Prompt;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.boot.test.mock.mockito.MockBean;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.test.annotation.DirtiesContext;
+import org.springframework.test.context.ActiveProfiles;
+import org.springframework.test.context.DynamicPropertyRegistry;
+import org.springframework.test.context.DynamicPropertySource;
+
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.time.Duration;
+import java.util.List;
+import java.util.Map;
+import java.util.UUID;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
+import static org.junit.jupiter.api.Assertions.*;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.*;
+
+/** Real H2, MyBatis, course permissions and retrieval. Only model generation is controlled. */
+@SpringBootTest(properties = {
+        "spring.datasource.url=jdbc:h2:mem:assistant-integration;MODE=MySQL;DATABASE_TO_LOWER=TRUE;DB_CLOSE_DELAY=-1",
+        "runtime.models.generation.base-url=", "runtime.models.generation.api-key=", "runtime.models.generation.model=",
+        "runtime.models.planning.base-url=", "runtime.models.planning.api-key=", "runtime.models.planning.model=",
+        "runtime.models.embedding.enabled=false", "rag.embedding.enabled=false", "weknora.enabled=false"
+})
+@ActiveProfiles("contest-demo")
+@DirtiesContext(classMode = DirtiesContext.ClassMode.AFTER_CLASS)
+class UnifiedAssistantIntegrationTest {
+    private static final AtomicInteger IDS = new AtomicInteger(81000);
+    private static final Path STORAGE = privateStorage();
+    @DynamicPropertySource static void storage(DynamicPropertyRegistry values) { values.add("rag.storage-path",STORAGE::toString); }
+    private static Path privateStorage() {
+        try { return Files.createTempDirectory("assistant-integration-"); }
+        catch (Exception error) { throw new IllegalStateException(error); }
+    }
+
+    @Autowired UnifiedAssistantService assistant;
+    @Autowired UnifiedAssistantSchema schema;
+    @Autowired NativeRagService knowledge;
+    @Autowired RagIngestionService ingestion;
+    @Autowired CourseKnowledgeService libraries;
+    @Autowired JdbcTemplate db;
+    @MockBean ChatModelClient model;
+    int course;
+    int chapter;
+    int lesson;
+    int classroom;
+
+    @BeforeEach void seed() {
+        reset(model);
+        course=IDS.incrementAndGet(); chapter=course; lesson=course; classroom=course;
+        db.update("INSERT INTO t_course(id,title,category_id,teacher_id,status,setup_stage) VALUES(?,'权限验收课程',1,2,1,'COMPLETED')",course);
+        db.update("INSERT INTO t_chapter(id,course_id,title,status) VALUES(?,?,?,1)",chapter,course,"测试章节");
+        db.update("INSERT INTO t_lesson(id,chapter_id,title,content,status) VALUES(?,?,?,'梯度是函数变化方向。',1)",lesson,chapter,"梯度");
+        db.update("INSERT INTO t_teaching_class(id,course_id,teacher_id,class_name,status,course_open) VALUES(?,?,2,'测试班',1,TRUE)",classroom,course);
+        db.update("INSERT INTO t_class_student(class_id,student_id,status) VALUES(?,3,1)",classroom);
+        login(2,"teacher"); libraries.ensureCourseBase(course);
+        when(model.call(any(Prompt.class),any(Duration.class))).thenReturn(response("{\"sections\":[{\"type\":\"GENERAL\",\"content\":\"可以把梯度理解为变化方向。\"}]}"));
+    }
+    @AfterEach void clear() { UserContext.clear(); }
+
+    @Test void courseAndLessonConversationWorksWithoutAnyUploadedMaterials() throws Exception {
+        login(3,"student");
+        int session=create();
+        assistant.send(session,Map.of("requestId","first","content","解释梯度"));
+        Map<String,Object> completed=await(session,"first");
+        assertEquals("COMPLETED",completed.get("status"));
+        assertEquals(2,assistant.messages(session).size());
+        assertTrue(assistant.messages(session).getLast().get("content").toString().contains("通用知识补充"));
+        assistant.send(session,Map.of("requestId","first","content","解释梯度"));
+        assertEquals(2,assistant.messages(session).size());
+        verify(model,times(1)).call(any(Prompt.class),any(Duration.class));
+        assertTrue(assistant.sessions().stream().anyMatch(row -> row.get("id").equals(session)));
+    }
+
+    @Test void invalidHierarchyAdministrativeRoleAndClosedClassCannotReadCourseChat() {
+        login(3,"student");
+        assertThrows(ForbiddenException.class,()->assistant.createSession(Map.of("courseId",course,"lessonId",lesson+100000)));
+        int session=create();
+        login(1,"admin");
+        assertThrows(ForbiddenException.class,()->assistant.createSession(Map.of("courseId",course)));
+        login(3,"student");
+        db.update("UPDATE t_teaching_class SET course_open=FALSE WHERE id=?",classroom);
+        assertThrows(ForbiddenException.class,()->assistant.messages(session));
+        assertFalse(assistant.sessions().stream().anyMatch(row -> row.get("id").equals(session)));
+    }
+
+    @Test void exactDocumentGrantRevocationRedactsPreviouslyGeneratedAnswer() throws Exception {
+        String document=upload();
+        when(model.call(any(Prompt.class),any(Duration.class))).thenReturn(response("{\"sections\":[{\"type\":\"COURSE_MATERIAL\",\"content\":\"梯度下降沿负梯度更新。[1]\"}]}"));
+        login(3,"student"); int session=create();
+        assistant.send(session,Map.of("requestId","grounded","content","梯度下降沿什么方向更新参数"));
+        assertEquals("COMPLETED",await(session,"grounded").get("status"));
+        assertFalse(((List<?>)assistant.messages(session).getLast().get("citations")).isEmpty());
+        login(2,"teacher"); assertEquals("200",knowledge.revokeDocumentGrant(document,course,1).getCode());
+        login(3,"student");
+        var restricted=assistant.messages(session).getLast();
+        assertEquals("RESTRICTED",restricted.get("status"));
+        assertTrue(((List<?>)restricted.get("citations")).isEmpty());
+        assertFalse(restricted.get("content").toString().contains("沿负梯度"));
+    }
+
+    @Test void revocationDuringModelCallPreventsAnswerFromBeingSaved() throws Exception {
+        var entered=new CountDownLatch(1); var release=new CountDownLatch(1);
+        when(model.call(any(Prompt.class),any(Duration.class))).thenAnswer(call->{
+            entered.countDown(); assertTrue(release.await(10,TimeUnit.SECONDS));
+            return response("{\"sections\":[{\"type\":\"GENERAL\",\"content\":\"不应写入的回答\"}]}");
+        });
+        login(3,"student"); int session=create();
+        assistant.send(session,Map.of("requestId","revoked","content","解释梯度"));
+        try {
+            assertTrue(entered.await(10,TimeUnit.SECONDS));
+            db.update("UPDATE t_teaching_class SET course_open=FALSE WHERE id=?",classroom);
+        } finally { release.countDown(); }
+        long deadline=System.nanoTime()+Duration.ofSeconds(10).toNanos();
+        while (System.nanoTime()<deadline && "RUNNING".equals(db.queryForObject("SELECT status FROM assistant_request WHERE session_id=? AND request_id='revoked'",String.class,session))) Thread.sleep(30);
+        assertEquals("FAILED",db.queryForObject("SELECT status FROM assistant_request WHERE session_id=? AND request_id='revoked'",String.class,session));
+        assertEquals(0,db.queryForObject("SELECT COUNT(*) FROM t_agent_message WHERE session_id=? AND role='assistant'",Integer.class,session));
+    }
+
+    @Test void deletedCourseDoesNotBlockOtherSessionsOrAllowReadingItsHistory() {
+        login(2,"teacher");
+        int removed=create();
+        int retained=((Number)assistant.createSession(Map.of("title","保留的通用对话")).get("id")).intValue();
+        db.update("INSERT INTO t_agent_message(session_id,role,content,assistant_payload) VALUES(?,'assistant','已删除课程的旧统计',?)",retained,"{\"status\":\"PLATFORM\",\"platformCourses\":["+course+"],\"citations\":[]}");
+        db.update("DELETE FROM t_course WHERE id=?",course);
+        var visible=assertDoesNotThrow(assistant::sessions);
+        assertTrue(visible.stream().anyMatch(row->row.get("id").equals(retained)));
+        assertFalse(visible.stream().anyMatch(row->row.get("id").equals(removed)));
+        assertEquals("RESTRICTED",assistant.messages(retained).getLast().get("status"));
+        assertFalse(assistant.messages(retained).getLast().get("content").toString().contains("旧统计"));
+        assertThrows(ForbiddenException.class,()->assistant.messages(removed));
+        assertEquals(removed,assistant.legacyOwnedSession(Integer.toString(removed)));
+        db.update("INSERT INTO assistant_legacy_session(legacy_id,session_id) VALUES(?,?)","removed-"+removed,removed);
+        assertEquals(removed,assistant.legacyOwnedSession("removed-"+removed));
+        assertDoesNotThrow(()->assistant.deleteSession(removed));
+        assertEquals(0,db.queryForObject("SELECT status FROM t_agent_session WHERE id=?",Integer.class,removed));
+    }
+
+    @Test void ownerCanDeleteRevokedHistoryAndCancelItsRunningRequest() throws Exception {
+        var entered=new CountDownLatch(1);var release=new CountDownLatch(1);
+        when(model.call(any(Prompt.class),any(Duration.class))).thenAnswer(call->{
+            entered.countDown();release.await(10,TimeUnit.SECONDS);
+            return response("{\"sections\":[{\"type\":\"GENERAL\",\"content\":\"已取消的回答\"}]}");
+        });
+        login(2,"teacher");int session=create();
+        assistant.send(session,Map.of("requestId","removed","content","解释梯度"));
+        try {
+            assertTrue(entered.await(10,TimeUnit.SECONDS));
+            db.update("DELETE FROM t_course WHERE id=?",course);
+            login(3,"student");
+            assertThrows(ForbiddenException.class,()->assistant.deleteSession(session));
+            login(2,"teacher");
+            assertDoesNotThrow(()->assistant.deleteSession(session));
+        } finally { release.countDown(); }
+        assertEquals("CANCELLED",db.queryForObject("SELECT status FROM assistant_request WHERE session_id=? AND request_id='removed'",String.class,session));
+        assertEquals(0,db.queryForObject("SELECT status FROM t_agent_session WHERE id=?",Integer.class,session));
+    }
+
+    @Test void conversationRoleChangeRemainsDeniedWhenOtherSessionsAreListed() {
+        login(2,"teacher");int session=create();
+        db.update("UPDATE t_agent_session SET assistant_role='admin' WHERE id=?",session);
+        assertFalse(assistant.sessions().stream().anyMatch(row->row.get("id").equals(session)));
+        assertThrows(ForbiddenException.class,()->assistant.messages(session));
+    }
+
+    private int create() { return ((Number)assistant.createSession(Map.of("courseId",course,"lessonId",lesson)).get("id")).intValue(); }
+    private Map<String,Object> await(int session,String request) throws Exception {
+        long deadline=System.nanoTime()+Duration.ofSeconds(15).toNanos();
+        Map<String,Object> state;
+        do {
+            state=assistant.request(session,request);
+            if (!"RUNNING".equals(state.get("status"))) return state;
+            Thread.sleep(30);
+        } while (System.nanoTime()<deadline);
+        fail("生成任务未结束"); return Map.of();
+    }
+    private String upload() throws Exception {
+        login(2,"teacher"); String base=libraries.baseId(course);
+        var result=knowledge.uploadFile(base,"梯度下降沿负梯度方向更新参数。".getBytes(StandardCharsets.UTF_8),"gradient.txt");
+        assertEquals("200",result.getCode());
+        ingestion.runNext("assistant-integration");
+        long deadline=System.nanoTime()+Duration.ofSeconds(15).toNanos();
+        while (System.nanoTime()<deadline && db.queryForObject("SELECT COUNT(*) FROM native_rag_document WHERE kb_id=? AND active_index_version IS NOT NULL",Integer.class,base)==0) Thread.sleep(100);
+        String document=db.queryForObject("SELECT id FROM native_rag_document WHERE kb_id=? AND active_index_version IS NOT NULL",String.class,base);
+        assertEquals("200",knowledge.grantDocument(document,course,1,true,false).getCode());
+        return document;
+    }
+    private void login(int id,String role) { var user=new AuthUtils.LoginUser();user.setUserId(id);user.setRoleCode(role);UserContext.set(user); }
+    private ChatResponse response(String text) { return new ChatResponse(List.of(new Generation(new AssistantMessage(text)))); }
+}

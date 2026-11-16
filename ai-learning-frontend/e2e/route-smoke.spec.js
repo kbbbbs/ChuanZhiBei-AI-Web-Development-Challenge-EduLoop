@@ -29,7 +29,8 @@ for (const [group, paths] of Object.entries(groups)) {
     for (const path of paths) {
       await test.step(path, async () => {
         await page.goto(path)
-        await expect(page).toHaveURL(new RegExp(`${path.replaceAll('/', '\\/').replace('?', '\\?')}$`))
+        const expectedPath = ['/courses/create', '/courses/1', '/learning-map/1', '/course-learn/1'].includes(path) ? '/courses' : path
+        await expect(page).toHaveURL(new RegExp(`${expectedPath.replaceAll('/', '\\/').replace('?', '\\?')}$`))
         await expect(page.locator('#app')).toBeVisible()
         await expect(page.locator('vite-error-overlay')).toHaveCount(0)
         await expect(page.locator('body')).not.toBeEmpty()

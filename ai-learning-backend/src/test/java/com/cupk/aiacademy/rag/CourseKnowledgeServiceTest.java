@@ -110,4 +110,53 @@ class CourseKnowledgeServiceTest {
         assertEquals("403",rag.grantDocument(id,2,1,true,false).getCode());
         assertEquals(0,jdbc.queryForObject("SELECT COUNT(*) FROM native_rag_course_grant",Integer.class));
     }
+
+    @Test void legacyLibraryCanCreateItsCourseWithGeneratedTimestampColumns() {
+        var rag = nativeService();
+        jdbc.execute("DROP TABLE t_course");
+        jdbc.execute("CREATE TABLE t_course(id INTEGER AUTO_INCREMENT PRIMARY KEY,title VARCHAR(100),description TEXT,teacher_id INTEGER,category_id INTEGER,status INTEGER,created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP)");
+        jdbc.execute("CREATE TABLE t_course_category(id INTEGER PRIMARY KEY)");
+        jdbc.update("INSERT INTO t_course_category VALUES(1)");
+        String legacy = ((Map<?,?>)rag.createKnowledgeBase("待归属资料","").getData()).get("id").toString();
+        var migration = new LegacyCourseLibraryService(jdbc,service,new ObjectMapper(),new RagFileStore(temp.toString()));
+        var transaction = new TransactionTemplate(new DataSourceTransactionManager(jdbc.getDataSource()));
+        var assigned = transaction.execute(status -> migration.assign(legacy,null,"由旧资料建立课程"));
+        int id = ((Number)assigned.get("courseId")).intValue();
+        assertEquals(2,jdbc.queryForObject("SELECT status FROM t_course WHERE id=?",Integer.class,id));
+        assertEquals(7,jdbc.queryForObject("SELECT teacher_id FROM t_course WHERE id=?",Integer.class,id));
+        assertEquals(service.baseId(id),assigned.get("knowledgeBaseId"));
+        assertEquals(assigned.get("courseId"),transaction.execute(status -> migration.assign(legacy,null,"由旧资料建立课程")).get("courseId"));
+        assertEquals(1,jdbc.queryForObject("SELECT COUNT(*) FROM t_course",Integer.class));
+    }
+
+    @Test void terminalJobWithRetainedProcessingVersionDoesNotBlockAssignment() {
+        var rag = nativeService();
+        var migration = new LegacyCourseLibraryService(jdbc,service,new ObjectMapper(),new RagFileStore(temp.toString()));
+        var transaction = new TransactionTemplate(new DataSourceTransactionManager(jdbc.getDataSource()));
+        for (String stage : List.of("COMPLETED","FAILED","CANCELLED")) {
+            String legacy = ((Map<?,?>)rag.createKnowledgeBase("历史任务"+stage,"").getData()).get("id").toString();
+            String doc = ((Map<?,?>)rag.uploadFile(legacy,stage.getBytes(java.nio.charset.StandardCharsets.UTF_8),stage+".txt").getData()).get("id").toString();
+            String job = UUID.randomUUID().toString();
+            jdbc.update("INSERT INTO native_rag_ingestion_job(id,actor_id,document_id,document_version,stage) VALUES(?,7,?,1,?)",job,doc,stage);
+            jdbc.update("UPDATE native_rag_document SET processing_version=1,processing_job_id=?,processing_state='READY' WHERE id=?",job,doc);
+            var assigned = transaction.execute(status -> migration.assign(legacy,1,null));
+            assertEquals(1,assigned.get("courseId"));
+            assertEquals(service.baseId(1),jdbc.queryForObject("SELECT kb_id FROM native_rag_document WHERE id=?",String.class,doc));
+        }
+    }
+
+    @Test void activeProcessingJobIsCheckedBeforeMovingAnyDocuments() {
+        var rag = nativeService();
+        String legacy = ((Map<?,?>)rag.createKnowledgeBase("处理中资料","").getData()).get("id").toString();
+        String doc = ((Map<?,?>)rag.uploadFile(legacy,"正文".getBytes(java.nio.charset.StandardCharsets.UTF_8),"active.txt").getData()).get("id").toString();
+        String job = UUID.randomUUID().toString();
+        jdbc.update("INSERT INTO native_rag_ingestion_job(id,actor_id,document_id,document_version,stage) VALUES(?,7,?,1,'OCR')",job,doc);
+        jdbc.update("UPDATE native_rag_document SET processing_version=1,processing_job_id=?,processing_state='OCR' WHERE id=?",job,doc);
+        var migration = new LegacyCourseLibraryService(jdbc,service,new ObjectMapper(),new RagFileStore(temp.toString()));
+        var transaction = new TransactionTemplate(new DataSourceTransactionManager(jdbc.getDataSource()));
+        var error = assertThrows(RagAccessException.class,() -> transaction.execute(status -> migration.assign(legacy,1,null)));
+        assertEquals("409",error.code());
+        assertEquals(legacy,jdbc.queryForObject("SELECT kb_id FROM native_rag_document WHERE id=?",String.class,doc));
+        assertEquals(0,jdbc.queryForObject("SELECT COUNT(*) FROM course_library_assignment",Integer.class));
+    }
 }
