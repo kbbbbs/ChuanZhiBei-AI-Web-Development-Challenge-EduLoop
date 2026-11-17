@@ -131,6 +131,7 @@ public class LessonController {
         lesson.setTitle(lesson.getTitle().trim());
         normalizeMediaFields(lesson);
         fixSortOrder(lesson);
+        if (lesson.getSortOrder() == null) lesson.setSortOrder(nextLessonPosition(lesson.getChapterId()));
         lesson.setCreatedAt(now);
         lesson.setUpdatedAt(now);
         int row = lessonMapper.insert(lesson);
@@ -156,6 +157,12 @@ public class LessonController {
         fixSortOrder(lesson);
         lesson.setUpdatedAt(LocalDateTime.now());
         int row = lessonMapper.updateById(lesson);
+        // updateById skips nulls, so a lesson that stops being a video must drop its binding explicitly;
+        // otherwise the old download status and player keep showing.
+        if (row > 0 && existing.getVideoResourceId() != null && !isVideoType(lesson.getResourceType())) {
+            lessonMapper.update(null, new com.baomidou.mybatisplus.core.conditions.update.UpdateWrapper<Lesson>()
+                    .eq("id", id).set("video_resource_id", null).set("video_url", ""));
+        }
         return row > 0 ? Result.success(lessonMapper.selectById(id)) : Result.error();
     }
 
@@ -168,6 +175,21 @@ public class LessonController {
         requireChapterAccess(existing.getChapterId(), true);
         int row = lessonMapper.deleteById(id);
         return row > 0 ? Result.success() : Result.error();
+    }
+
+    /** Types the course workspace, course import, preparation publishing and the learning page understand. */
+    private static final java.util.Set<String> RESOURCE_TYPES = java.util.Set.of("markdown", "article",
+            "interactive_json_builtin", "interactive_json_upload", "video_url", "video_link", "video_file",
+            "ppt", "pptx", "pdf", "file_link");
+    private static final java.util.Set<String> TEXT_TYPES = java.util.Set.of("markdown", "article");
+
+    private static boolean isVideoType(String type) {
+        return "video_url".equals(type) || "video_link".equals(type) || "video_file".equals(type);
+    }
+
+    private Integer nextLessonPosition(Integer chapterId) {
+        return lessonMapper.selectList(new QueryWrapper<Lesson>().eq("chapter_id", chapterId)).stream()
+                .map(Lesson::getSortOrder).filter(java.util.Objects::nonNull).max(Integer::compare).orElse(0) + 1;
     }
 
     private void requireChapterAccess(Integer chapterId, boolean write) {
@@ -194,6 +216,12 @@ public class LessonController {
         }
         if (lesson.getTitle() == null || lesson.getTitle().trim().isEmpty()) {
             return Result.error("400", "课时名称不能为空");
+        }
+        if (lesson.getResourceType() != null && !RESOURCE_TYPES.contains(lesson.getResourceType())) {
+            return Result.error("400", "不支持的课时资源类型：" + lesson.getResourceType());
+        }
+        if (TEXT_TYPES.contains(lesson.getResourceType()) && (lesson.getContent() == null || lesson.getContent().isBlank())) {
+            return Result.error("400", "请填写课时正文");
         }
         if (isInteractiveJsonType(lesson.getResourceType()) && !isValidLessonPageJson(lesson.getContent())) {
             return Result.error("400", "互动课本 JSON 需要包含 blocks 数组");

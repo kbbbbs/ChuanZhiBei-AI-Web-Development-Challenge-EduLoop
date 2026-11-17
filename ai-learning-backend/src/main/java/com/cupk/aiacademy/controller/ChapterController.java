@@ -92,6 +92,12 @@ public class ChapterController {
         LocalDateTime now = LocalDateTime.now();
         chapter.setTitle(chapter.getTitle().trim());
         fixSortOrder(chapter);
+        if (chapter.getSortOrder() == null) {
+            // A new chapter without a position goes after the existing ones instead of sharing position 1.
+            chapter.setSortOrder(chapterMapper.selectList(new QueryWrapper<Chapter>().eq("course_id", chapter.getCourseId())
+                    .eq("status", Chapter.STATUS_NORMAL)).stream().map(Chapter::getSortOrder)
+                    .filter(java.util.Objects::nonNull).max(Integer::compare).orElse(0) + 1);
+        }
         chapter.setStatus(Chapter.STATUS_NORMAL);
         chapter.setCreatedAt(now);
         chapter.setUpdatedAt(now);
