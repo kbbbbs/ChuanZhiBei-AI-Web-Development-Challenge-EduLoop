@@ -281,6 +281,7 @@ public class CourseController {
         }
 
         permissionService.requireCourseTeacher(course);
+        lifecycle.requireDeletable(id);
 
         if (courseKnowledge != null) {
             if (permissionService.isAdmin()) {

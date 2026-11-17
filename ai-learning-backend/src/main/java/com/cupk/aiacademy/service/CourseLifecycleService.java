@@ -42,6 +42,35 @@ public class CourseLifecycleService {
         jdbc.update("UPDATE native_rag_course_grant SET revoked_at=CURRENT_TIMESTAMP WHERE course_id=?",id);
     }
 
+    /**
+     * Deleting a course must not orphan (H2) or cascade away (MySQL) its assessments, grades and question bank.
+     * Enrolment alone does not block: classes and memberships are removed with the course.
+     */
+    public void requireDeletable(Integer id) {
+        String classes = "SELECT id FROM t_teaching_class WHERE course_id=?";
+        var found = new ArrayList<String>();
+        record Check(String label, String unit, String sql) {}
+        for (var check : List.of(
+                new Check("考试", "场", "SELECT COUNT(*) FROM t_exam_session WHERE class_id IN (" + classes + ")"),
+                new Check("作业", "份", "SELECT (SELECT COUNT(*) FROM t_homework_session WHERE class_id IN (" + classes + "))+(SELECT COUNT(*) FROM t_homework WHERE class_id IN (" + classes + "))"),
+                new Check("成绩记录", "条", "SELECT COUNT(*) FROM t_grade_record WHERE course_id=?"),
+                new Check("试卷", "份", "SELECT (SELECT COUNT(*) FROM t_exam_paper WHERE course_id=?)+(SELECT COUNT(*) FROM t_homework_paper WHERE course_id=?)"),
+                new Check("题目", "道", "SELECT COUNT(*) FROM t_question WHERE course_id=?"))) {
+            int parameters = check.sql().length() - check.sql().replace("?", "").length();
+            Integer count = jdbc.queryForObject(check.sql(), Integer.class, Collections.nCopies(parameters, id).toArray());
+            if (count != null && count > 0) found.add(check.label() + " " + count + " " + check.unit());
+        }
+        if (!found.isEmpty())
+            throw problem("409", "课程下还有" + String.join("、", found) + "，删除课程会一并失去这些教学记录，已阻止删除。请先在题库、试卷和考试作业中处理后再删除课程。");
+    }
+
+    /** Unpublishing by any route closes the classes too, so access always follows the published state. */
+    @Transactional public void closeClasses(Integer id) {
+        lock(id);
+        jdbc.update("UPDATE t_teaching_class SET course_open=FALSE WHERE course_id=?", id);
+        jdbc.update("UPDATE t_course SET student_count=0 WHERE id=?", id);
+    }
+
     @Transactional public void deleteCourseClasses(Integer id) {
         permissions.requireCourseTeacher(id);
         lock(id);
@@ -104,6 +133,9 @@ public class CourseLifecycleService {
         var ids=request.classIds()==null ? List.<Integer>of() : request.classIds().stream().distinct().sorted().toList();
         if (publish && ids.isEmpty()) throw problem("400","请选择至少一个教学班");
         if (publish && !"COMPLETED".equals(current.get("setup_stage"))) throw problem("400","请先完成课程创建");
+        if (publish && !Integer.valueOf(1).equals(current.get("status")) && jdbc.queryForObject(
+                "SELECT COUNT(*) FROM t_lesson l JOIN t_chapter c ON c.id=l.chapter_id WHERE c.course_id=? AND c.status=1 AND COALESCE(l.status,1)=1",Integer.class,id)==0)
+            throw problem("400","课程还没有课时，学生进入后会看到空课程。请先在课程内容中添加课时再发布");
         var classes=jdbc.queryForList("SELECT id,status,teacher_id FROM t_teaching_class WHERE course_id=? ORDER BY id FOR UPDATE",id);
         for (Integer classId:ids) if(classes.stream().noneMatch(row -> classId!=null && ((Number)row.get("id")).intValue()==classId && Integer.valueOf(1).equals(row.get("status")) && Objects.equals(row.get("teacher_id"),current.get("teacher_id"))))
             throw problem("400","教学班已变更或不属于本课程，请重新加载");

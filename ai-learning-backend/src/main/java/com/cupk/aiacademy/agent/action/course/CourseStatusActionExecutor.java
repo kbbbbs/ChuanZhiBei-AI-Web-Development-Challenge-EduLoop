@@ -108,6 +108,8 @@ public class CourseStatusActionExecutor implements AgentActionExecutor {
             course.setWorkflowVersion(course.getWorkflowVersion() == null ? 1L : course.getWorkflowVersion() + 1);
             int row = courseMapper.updateById(course);
             if (row <= 0) throw new BusinessException("变更课程状态失败");
+            // Students lose access together with the published state, as with the course management page.
+            if (lifecycle != null) lifecycle.closeClasses(course.getId());
         }
 
         Map<String, Object> data = new LinkedHashMap<>();

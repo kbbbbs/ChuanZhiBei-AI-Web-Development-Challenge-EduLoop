@@ -25,10 +25,20 @@ class CourseLifecycleServiceTest {
         jdbc.execute("CREATE TABLE t_chapter(id INT PRIMARY KEY,course_id INT,status INT)");
         jdbc.execute("CREATE TABLE t_lesson(id INT PRIMARY KEY,chapter_id INT,status INT)");
         jdbc.execute("CREATE TABLE course_preparation_application(project_id BIGINT PRIMARY KEY,course_id INT,rolled_back BOOLEAN)");
+        jdbc.execute("CREATE TABLE t_exam_session(id INT PRIMARY KEY,class_id INT)");
+        jdbc.execute("CREATE TABLE t_homework_session(id INT PRIMARY KEY,class_id INT)");
+        jdbc.execute("CREATE TABLE t_homework(id INT PRIMARY KEY,class_id INT)");
+        jdbc.execute("CREATE TABLE t_grade_record(id INT PRIMARY KEY,course_id INT,class_id INT)");
+        jdbc.execute("CREATE TABLE t_exam_paper(id INT PRIMARY KEY,course_id INT)");
+        jdbc.execute("CREATE TABLE t_homework_paper(id INT PRIMARY KEY,course_id INT)");
+        jdbc.execute("CREATE TABLE t_question(id INT PRIMARY KEY,course_id INT)");
         jdbc.update("INSERT INTO t_course(id,title,category_id,teacher_id,status) VALUES(1,'人工智能基础',1,7,2),(2,'旧发布课程',1,8,1)");
         jdbc.update("INSERT INTO t_teaching_class VALUES(10,1,7,'一班','秋',1),(11,1,7,'二班','秋',1),(12,2,8,'其他课程班','秋',1)");
         jdbc.update("INSERT INTO t_class_student VALUES(1,10,21,1),(2,10,22,1),(3,11,22,1),(4,11,23,1)");
         schema = new CourseLifecycleSchema(jdbc); schema.initialize();
+        // Course 1 has one lesson, so it may be published; an empty course may not. Added after migration so it stays a draft.
+        jdbc.update("INSERT INTO t_chapter VALUES(100,1,1)");
+        jdbc.update("INSERT INTO t_lesson VALUES(1000,100,1)");
         var actor = new AuthUtils.LoginUser(); actor.setUserId(7); actor.setRoleCode("teacher"); UserContext.set(actor);
         var mapper = mock(CourseMapper.class);
         when(mapper.selectById(anyInt())).thenAnswer(call -> {
@@ -125,5 +135,31 @@ class CourseLifecycleServiceTest {
         assertEquals(0,jdbc.queryForObject("SELECT COUNT(*) FROM t_teaching_class WHERE course_id=1",Integer.class));
         assertEquals(0,jdbc.queryForObject("SELECT COUNT(*) FROM t_class_student",Integer.class));
         assertEquals(1,jdbc.queryForObject("SELECT COUNT(*) FROM t_teaching_class WHERE id=12",Integer.class));
+    }
+    @Test void aCourseWithoutLessonsCannotBePublished() {
+        jdbc.update("INSERT INTO t_course(id,title,category_id,teacher_id,status) VALUES(4,'空课程',1,7,2)");
+        jdbc.update("UPDATE t_course SET setup_stage='COMPLETED' WHERE id=4");
+        jdbc.update("INSERT INTO t_teaching_class(id,course_id,teacher_id,class_name,semester,status) VALUES(40,4,7,'空课程班','秋',1)");
+        jdbc.update("INSERT INTO t_chapter VALUES(400,4,1)");
+        var refused = assertThrows(RagAccessException.class, () -> service.publish(4, new CourseLifecycleService.PublishRequest(List.of(40), 0L)));
+        assertTrue(refused.getMessage().contains("课时"));
+        assertEquals(2, jdbc.queryForObject("SELECT status FROM t_course WHERE id=4", Integer.class));
+    }
+    @Test void deletionIsRefusedWhileTeachingRecordsWouldBeLost() {
+        service.requireDeletable(1);
+        jdbc.update("INSERT INTO t_exam_session VALUES(1,10)");
+        jdbc.update("INSERT INTO t_question VALUES(1,1)");
+        var refused = assertThrows(RagAccessException.class, () -> service.requireDeletable(1));
+        assertEquals("409", refused.code());
+        assertTrue(refused.getMessage().contains("考试 1 场"));
+        assertTrue(refused.getMessage().contains("题目 1 道"));
+        service.requireDeletable(2);
+    }
+    @Test void closingClassesOnUnpublishRemovesStudentAccess() {
+        jdbc.update("UPDATE t_course SET setup_stage='COMPLETED' WHERE id=1");
+        service.publish(1, new CourseLifecycleService.PublishRequest(List.of(10, 11), 0L));
+        service.closeClasses(1);
+        assertEquals(0, jdbc.queryForObject("SELECT COUNT(*) FROM t_teaching_class WHERE course_id=1 AND course_open=TRUE", Integer.class));
+        assertEquals(0, jdbc.queryForObject("SELECT student_count FROM t_course WHERE id=1", Integer.class));
     }
 }
