@@ -1,27 +1,44 @@
 <template>
   <div class="preparation-page workspace-page">
-    <PageHeader
-      eyebrow="AI 备课"
-      :title="courseId ? '准备课程内容' : '智能备课工作台'"
-      :description="courseId ? '基于本课程资料生成草稿，选择后应用到课程。' : '先生成草稿、逐阶段审核，最后一次性写入课程、课时与题库。'"
-    >
-      <template #actions>
+    <header class="preparation-header">
+      <div class="preparation-heading">
+        <span class="preparation-heading-icon" aria-hidden="true"><el-icon><Reading /></el-icon></span>
+        <div class="preparation-heading-copy">
+          <div class="preparation-heading-meta">
+            <span class="preparation-eyebrow">AI 备课</span>
+            <span
+              v-if="headerSaveStatus"
+              class="draft-save-status"
+              :class="`is-${headerSaveStatus.state}`"
+              :data-testid="headerSaveStatus.testId"
+              role="status"
+            >
+              <el-icon v-if="headerSaveStatus.state === 'saved'" aria-hidden="true"><Check /></el-icon>
+              {{ headerSaveStatus.label }}
+            </span>
+          </div>
+          <h1>{{ courseId ? '准备课程内容' : '智能备课工作台' }}</h1>
+          <p>{{ courseId ? '用课程资料生成备课草稿，审核后应用到当前课程。' : '先生成草稿、逐阶段审核，最后写入课程、课时与题库。' }}</p>
+        </div>
+      </div>
+      <div class="preparation-header-controls">
         <el-select v-model="selectedDraftId" class="draft-select" clearable filterable :disabled="contextBusy" aria-label="继续最近的备课草稿" placeholder="继续最近的备课草稿" @change="resumeDraft">
           <el-option
             v-for="draft in recentDrafts"
             :key="draft.id"
-            :label="`${draft.title} · ${stageLabel(draft.currentStage)}`"
+            :label="`${draft.title || draft.config?.title || '未命名草稿'} · ${stageLabel(draft.currentStage)}`"
             :value="draft.id"
           />
         </el-select>
-        <el-button :icon="Refresh" :loading="draftsLoading" @click="loadRecentDrafts">刷新</el-button>
-        <el-button :disabled="contextBusy" @click="startNewDraft">新备课</el-button>
-      </template>
-    </PageHeader>
+        <div class="preparation-header-actions">
+          <el-button :icon="Refresh" :loading="draftsLoading" @click="loadRecentDrafts">刷新</el-button>
+          <el-button type="primary" plain :icon="Plus" :disabled="contextBusy" @click="startNewDraft">新备课</el-button>
+          <slot name="secondary-actions" />
+        </div>
+      </div>
+    </header>
 
-    <p v-if="courseId && activeStep === 0 && configSave.label.value" class="draft-save-status" role="status">{{ configSave.label.value }}</p>
     <p v-if="contextBusy" class="context-lock-note" role="status">正在提交当前草稿，完成前不能切换草稿或新建备课。</p>
-    <p v-if="draftEditable && draftSave.label.value" class="draft-save-status" :class="`is-${draftSave.state.value}`" data-testid="draft-save-status" role="status">{{ draftSave.label.value }}</p>
 
     <ErrorNotice
       v-if="visibleWriteError"
@@ -58,13 +75,24 @@
     </el-alert>
 
     <section class="content-panel workspace-card" aria-label="备课流程">
-      <el-steps :active="activeStep" finish-status="success" align-center class="stage-steps">
-        <el-step title="生成设置" description="确定生成依据" />
-        <el-step title="章节骨架" description="审核课程结构" />
-        <el-step title="课时 Markdown" description="审核教学正文" />
-        <el-step title="章节题目" :description="config.includeQuestions ? '审核题库内容' : '本次不生成'" />
-        <el-step :title="courseId ? '应用草稿' : '发布草稿'" description="集中检查后写入" />
-      </el-steps>
+      <nav aria-label="备课步骤">
+        <ol class="stage-steps">
+          <li v-for="(step, index) in preparationSteps" :key="step.title" :class="{ 'is-complete': index < projectStep }">
+            <button
+              type="button"
+              class="stage-step"
+              :aria-current="activeStep === index ? 'step' : undefined"
+              :aria-label="step.title"
+              :disabled="changingStep || contextBusy || projectLoading"
+              @click="goToStep(index)"
+            >
+              <span class="stage-number" aria-hidden="true">{{ index + 1 }}</span>
+              <span class="stage-title">{{ step.title }}</span>
+              <span class="stage-description">{{ step.description }}</span>
+            </button>
+          </li>
+        </ol>
+      </nav>
 
       <div v-if="isGenerating" class="generation-banner" role="status">
         <div>
@@ -74,8 +102,8 @@
         <el-progress :percentage="project?.progress || 0" :stroke-width="10" />
       </div>
 
-      <div v-if="project?.projectStatus === 'DRAFT' && project?.currentStage === 'READY_TO_PUBLISH' && activeStep > 0 && activeStep < 4" class="stage-actions">
-        <el-button :loading="submitting" @click="returnToApplicationReview">返回应用前检查</el-button>
+      <div v-if="readyForApplication && activeStep > 0 && activeStep < 4" class="stage-actions">
+        <el-button :disabled="changingStep || contextBusy" @click="goToStep(4)">返回应用前检查</el-button>
       </div>
 
       <section v-if="activeStep === 0" class="stage-panel config-stage">
@@ -94,7 +122,7 @@
           @retry="loadCategories"
         />
 
-        <el-form ref="configFormRef" :model="config" :rules="configRules" label-position="top">
+        <el-form ref="configFormRef" :model="config" :rules="configRules" :disabled="configLocked || changingStep" label-position="top">
           <div class="form-grid">
             <el-form-item v-if="!courseId" label="课程名称" prop="title">
               <el-input v-model="config.title" maxlength="200" show-word-limit placeholder="例如：数据结构与算法基础" />
@@ -125,7 +153,7 @@
               <el-input-number v-model="config.lessonsPerChapter" :min="1" :max="10" />
             </el-form-item>
             <el-form-item label="每章题目数">
-              <el-input-number v-model="config.questionConfig.countPerChapter" :min="1" :max="20" />
+              <el-input-number v-model="config.questionConfig.countPerChapter" :disabled="!!courseId && !config.includeQuestions" :min="1" :max="20" />
             </el-form-item>
           </div>
           <el-form-item v-if="!courseId" label="课程简介">
@@ -138,7 +166,7 @@
             <el-input v-model="config.extraInstructions" type="textarea" :rows="3" placeholder="例如：案例驱动，包含代码示例与课堂活动" />
           </el-form-item>
 
-          <div class="subsection" data-testid="generation-options">
+          <div v-if="!courseId" class="subsection" data-testid="generation-options">
             <div class="subsection-heading"><h4>生成方式与交付内容</h4><span>默认一次生成完整草稿，完成后统一检查</span></div>
             <el-form-item label="生成方式">
               <el-radio-group v-model="config.generationMode">
@@ -152,21 +180,21 @@
             </el-form-item>
           </div>
 
-          <div v-if="config.includeQuestions" class="subsection">
-            <div class="subsection-heading"><h4>题目生成设置</h4><span>题目将在课时完成后按章节生成</span></div>
+          <div v-if="courseId || config.includeQuestions" class="subsection">
+            <div class="subsection-heading"><h4>题目生成设置</h4><span>{{ config.includeQuestions ? '题目将在课时完成后按章节生成' : '当前草稿未选择生成章节题目' }}</span></div>
             <el-form-item label="题型">
-              <el-checkbox-group v-model="config.questionConfig.types">
+              <el-checkbox-group v-model="config.questionConfig.types" :disabled="!config.includeQuestions">
                 <el-checkbox v-for="item in questionTypes" :key="item.value" :label="item.value">{{ item.label }}</el-checkbox>
               </el-checkbox-group>
             </el-form-item>
             <div class="form-grid two-columns">
               <el-form-item label="默认难度">
-                <el-select v-model="config.questionConfig.difficulty">
+                <el-select v-model="config.questionConfig.difficulty" :disabled="!config.includeQuestions">
                   <el-option label="简单" value="EASY" /><el-option label="中等" value="MEDIUM" /><el-option label="困难" value="HARD" />
                 </el-select>
               </el-form-item>
               <el-form-item label="题目补充要求">
-                <el-input v-model="config.questionConfig.instructions" placeholder="例如：侧重理解与综合应用" />
+                <el-input v-model="config.questionConfig.instructions" :disabled="!config.includeQuestions" placeholder="例如：侧重理解与综合应用" />
               </el-form-item>
             </div>
           </div>
@@ -222,7 +250,7 @@
         </el-form>
 
         <div class="stage-actions">
-          <el-button type="primary" size="large" :loading="submitting" :disabled="isGenerating || categoryUnavailable || (courseId && (courseSourceLoading || !!courseSourceError))" @click="saveConfigAndGenerateOutline">
+          <el-button type="primary" size="large" :loading="submitting" :disabled="configLocked || changingStep || categoryUnavailable || (courseId && (courseSourceLoading || !!courseSourceError))" @click="saveConfigAndGenerateOutline">
             <el-icon><Lightning /></el-icon> {{ config.generationMode === 'STEP' ? '保存并生成章节骨架' : '保存并生成完整草稿' }}
           </el-button>
         </div>
@@ -231,32 +259,32 @@
       <section v-else-if="activeStep === 1" class="stage-panel">
         <div class="section-title inline-title">
           <div><span>STEP 02</span><h3>审核章节与课时骨架</h3></div>
-          <el-button :icon="Plus" :disabled="isGenerating" @click="addChapter">添加章节</el-button>
+          <el-button :icon="Plus" :disabled="stageReadOnly" @click="addChapter">添加章节</el-button>
         </div>
         <div v-if="outline.chapters.length" class="outline-list">
           <el-card v-for="(chapter, chapterIndex) in outline.chapters" :key="chapter.chapterKey" class="chapter-card" shadow="never">
             <div class="chapter-editor">
               <span class="order-badge">{{ chapterIndex + 1 }}</span>
-              <el-input v-model="chapter.title" :disabled="isGenerating" class="chapter-title-input" placeholder="章节名称" />
-              <el-button text type="danger" :icon="Delete" :disabled="isGenerating" @click="removeChapter(chapterIndex)">删除章节</el-button>
+              <el-input v-model="chapter.title" :disabled="stageReadOnly" class="chapter-title-input" placeholder="章节名称" />
+              <el-button text type="danger" :icon="Delete" :disabled="stageReadOnly" @click="removeChapter(chapterIndex)">删除章节</el-button>
             </div>
-            <el-input v-model="chapter.description" :disabled="isGenerating" type="textarea" :rows="2" placeholder="章节说明" />
+            <el-input v-model="chapter.description" :disabled="stageReadOnly" type="textarea" :rows="2" placeholder="章节说明" />
             <div class="lesson-skeleton-list">
               <div v-for="(lesson, lessonIndex) in chapter.lessons" :key="lesson.lessonKey" class="lesson-skeleton">
                 <span>{{ chapterIndex + 1 }}.{{ lessonIndex + 1 }}</span>
-                <el-input v-model="lesson.title" :disabled="isGenerating" placeholder="课时名称" />
-                <el-input v-model="lesson.objectives" :disabled="isGenerating" placeholder="课时目标" />
-                <el-input-number v-model="lesson.durationMinutes" :disabled="isGenerating" :min="10" :max="240" />
-                <el-button text type="danger" :icon="Delete" :disabled="isGenerating" @click="removeLesson(chapter, lessonIndex)" />
+                <el-input v-model="lesson.title" :disabled="stageReadOnly" placeholder="课时名称" />
+                <el-input v-model="lesson.objectives" :disabled="stageReadOnly" placeholder="课时目标" />
+                <el-input-number v-model="lesson.durationMinutes" :disabled="stageReadOnly" :min="10" :max="240" />
+                <el-button text type="danger" :icon="Delete" :disabled="stageReadOnly" @click="removeLesson(chapter, lessonIndex)" />
               </div>
-              <el-button text type="primary" :icon="Plus" :disabled="isGenerating" @click="addLesson(chapter)">添加课时</el-button>
+              <el-button text type="primary" :icon="Plus" :disabled="stageReadOnly" @click="addLesson(chapter)">添加课时</el-button>
             </div>
           </el-card>
         </div>
         <el-empty v-else description="尚未生成章节骨架" />
         <div class="stage-actions between-actions">
           <el-button @click="goToStep(0)">返回配置</el-button>
-          <div><el-button :loading="regenerating" :disabled="submitting || isGenerating" @click="retryOutline">重新生成</el-button><el-button type="primary" :loading="submitting" :disabled="regenerating || isGenerating" @click="approveOutlineAndGenerateLessons">确认骨架并生成课时</el-button></div>
+          <div><el-button :loading="regenerating" :disabled="stageActionDisabled" @click="retryOutline">重新生成</el-button><el-button type="primary" :loading="submitting" :disabled="stageActionDisabled" @click="approveOutlineAndGenerateLessons">确认骨架并生成课时</el-button></div>
         </div>
       </section>
 
@@ -265,24 +293,24 @@
         <el-tabs v-if="lessons.length" v-model="activeLessonKey" tab-position="left" class="lesson-tabs">
           <el-tab-pane v-for="lesson in lessons" :key="lesson.lessonKey" :name="lesson.lessonKey" :label="lessonTabLabel(lesson)">
             <div class="lesson-editor-heading">
-              <el-input v-model="lesson.title" :disabled="isGenerating" placeholder="课时名称" />
+              <el-input v-model="lesson.title" :disabled="stageReadOnly" placeholder="课时名称" />
               <el-tag>{{ lesson.durationMinutes || 45 }} 分钟</el-tag>
               <el-tag v-if="lesson.edited" type="info">已手工修改</el-tag>
-              <el-button size="small" :disabled="contextBusy || isGenerating" :data-testid="`rewrite-lesson-${lesson.lessonKey}`" @click="rewriteLesson(lesson)">{{ lesson.status === 'FAILED' || !lesson.contentMd?.trim() ? '重试本课时' : '重写本课时' }}</el-button>
+              <el-button size="small" :disabled="stageActionDisabled" :data-testid="`rewrite-lesson-${lesson.lessonKey}`" @click="rewriteLesson(lesson)">{{ lesson.status === 'FAILED' || !lesson.contentMd?.trim() ? '重试本课时' : '重写本课时' }}</el-button>
             </div>
             <el-alert v-if="lesson.status === 'FAILED'" class="item-alert" type="warning" :closable="false" show-icon :title="`本课时未生成成功：${lesson.errorMessage || '请重试'}`" />
             <details v-if="lesson.previousContentMd" class="previous-version">
               <summary>上一版本</summary>
               <pre>{{ lesson.previousContentMd }}</pre>
-              <el-button size="small" :disabled="isGenerating" @click="restorePreviousLesson(lesson)">恢复为上一版本</el-button>
+              <el-button size="small" :disabled="stageReadOnly" @click="restorePreviousLesson(lesson)">恢复为上一版本</el-button>
             </details>
             <!-- Remount on completion because the editor retains its initial read-only document state. -->
             <MdEditor
               v-if="activeLessonKey === lesson.lessonKey"
-              :key="`${project.id}-${lesson.lessonKey}-${isGenerating}`"
+               :key="`${project.id}-${lesson.lessonKey}-${draftEditable}`"
               v-model="lesson.contentMd"
               :editor-id="`preparation-${project.id}-lesson-${lesson.lessonKey}`"
-              :read-only="isGenerating"
+               :read-only="!draftEditable"
               language="zh-CN"
               :theme="resolvedTheme"
               :toolbars-exclude="['github']"
@@ -293,7 +321,7 @@
         <el-empty v-else description="尚未生成课时内容" />
         <div class="stage-actions between-actions">
           <el-button @click="goToStep(1)">返回骨架</el-button>
-          <div><el-button v-if="missingLessons.length" type="warning" plain :loading="regenerating" :disabled="submitting || isGenerating" data-testid="fill-missing-lessons" @click="fillMissingLessons">补齐未完成的 {{ missingLessons.length }} 个课时</el-button><el-button :loading="regenerating" :disabled="submitting || isGenerating" @click="retryLessons">重新生成未修改的课时</el-button><el-button type="primary" :loading="submitting" :disabled="regenerating || isGenerating" @click="approveLessonsAndGenerateQuestions">{{ config.includeQuestions ? '确认课时并生成题目' : '确认课时，进入发布' }}</el-button></div>
+          <div><el-button v-if="missingLessons.length" type="warning" plain :loading="regenerating" :disabled="stageActionDisabled" data-testid="fill-missing-lessons" @click="fillMissingLessons">补齐未完成的 {{ missingLessons.length }} 个课时</el-button><el-button :loading="regenerating" :disabled="stageActionDisabled" @click="retryLessons">重新生成未修改的课时</el-button><el-button type="primary" :loading="submitting" :disabled="stageActionDisabled" @click="approveLessonsAndGenerateQuestions">{{ config.includeQuestions ? '确认课时并生成题目' : '确认课时，进入发布' }}</el-button></div>
         </div>
       </section>
 
@@ -304,8 +332,8 @@
             <template #title><strong>{{ group.chapterTitle }}</strong><el-tag size="small" class="question-count">{{ group.questions.length }} 题</el-tag><el-tag v-if="group.status === 'FAILED'" size="small" type="warning" class="question-count">未生成成功</el-tag><el-tag v-else-if="group.edited" size="small" type="info" class="question-count">已手工修改</el-tag></template>
             <el-alert v-if="group.status === 'FAILED'" class="item-alert" type="warning" :closable="false" show-icon :title="`本章题目未生成成功：${group.errorMessage || '请重试'}`" />
             <div class="group-actions">
-              <el-button size="small" :disabled="contextBusy || isGenerating" :data-testid="`rewrite-questions-${group.chapterKey}`" @click="rewriteQuestions(group)">{{ group.status === 'FAILED' || !group.questions.length ? '重试本章题目' : '重写本章题目' }}</el-button>
-              <el-button v-if="group.previousQuestions?.length" size="small" @click="restorePreviousQuestions(group)">恢复上一版本（{{ group.previousQuestions.length }} 题）</el-button>
+              <el-button size="small" :disabled="stageActionDisabled" :data-testid="`rewrite-questions-${group.chapterKey}`" @click="rewriteQuestions(group)">{{ group.status === 'FAILED' || !group.questions.length ? '重试本章题目' : '重写本章题目' }}</el-button>
+              <el-button v-if="group.previousQuestions?.length" size="small" :disabled="stageReadOnly" @click="restorePreviousQuestions(group)">恢复上一版本（{{ group.previousQuestions.length }} 题）</el-button>
             </div>
             <el-table :data="group.questions" stripe>
               <el-table-column prop="type" label="题型" width="130"><template #default="{ row }">{{ typeLabel(row.type) }}</template></el-table-column>
@@ -315,24 +343,24 @@
               <el-table-column label="操作" :width="narrow ? ROW_SHEET_COLUMN_WIDTH : 150" fixed="right">
                 <template #default="{ row, $index }">
                   <RowActions :label="row.content || `第 ${$index + 1} 题`">
-                    <el-button size="small" @click="editQuestion(group, row)">编辑</el-button>
-                    <el-button size="small" type="danger" @click="group.questions.splice($index, 1)">删除</el-button>
+                    <el-button size="small" :disabled="stageReadOnly" @click="editQuestion(group, row)">编辑</el-button>
+                    <el-button size="small" type="danger" :disabled="stageReadOnly" @click="group.questions.splice($index, 1)">删除</el-button>
                   </RowActions>
                 </template>
               </el-table-column>
             </el-table>
-            <el-button text type="primary" :icon="Plus" @click="addQuestion(group)">添加题目</el-button>
+            <el-button text type="primary" :icon="Plus" :disabled="stageReadOnly" @click="addQuestion(group)">添加题目</el-button>
           </el-collapse-item>
         </el-collapse>
-        <el-empty v-else description="尚未生成题目" />
+        <el-empty v-else :description="config.includeQuestions ? '尚未生成题目' : '当前草稿未选择生成章节题目'" />
         <div class="stage-actions between-actions">
           <el-button @click="goToStep(2)">返回课时</el-button>
-          <div><el-button v-if="missingQuestionGroups.length" type="warning" plain :loading="regenerating" :disabled="submitting" @click="fillMissingQuestions">补齐未完成的 {{ missingQuestionGroups.length }} 章题目</el-button><el-button :loading="regenerating" :disabled="submitting" @click="retryQuestions">重新生成未修改的章节题目</el-button><el-button type="primary" :loading="submitting" :disabled="regenerating" @click="approveQuestions">确认题目并进入发布</el-button></div>
+          <div v-if="config.includeQuestions"><el-button v-if="missingQuestionGroups.length" type="warning" plain :loading="regenerating" :disabled="stageActionDisabled" @click="fillMissingQuestions">补齐未完成的 {{ missingQuestionGroups.length }} 章题目</el-button><el-button :loading="regenerating" :disabled="stageActionDisabled" @click="retryQuestions">重新生成未修改的章节题目</el-button><el-button type="primary" :loading="submitting" :disabled="stageActionDisabled" @click="approveQuestions">确认题目并进入发布</el-button></div>
         </div>
       </section>
 
       <section v-else class="stage-panel publish-stage">
-        <div v-if="project?.projectStatus !== 'PUBLISHED'" class="publish-summary">
+        <div v-if="readyForApplication" class="publish-summary">
           <el-icon><Check /></el-icon>
           <h3>{{ courseId ? '应用前检查' : '发布前检查' }}</h3>
           <p v-if="courseId">生成结果将应用到当前课程。默认追加，也可以在预览中明确选择要替换的课时。</p>
@@ -348,11 +376,14 @@
             <el-button v-if="lessons.length" @click="goToStep(2)">查看课时正文</el-button>
             <el-button v-if="config.includeQuestions && questionGroups.length" @click="goToStep(3)">查看章节题目</el-button>
           </div>
-          <el-button type="primary" size="large" :loading="publishing" @click="courseId ? previewApplication() : publishCourse()">{{ courseId ? '预览并应用到课程' : '发布到课程管理' }}</el-button>
+          <el-button type="primary" size="large" :loading="publishing" :disabled="changingStep || contextBusy" @click="courseId ? previewApplication() : publishCourse()">{{ courseId ? '预览并应用到课程' : '发布到课程管理' }}</el-button>
         </div>
-        <el-result v-else :icon="applicationRolledBack ? 'info' : 'success'" :title="applicationResultTitle" :sub-title="creationMode ? (applicationRolledBack ? '可以新建备课草稿，或更换课程内容准备方式。' : '完成创建后，可在课程详情中查看并维护教学内容。') : `课程 ID：${project.publishedCourseId}`">
-          <template #extra><el-button v-if="!creationMode" type="primary" @click="openPublishedCourse">查看课程内容</el-button><el-button v-if="courseId && lastApplicationId" :loading="publishing" @click="rollbackApplication">回退本次应用</el-button><el-button v-if="!creationMode" :disabled="contextBusy" @click="startNewDraft">继续新备课</el-button></template>
+        <el-result v-else-if="project?.projectStatus === 'PUBLISHED'" :icon="applicationRolledBack ? 'info' : 'success'" :title="applicationResultTitle" :sub-title="creationMode ? (applicationRolledBack ? '可以新建备课草稿，或更换课程内容准备方式。' : '完成创建后，可在课程详情中查看并维护教学内容。') : `课程 ID：${project.publishedCourseId}`">
+          <template #extra><el-button v-if="!creationMode" type="primary" :disabled="contextBusy" @click="openPublishedCourse">查看课程内容</el-button><el-button v-if="courseId && lastApplicationId" :loading="publishing" @click="rollbackApplication">回退本次应用</el-button><el-button v-if="!creationMode" :disabled="contextBusy" @click="startNewDraft">继续新备课</el-button></template>
         </el-result>
+        <el-empty v-else description="草稿尚未准备完成">
+          <p class="field-hint">请先完成生成并检查所需内容。</p>
+        </el-empty>
       </section>
     </section>
 
@@ -391,11 +422,10 @@ import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } 
 import { useAutosave } from '@/composables/useAutosave'
 import { useRouter, useRoute } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
-import { Check, Delete, Lightning, Plus, Refresh, Upload } from '@element-plus/icons-vue'
+import { Check, Delete, Lightning, Plus, Reading, Refresh, Upload } from '@element-plus/icons-vue'
 import { MdEditor } from 'md-editor-v3'
 import 'md-editor-v3/lib/style.css'
 import ErrorNotice from '@/components/ui/ErrorNotice.vue'
-import PageHeader from '@/components/ui/PageHeader.vue'
 import RowActions from '@/components/ui/RowActions.vue'
 import { useGuardedLoad } from '@/composables/useGuardedLoad'
 import { ROW_SHEET_COLUMN_WIDTH, useNarrowScreen } from '@/composables/useNarrowScreen'
@@ -429,14 +459,19 @@ const route = useRoute()
 const narrow = useNarrowScreen()
 const { resolvedTheme } = useTheme()
 const configFormRef = ref()
-const activeStep = ref(0)
 const project = ref(null)
+const projectStep = computed(() => stepFromStage(project.value?.currentStage))
+const selectedStep = ref(null)
+const activeStep = computed(() => selectedStep.value ?? projectStep.value)
+const changingStep = ref(false)
 const STEP_STAGES = { 1: 'OUTLINE_REVIEW', 2: 'LESSON_REVIEW', 3: 'QUESTION_REVIEW' }
 // The step on screen decides which draft is saved, so a finished draft can still be revised before publishing.
 const viewedStage = computed(() => STEP_STAGES[activeStep.value] || null)
 const draftEditable = computed(() => !!project.value?.id && project.value.projectStatus === 'DRAFT'
-  && !['RUNNING', 'WAITING'].includes(project.value.generationStatus) && !!viewedStage.value
-  && stepFromStage(project.value.currentStage) >= activeStep.value)
+  && !isGenerating.value && !!viewedStage.value && projectStep.value >= activeStep.value
+  && (activeStep.value !== 3 || config.includeQuestions))
+const stageReadOnly = computed(() => !draftEditable.value || changingStep.value)
+const stageActionDisabled = computed(() => stageReadOnly.value || contextBusy.value)
 let applyingProject = false
 const waitingForSources = ref(false)
 let sourceWaitTimer = null, sourceWaitRun = 0
@@ -480,6 +515,13 @@ const defaultConfig = () => ({
   includeQuestions: true, generationMode: 'CONTINUOUS', targetCourseId: props.courseId || null, useCourseInfoOnly: false
 })
 const config = reactive(defaultConfig())
+const preparationSteps = computed(() => [
+  { title: '生成设置', description: '确定生成依据' },
+  { title: '章节骨架', description: '审核课程结构' },
+  { title: '课时 Markdown', description: '审核教学正文' },
+  { title: '章节题目', description: config.includeQuestions ? '审核题库内容' : '本次不生成' },
+  { title: props.courseId ? '应用草稿' : '发布草稿', description: '集中检查后写入' },
+])
 const configurationReady = ref(false)
 const configurationStorageKey = computed(() => props.courseId ? `eduloop:course-preparation-config:${props.courseId}` : '')
 const configSave = useAutosave({
@@ -511,6 +553,7 @@ const questionTypes = [
 ]
 
 const isGenerating = computed(() => ['RUNNING', 'WAITING'].includes(project.value?.generationStatus))
+const configLocked = computed(() => isGenerating.value || project.value?.projectStatus === 'PUBLISHED')
 const generatingLabel = computed(() => {
   if (project.value?.generationStatus === 'WAITING') return '等待课程资料处理，有可用内容后自动生成'
   const stage = project.value?.currentStage
@@ -522,6 +565,10 @@ const generatingLabel = computed(() => {
 })
 const missingLessons = computed(() => lessons.value.filter(lesson => lesson.status === 'FAILED' || !lesson.contentMd?.trim()))
 const missingQuestionGroups = computed(() => questionGroups.value.filter(group => group.status === 'FAILED' || !group.questions?.length))
+const readyForApplication = computed(() => project.value?.projectStatus === 'DRAFT'
+  && project.value.currentStage === 'READY_TO_PUBLISH' && !isGenerating.value
+  && outline.chapters.length && lessons.value.length && !missingLessons.value.length
+  && (!config.includeQuestions || (questionGroups.value.length && !missingQuestionGroups.value.length)))
 function lessonTabLabel(lesson) {
   if (lesson.status === 'FAILED' || !lesson.contentMd?.trim()) return `⚠ ${lesson.title}`
   return lesson.edited ? `${lesson.title}（已改）` : lesson.title
@@ -539,7 +586,15 @@ const visibleWriteError = computed(() => (
 function records(data) { return Array.isArray(data) ? data : data?.records || data?.items || data?.list || [] }
 function newKey(prefix) { return `${prefix}-${Date.now()}-${Math.random().toString(16).slice(2)}` }
 function stageLabel(stage) {
-  return ({ CONFIG: '课程配置', OUTLINE_REVIEW: '审核骨架', LESSON_REVIEW: '审核课时', QUESTION_REVIEW: '审核题目', READY_TO_PUBLISH: '待发布', PUBLISHED: '已发布' })[stage] || stage
+  if (stage?.startsWith('WAITING_SOURCES_')) return '等待资料处理'
+  return ({
+    CONFIG: '生成设置',
+    OUTLINE_REVIEW: '审核骨架',
+    LESSON_REVIEW: '审核课时',
+    QUESTION_REVIEW: '审核题目',
+    READY_TO_PUBLISH: props.courseId ? '待应用' : '待发布',
+    PUBLISHED: props.courseId ? '已应用' : '已发布',
+  })[stage] || '备课草稿'
 }
 function stepFromStage(stage) {
   return ({ CONFIG: 0, OUTLINE_REVIEW: 1, LESSON_REVIEW: 2, QUESTION_REVIEW: 3, READY_TO_PUBLISH: 4, PUBLISHED: 4 })[stage] ?? 0
@@ -614,7 +669,8 @@ function readProject(id) {
   return guardedProject(async (isCurrent) => {
     const res = requireSuccess(await getPreparation(id))
     if (isCurrent()) {
-      if (props.courseId && Number(res.data.config?.targetCourseId) !== props.courseId) throw new Error('该备课草稿属于其他课程')
+      const targetCourseId = res.data.config?.targetCourseId ?? res.data.targetCourseId
+      if (props.courseId && Number(targetCourseId) !== props.courseId) throw new Error('该备课草稿属于其他课程')
       applyProject(res.data)
     }
   })
@@ -653,7 +709,7 @@ function normalizeLessons(items) {
   // Pending lessons and older local drafts can have no generated text yet.
   return structuredClone(items || []).map(lesson => ({ ...lesson, contentMd: String(lesson.contentMd ?? '') }))
 }
-function applyProject(data) {
+function applyProject(data, { preserveStep = false } = {}) {
   applyingProject = true
   const sameProject = data.id === project.value?.id
   if (!sameProject) editingContext += 1
@@ -681,7 +737,7 @@ function applyProject(data) {
     activeLessonKey.value = lessons.value[0]?.lessonKey || ''
   }
   openQuestionGroups.value = questionGroups.value.map(group => group.chapterKey)
-  activeStep.value = stepFromStage(data.currentStage)
+  if (!sameProject || !preserveStep) selectedStep.value = null
   if (['RUNNING', 'WAITING'].includes(data.generationStatus)) {
     lastShownGenerationErrorKey = ''
     schedulePoll()
@@ -714,10 +770,26 @@ const draftSave = useAutosave({
     if (!draftEditable.value) return true
     const id = project.value.id, stage = viewedStage.value
     const res = await saveStageDraft(id, stage, stageContent(stage))
-    // Keep the form as typed; only the bookkeeping fields follow the server.
-    if (res?.code === '200' && project.value?.id === id) project.value = { ...project.value, version: res.data?.version, updatedAt: res.data?.updatedAt }
+    // Saving a changed outline can send the draft back to outline review.
+    if (res?.code === '200' && project.value?.id === id) {
+      project.value = {
+        ...project.value,
+        currentStage: res.data?.currentStage ?? project.value.currentStage,
+        version: res.data?.version,
+        updatedAt: res.data?.updatedAt,
+      }
+    }
     return res?.code === '200'
   }
+})
+const headerSaveStatus = computed(() => {
+  if (props.courseId && activeStep.value === 0 && configSave.label.value) {
+    return { label: configSave.label.value, state: configSave.state.value }
+  }
+  if (draftEditable.value && draftSave.label.value) {
+    return { label: draftSave.label.value, state: draftSave.state.value, testId: 'draft-save-status' }
+  }
+  return null
 })
 // A local copy that differs from the server draft is newer: put it back and send it.
 function restoreStageDraft() {
@@ -736,19 +808,18 @@ watch([outline, lessons, questionGroups], () => {
 }, { deep: true })
 // Pending edits belong to the stage they were typed in, so they are sent before the view changes.
 async function goToStep(step) {
-  if (!await draftSave.flush()) return
-  activeStep.value = step
-  nextTick(restoreStageDraft)
-}
-async function returnToApplicationReview() {
-  if (contextBusy.value || !await draftSave.flush()) return
-  const target = pinEditingContext()
-  submitting.value = true
+  if (step === activeStep.value || changingStep.value || contextBusy.value || projectLoading.value) return
+  const context = editingContext
+  changingStep.value = true
   try {
-    const result = requireSuccess(await markPreparationReady(target.id))
-    if (isSameContext(target)) applyProject(result.data)
-  } catch (problem) { reportWriteFailure('应用前检查未通过', problem) }
-  finally { submitting.value = false }
+    if (props.courseId && activeStep.value === 0 && !await configSave.flush()) return
+    if (!await draftSave.flush() || context !== editingContext) return
+    selectedStep.value = step
+    await nextTick()
+    restoreStageDraft()
+  } finally {
+    changingStep.value = false
+  }
 }
 const warnBeforeLeave = event => {
   if (['pending', 'saving', 'error', 'offline'].includes(draftSave.state.value)) { event.preventDefault(); event.returnValue = '' }
@@ -759,7 +830,7 @@ async function startNewDraft() {
   if (props.courseId && !await configSave.flush()) return
   configSave.clearLocal(); configSave.reset()
   lastApplicationId.value = null
-  stopPoll(); stopSourceWait(); resetProjectRead(); project.value = null; selectedDraftId.value = null; activeStep.value = 0
+  stopPoll(); stopSourceWait(); resetProjectRead(); project.value = null; selectedDraftId.value = null; selectedStep.value = null
   editingContext += 1
   writeError.value = null
   lastShownGenerationErrorKey = ''
@@ -783,7 +854,7 @@ function schedulePoll() {
         schedulePoll()
         return
       }
-      applyProject(res.data)
+      applyProject(res.data, { preserveStep: true })
       if (res.data.generationStatus === 'FAILED') {
         const message = res.data.errorMessage || '生成失败'
         const errorKey = `${res.data.id}:${res.data.updatedAt || ''}:${message}`
@@ -986,11 +1057,12 @@ function saveQuestionEdit() {
 }
 
 async function previewApplication() {
+  if (!readyForApplication.value || contextBusy.value) return
   const target = pinEditingContext()
   if (!target.id) return
   publishing.value = true
   try {
-    await draftSave.flush()
+    if (!await draftSave.flush()) return
     applicationPreview.value = requireSuccess(await previewPreparationApplication(target.id)).data
     courseInfo.value = requireSuccess(await getCourseById(props.courseId)).data
     Object.keys(replacementTargets).forEach(key => delete replacementTargets[key])
@@ -1035,7 +1107,7 @@ async function rollbackApplication() {
 }
 
 async function publishCourse() {
-  if (contextBusy.value) return
+  if (!readyForApplication.value || contextBusy.value) return
   const target = pinEditingContext()
   if (!target.id) return
   publishing.value = true
@@ -1059,7 +1131,7 @@ function openPublishedCourse() { router.push({ path: `/courses/${props.courseId 
 
 defineExpose({
   async flushDraft() {
-    if (contextBusy.value) return false
+    if (contextBusy.value || changingStep.value) return false
     const saved = await configSave.flush() && await draftSave.flush()
     await nextTick()
     return saved
@@ -1076,13 +1148,95 @@ onBeforeUnmount(() => {
 </script>
 
 <style scoped>
-.draft-select { width: min(280px, 100%); }
+.preparation-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: var(--space-4) var(--space-5);
+  padding: var(--space-5);
+  border: 1px solid var(--line-subtle);
+  border-radius: var(--radius-lg);
+  background: var(--surface-base);
+  box-shadow: var(--shadow-1);
+}
+.preparation-heading { display: flex; align-items: flex-start; gap: var(--space-3); flex: 1 1 320px; min-width: 0; }
+.preparation-heading-icon {
+  display: grid;
+  place-items: center;
+  flex: 0 0 44px;
+  height: 44px;
+  border-radius: var(--radius-md);
+  background: var(--surface-accent);
+  color: var(--accent);
+  font-size: 22px;
+}
+.preparation-heading-copy { min-width: 0; }
+.preparation-heading-meta { display: flex; align-items: center; flex-wrap: wrap; gap: var(--space-1) var(--space-3); margin-bottom: var(--space-1); }
+.preparation-eyebrow { color: var(--accent); font-size: var(--text-xs); font-weight: 650; }
+.preparation-heading h1 { margin: 0; color: var(--text-strong); font-size: var(--text-xl); line-height: 1.3; }
+.preparation-heading p { margin: var(--space-2) 0 0; color: var(--text-subtle); font-size: var(--text-sm); line-height: 1.55; }
+.preparation-header-controls { display: flex; align-items: center; flex-wrap: wrap; gap: var(--space-2); flex: 0 1 auto; min-width: 0; }
+.draft-select { width: clamp(190px, 18vw, 260px); max-width: 100%; }
+.preparation-header-actions { display: flex; align-items: center; flex-wrap: wrap; gap: var(--space-2); }
+.preparation-header-actions :deep(.el-button + .el-button) { margin-left: 0; }
 .item-alert { margin: var(--space-2) 0; }
 .previous-version { margin: var(--space-2) 0; font-size: var(--text-sm); }
 .previous-version pre { max-height: 240px; overflow: auto; white-space: pre-wrap; padding: var(--space-3); background: var(--surface-sunken); border-radius: var(--radius-md); }
 .group-actions { display: flex; flex-wrap: wrap; gap: var(--space-2); margin-bottom: var(--space-2); }
 .group-actions .el-button + .el-button { margin-left: 0; }
 .context-lock-note { margin: 0; color: var(--text-subtle); font-size: var(--text-sm); }
+.stage-steps {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.stage-steps li { position: relative; min-width: 0; }
+.stage-steps li:not(:last-child)::after {
+  content: '';
+  position: absolute;
+  top: 13px;
+  left: calc(50% + 13px);
+  width: calc(100% - 26px);
+  border-top: 1px solid var(--line-default);
+  pointer-events: none;
+}
+.stage-step {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  width: 100%;
+  gap: 4px;
+  padding: 0 var(--space-1) var(--space-1);
+  border: none;
+  background: none;
+  color: var(--text-body);
+  font: inherit;
+  text-align: center;
+  cursor: pointer;
+}
+.stage-step:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 2px; }
+.stage-step:disabled { cursor: wait; }
+.stage-number {
+  display: grid;
+  place-items: center;
+  width: 26px;
+  height: 26px;
+  border: 1px solid var(--line-strong);
+  border-radius: 50%;
+  font-size: var(--text-sm);
+}
+.stage-title { font-weight: 600; }
+.stage-description { color: var(--text-subtle); font-size: var(--text-xs); }
+.stage-steps .is-complete .stage-number { color: var(--positive); border-color: var(--positive); }
+.stage-step:hover:not(:disabled), .stage-step[aria-current="step"] { color: var(--accent); }
+.stage-step[aria-current="step"] .stage-number {
+  color: var(--accent);
+  border-color: var(--accent);
+  background: var(--surface-accent);
+}
 .stage-panel { margin-top: var(--space-6); min-height: 480px; }
 .stage-notice { margin-bottom: var(--space-4); }
 .section-title { display: flex; justify-content: space-between; align-items: flex-end; flex-wrap: wrap; gap: var(--space-4); margin-bottom: var(--space-5); }
@@ -1100,7 +1254,19 @@ onBeforeUnmount(() => {
 .source-wait { margin: 0 0 var(--space-2); color: var(--text-subtle); font-size: var(--text-sm); }
 .source-error { flex-basis: 100%; color: var(--critical); }
 .source-status-list > div { display: flex; justify-content: space-between; flex-wrap: wrap; gap: var(--space-2); margin-bottom: var(--space-2); overflow-wrap: anywhere; }
-.draft-save-status { margin: 0 0 var(--space-3); color: var(--text-subtle); font-size: var(--text-xs); }
+.draft-save-status {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  padding: 2px var(--space-2);
+  border-radius: var(--radius-pill);
+  background: var(--surface-sunken);
+  color: var(--text-subtle);
+  font-size: var(--text-xs);
+  font-variant-numeric: tabular-nums;
+  line-height: 1.4;
+}
+.draft-save-status.is-saved .el-icon { color: var(--positive); }
 .draft-save-status.is-error, .draft-save-status.is-offline { color: var(--caution); }
 .stage-actions { display: flex; justify-content: flex-end; flex-wrap: wrap; gap: var(--space-2); padding: var(--space-6) 0 var(--space-2); }
 .between-actions { justify-content: space-between; }
@@ -1141,8 +1307,8 @@ onBeforeUnmount(() => {
   .lesson-skeleton > :nth-child(n+4) { grid-column: auto; }
 }
 @media (max-width: 860px) {
-  .stage-steps :deep(.el-step__description) { display: none; }
-  .stage-steps :deep(.el-step__title) { font-size: var(--text-xs); line-height: 1.4; }
+  .stage-description { display: none; }
+  .stage-title { font-size: var(--text-xs); line-height: 1.4; }
 }
 @media (max-width: 720px) {
   .form-grid, .form-grid.two-columns { grid-template-columns: minmax(0, 1fr); }
@@ -1151,6 +1317,8 @@ onBeforeUnmount(() => {
   .lesson-skeleton-list { padding-left: 0; }
   .lesson-skeleton { grid-template-columns: minmax(0, 1fr); }
   .lesson-tabs :deep(.el-tabs__header) { width: 120px; }
-  .draft-select { width: 100%; }
+  .preparation-header { padding: var(--space-4); }
+  .preparation-header-controls { flex: 1 1 100%; }
+  .draft-select { flex: 1 1 100%; width: 100%; }
 }
 </style>

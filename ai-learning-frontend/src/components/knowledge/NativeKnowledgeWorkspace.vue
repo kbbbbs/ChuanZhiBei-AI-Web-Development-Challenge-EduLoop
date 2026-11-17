@@ -37,23 +37,34 @@
               <el-upload v-if="canWrite" :auto-upload="false" :show-file-list="false" multiple accept=".pdf,.txt,.md,.docx,.pptx" :on-change="chooseUpload">
                 <el-button type="primary">上传资料</el-button>
               </el-upload>
+              <el-button v-if="courseId && canWrite && embedded" @click="emit('generate', selected)">根据资料出题</el-button>
               <span>支持PDF、DOCX、PPTX、MD和UTF-8文本；单文件20 MB，PDF/PPTX最多200页</span><el-button :loading="documentLoading" @click="loadDocuments">刷新</el-button>
             </div>
             <div v-if="uploadQueue.length" class="upload-queue" aria-live="polite">
               <div v-for="item in uploadQueue" :key="item.key"><span>{{ item.file.name }} · {{ {queued:'等待上传',uploading:'上传中',done:'已上传',failed:'上传失败'}[item.status] }}</span><span v-if="item.error">{{ item.error }}</span><el-button v-if="item.status === 'failed'" size="small" @click="retryUpload(item)">重试</el-button></div>
             </div>
-            <div v-if="courseId && canWrite" class="access-toolbar">
-              <span>已选 {{ selectedDocuments.length }} 份资料</span>
-              <el-button :disabled="!selectedDocuments.length || accessSaving" @click="setDocumentAccess(false, false)">仅教师使用</el-button>
-              <el-button :disabled="!selectedDocuments.length || accessSaving" @click="setDocumentAccess(true, false)">开放给学生</el-button>
-              <el-button :disabled="!selectedDocuments.length || accessSaving" @click="setDocumentAccess(true, true)">开放并允许下载</el-button>
-              <el-button v-if="embedded" @click="$emit('generate', selected)">根据资料出题</el-button>
-            </div>
             <el-alert v-if="accessError" :title="accessError" type="error" :closable="false" />
             <ErrorNotice v-if="documentError" class="document-error" title="资料未加载" :message="documentError" retry-label="重新加载" :busy="documentLoading" @retry="loadDocuments" />
-            <el-table :data="documents" @selection-change="selectedDocuments = $event" v-loading="documentLoading" stripe empty-text="暂无资料">
-              <el-table-column v-if="courseId && canWrite" type="selection" width="45" />
-              <el-table-column v-if="courseId" label="学生访问" min-width="140"><template #default="{row}"><el-tag :type="accessOf(row)?.read_excerpt ? 'success' : 'info'">{{ accessOf(row)?.read_excerpt ? accessOf(row)?.download_allowed ? '可问答、查看和下载' : '可问答和查看' : '仅教师使用' }}</el-tag></template></el-table-column>
+            <el-table :data="documents" v-loading="documentLoading" stripe empty-text="暂无资料">
+              <el-table-column v-if="courseId" label="学生访问" min-width="160">
+                <template #default="{ row }">
+                  <el-select
+                    v-if="canWrite"
+                    :model-value="accessReady ? accessMode(row) : ''"
+                    :aria-label="`${row.title || row.file_name}的学生访问权限`"
+                    :placeholder="accessLoading ? '读取中' : '未读取'"
+                    :disabled="!accessReady || accessSaving"
+                    size="small"
+                    @change="setDocumentAccess(row, $event)"
+                  >
+                    <el-option v-for="option in accessOptions" :key="option.value" :label="option.label" :value="option.value" />
+                  </el-select>
+                  <el-tag v-else-if="!accessReady" type="info">{{ accessLoading ? '读取中' : '未读取' }}</el-tag>
+                  <el-tag v-else :type="accessMode(row) === 'teacher' ? 'info' : 'success'">
+                    {{ accessMode(row) === 'teacher' ? '仅教师使用' : accessMode(row) === 'download' ? '可问答、查看和下载' : '可问答和查看' }}
+                  </el-tag>
+                </template>
+              </el-table-column>
               <el-table-column label="资料" min-width="180"><template #default="{row}"><strong>{{ row.title || row.file_name }}</strong><div class="muted">{{ row.file_name }}</div><div v-if="row.errorMessage || row.error_message" class="error-text">{{ row.errorMessage || row.error_message }}</div><div v-if="row.parse_warning" class="parse-warning">{{ row.parse_warning }}</div></template></el-table-column>
               <el-table-column label="处理状态" min-width="250"><template #default="{row}"><DocumentProcessingStatus :document="row" :job="documentJobs[row.id]" :can-write="canWrite" :busy="!!processingBusy[row.id]" :error="jobErrors[row.id] || ''" @cancel="cancelDocumentProcessing(row)" @retry="retryParsing(row,$event)" @reindex="rebuildIndex(row)" @apply-edits="applyEdits(row)" /></template></el-table-column>
               <el-table-column label="出处片段" width="100"><template #default="{row}">{{ row.chunk_count ?? '—' }}</template></el-table-column>
@@ -128,7 +139,13 @@ const user = useUserStore()
 const libraries = ref([]), selected = ref(null), scope = ref('all'), keyword = ref('')
 const kbLoading = ref(false), kbError = ref(''), documents = ref([]), documentLoading = ref(false), documentError = ref(''), uploading = ref(false)
 const documentPage = ref(1)
-const selectedDocuments = ref([]), documentAccess = ref([]), accessError = ref(''), accessSaving = ref(false)
+const documentAccess = ref([]), accessError = ref(''), accessReady = ref(false)
+const accessLoading = ref(false), accessSaving = ref(false)
+const accessOptions = [
+  { value: 'teacher', label: '仅教师使用', readExcerpt: false, downloadAllowed: false },
+  { value: 'view', label: '开放给学生', readExcerpt: true, downloadAllowed: false },
+  { value: 'download', label: '开放并允许下载', readExcerpt: true, downloadAllowed: true },
+]
 const uploadQueue = ref([])
 let uploadSequence = 0
 const activeTab = ref(props.workspaceTab || 'documents'), editVisible = ref(false), editing = ref(false), saving = ref(false)
@@ -146,16 +163,21 @@ const searchWarningText = computed(() => retrievalWarning(searchDegradedReason.v
 const snapshotTitle = snapshot => hits.value.find(hit => hit.documentId === snapshot.documentId)?.title || '资料'
 const canWrite = computed(() => props.manage && selected.value && !selected.value.read_only && (String(selected.value.owner_id) === String(user.userId) || user.roleCode === 'admin'))
 const filteredLibraries = computed(() => libraries.value.filter(kb => `${kb.name} ${kb.description || ''}`.toLowerCase().includes(keyword.value.trim().toLowerCase())))
-let documentVersion = 0, libraryVersion = 0, previewVersion = 0, pollTimer = null, searchController = null
+let documentVersion = 0, libraryVersion = 0, previewVersion = 0, accessVersion = 0, pollTimer = null, searchController = null
 const failure = (e, fallback) => e?.response?.data?.msg || e?.message || fallback
 function cancelSearch() {
   if (!searchController) return
   searchController.abort()
   searched.value = false; searchCancelled.value = true; searchGraphPaths.value = []
 }
-onBeforeUnmount(() => { clearTimeout(pollTimer); cancelSearch(); documentVersion++; libraryVersion++; previewVersion++ })
+onBeforeUnmount(() => { clearTimeout(pollTimer); cancelSearch(); documentVersion++; libraryVersion++; previewVersion++; accessVersion++ })
 onMounted(loadLibraries)
-watch(() => props.courseId, loadLibraries)
+watch(() => props.courseId, () => {
+  clearTimeout(pollTimer)
+  documentVersion++
+  resetDocumentAccess()
+  loadLibraries()
+})
 watch(() => props.workspaceTab, value => { if (value) activeTab.value = value })
 async function loadLibraries(preferredId) {
   if (props.workspaceTab === 'chat') return
@@ -174,6 +196,7 @@ async function loadLibraries(preferredId) {
 }
 async function chooseLibrary(kb) {
   clearTimeout(pollTimer); cancelSearch(); documentVersion++; previewVersion++; previewVisible.value = false; pageReviewVisible.value = false; reviewFile.value = null; documentJobs.value = {}; jobErrors.value = {}; processingBusy.value = {}
+  resetDocumentAccess()
   selected.value = kb; documents.value = []; hits.value = []; searchGraphPaths.value = []; searched.value = false; searchCancelled.value = false; searchMode.value = ''; searchError.value = ''; searchWarning.value = ''; searchActualMode.value = ''; searchDegradedReason.value = null; searchIndexVersions.value = []
   documentPage.value = 1
   emit('select', kb)
@@ -200,6 +223,7 @@ async function loadDocuments() {
     jobErrors.value = Object.fromEntries(states.map(([id,,problem])=>[id,problem]))
     documents.value = list
     if (props.courseId) await loadDocumentAccess()
+    if (version !== documentVersion) return
     if (reviewFile.value) reviewFile.value = list.find(doc=>documentIdOf(doc)===documentIdOf(reviewFile.value)) || reviewFile.value
     if (list.some(doc => isProcessingActive(doc,documentJobs.value[documentIdOf(doc)]))) pollTimer = setTimeout(loadDocuments,3000)
   } catch (problem) {
@@ -252,22 +276,64 @@ async function processUploads() {
     if (uploadQueue.value.some(item => item.status === 'queued')) processUploads()
   }
 }
-async function loadDocumentAccess() {
+function resetDocumentAccess() {
+  accessVersion++
+  documentAccess.value = []
+  accessReady.value = false
+  accessLoading.value = false
+  accessSaving.value = false
   accessError.value = ''
-  try { documentAccess.value = rag.ragList(await rag.getCourseDocumentAccess(props.courseId)) }
-  catch (problem) { accessError.value = failure(problem, '学生访问设置未读取，请重试') }
 }
-function accessOf(doc) {
-  return documentAccess.value.find(access => (access.document_id || access.documentId) === doc.id && Number(access.document_version ?? access.version ?? access.documentVersion) === Number(doc.document_version || doc.documentVersion || 1))
-}
-async function setDocumentAccess(readExcerpt, downloadAllowed) {
-  accessSaving.value = true; accessError.value = ''
+
+async function loadDocumentAccess() {
+  if (accessSaving.value) return
+  const version = ++accessVersion
+  accessLoading.value = true
+  accessError.value = ''
   try {
-    await rag.updateCourseDocumentAccess(props.courseId, { documentIds: selectedDocuments.value.map(doc => doc.id), readExcerpt, downloadAllowed })
-    await loadDocumentAccess()
+    const access = rag.ragList(await rag.getCourseDocumentAccess(props.courseId))
+    if (version !== accessVersion) return
+    documentAccess.value = access
+    accessReady.value = true
+  } catch (problem) {
+    if (version !== accessVersion) return
+    accessReady.value = false
+    accessError.value = failure(problem, '学生访问设置未读取，请刷新重试')
+  } finally {
+    if (version === accessVersion) accessLoading.value = false
+  }
+}
+
+function accessMode(doc) {
+  const version = Number(doc.document_version || doc.documentVersion || 1)
+  const access = documentAccess.value.find(entry =>
+    (entry.document_id || entry.documentId) === doc.id &&
+    Number(entry.document_version ?? entry.version ?? entry.documentVersion) === version
+  )
+  if (!access?.read_excerpt) return 'teacher'
+  return access.download_allowed ? 'download' : 'view'
+}
+
+async function setDocumentAccess(doc, value) {
+  if (!props.courseId || !canWrite.value || !accessReady.value || accessSaving.value) return
+  const option = accessOptions.find(item => item.value === value)
+  if (!doc.id || !option || value === accessMode(doc)) return
+  const version = ++accessVersion
+  accessLoading.value = false
+  accessSaving.value = true
+  accessError.value = ''
+  try {
+    const access = rag.ragList(await rag.updateCourseDocumentAccess(props.courseId, {
+      documentIds: [doc.id], readExcerpt: option.readExcerpt, downloadAllowed: option.downloadAllowed,
+    }))
+    if (version !== accessVersion) return
+    documentAccess.value = access
     ElMessage.success('学生访问范围已更新')
-  } catch (problem) { accessError.value = failure(problem, '学生访问范围保存失败') }
-  finally { accessSaving.value = false }
+  } catch (problem) {
+    if (version === accessVersion) accessError.value = failure(problem, '学生访问范围保存失败')
+  } finally {
+    if (version === accessVersion) accessSaving.value = false
+  }
 }
 
 function openPageReview(doc) { reviewFile.value = doc; pageReviewVisible.value = true }
@@ -338,7 +404,7 @@ defineExpose({openCreate,loadLibraries})
 </script>
 
 <style scoped>
-.course-workspace { display: block !important; }.embedded .workspace-main { padding: 0; border: 0; box-shadow: none; }.fixed-tab :deep(.el-tabs__header) { display: none; }.upload-queue,.access-toolbar { margin: 12px 0; }.upload-queue>div,.access-toolbar { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }.upload-queue>div { padding: 6px 0; }
+.course-workspace { display: block !important; }.embedded .workspace-main { padding: 0; border: 0; box-shadow: none; }.fixed-tab :deep(.el-tabs__header) { display: none; }.upload-queue { margin: 12px 0; }.upload-queue>div { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; padding: 6px 0; }
 
 .source-page-navigation { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
 .native-kb-workspace { display:grid; grid-template-columns:272px minmax(0,1fr); gap:var(--space-5); align-items:start; }

@@ -27,7 +27,23 @@ test('outline edits save as a draft without approving the stage, and a failed sa
     if (path.endsWith('/generate-lessons')) { generated++; return route.fulfill(ok(draft())) }
     return route.fulfill(ok([]))
   })
-  await page.goto('/resource-gen')
+  // The public resource-gen route now opens the course picker; mount the editor it used to display.
+  const source = await (await page.request.get('/src/views/teacher/IntelligentResourceGen.vue')).text()
+  const store = await (await page.request.get('/src/store/user.js')).text()
+  const dependency = name => (source + store).match(new RegExp('/node_modules/[^"\\s]*' + name + '\\.js\\?v=[a-z0-9]+'))?.[0]
+  await page.route('**/__preparation-draft-autosave', route => route.fulfill({ contentType: 'text/html', body: `<html><body><div id="app"></div><script type="module">
+import {createApp} from '${dependency('vue')}'
+import {createPinia} from '${dependency('pinia')}'
+import ElementPlus from '${dependency('element-plus')}'
+import {createRouter,createMemoryHistory} from '${dependency('vue-router')}'
+import Component from '/src/views/teacher/IntelligentResourceGen.vue'
+const app = createApp(Component)
+app.use(createPinia())
+app.use(ElementPlus)
+app.use(createRouter({history:createMemoryHistory(),routes:[]}))
+app.mount('#app')
+</script></body></html>` }))
+  await page.goto('/__preparation-draft-autosave')
   await page.getByRole('combobox', { name: '继续最近的备课草稿' }).click()
   await page.getByRole('option', { name: /人工智能导论/ }).click()
   const title = page.getByPlaceholder('章节名称')

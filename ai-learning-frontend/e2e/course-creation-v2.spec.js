@@ -37,6 +37,7 @@ async function setup(page, { stage = 'CONTENT', mode = null, prepared = false, r
       return ok(course)
     }
     if (path === '/courses/41' || path === '/courses/41/setup') return ok(course)
+    if (path === '/courses/41/chapters') return ok(applied && !rolledBack ? [{ id: 12, title: '人工智能绪论' }] : [])
     if (path === '/categories') return ok([{ id: 1, name: '人工智能' }])
     if (path === '/api/rag/courses/41/knowledge-base') return ok({ id: 'kb', course_id: 41, owner_id: 7 })
     if (path.endsWith('/documents')) return ok([{ id: 'file', file_name: '课件.pdf', page_count: 2, parse_status: 'success' }])
@@ -97,11 +98,11 @@ test('previously imported course contents retain explicit completion', async ({ 
   await expect(page).toHaveURL(/courses$/)
 })
 
-test('completed course has five tabs and basic edit returns to its list without publishing', async ({ page }) => {
+test('completed course has three workspace tabs and basic edit returns to its list without publishing', async ({ page }) => {
   const calls = await setup(page, { stage: 'COMPLETED' })
   await page.goto('/courses/41')
-  await expect(page.getByRole('tab')).toHaveCount(5)
-  await expect(page.getByRole('tab', { name: '智能备课', exact: true })).toHaveCount(0)
+  await expect(page.getByRole('tab')).toHaveCount(3)
+  await expect(page.getByRole('tab', { name: 'AI 备课', exact: true })).toBeVisible()
   await expect(page.getByRole('tab', { name: '课程设置', exact: true })).toHaveCount(0)
   await page.goto('/courses/create?id=41&returnTo=%2Fcourses%3Fpage%3D2')
   await expect(page.getByRole('radio', { name: '发布', exact: true })).toHaveCount(0)
@@ -114,6 +115,23 @@ test('completed course has five tabs and basic edit returns to its list without 
   expect(update.body).not.toHaveProperty('publishNotice')
 })
 
+test('completed course preparation applies to the same course and refreshes its chapters', async ({ page }) => {
+  const calls = await setup(page, { stage: 'COMPLETED', mode: 'MANUAL' })
+  await page.goto('/courses/41')
+  await page.getByRole('tab', { name: 'AI 备课', exact: true }).click()
+  await expect(page.getByRole('heading', { name: '准备课程内容' })).toBeVisible()
+  await page.getByRole('button', { name: '生成设置', exact: true }).click()
+  await expect(page.getByRole('heading', { name: '题目生成设置' })).toBeVisible()
+  await expect(page.getByTestId('generation-options')).toHaveCount(0)
+  await page.getByRole('button', { name: '应用草稿', exact: true }).click()
+  await page.getByRole('button', { name: '预览并应用到课程', exact: true }).click()
+  await page.getByRole('dialog').getByRole('button', { name: '确认应用到当前课程', exact: true }).click()
+  await page.getByRole('button', { name: '查看课程内容', exact: true }).click()
+  await expect(page.getByText('人工智能绪论', { exact: true })).toBeVisible()
+  expect(calls.filter(call => call.path.endsWith('/apply'))).toHaveLength(1)
+  expect(calls.some(call => call.path.endsWith('/complete') || (call.path.endsWith('/setup') && call.method === 'PUT'))).toBe(false)
+})
+
 test('returning to basic information reloads the new workflow version before continuing', async ({ page }) => {
   const calls = await setup(page, { stage: 'MATERIALS' })
   await page.goto('/courses/41')
@@ -124,6 +142,33 @@ test('returning to basic information reloads the new workflow version before con
   await expect(page.getByRole('button', { name: '下一步，准备课程内容', exact: true })).toBeVisible()
   const versions = calls.filter(call => call.path.endsWith('/setup') && call.method === 'PUT').map(call => call.body.workflowVersion)
   expect(versions).toEqual([1, 3])
+})
+
+test('creation step numbers and labels navigate and retain basic information edits', async ({ page }) => {
+  const calls = await setup(page, { mode: 'AI' })
+  await page.goto('/courses/41?setup=content')
+  const steps = page.getByTestId('course-creation-steps')
+  await steps.getByText('1', { exact: true }).click()
+  await expect(page).toHaveURL(/setup=basic$/)
+  await page.getByPlaceholder('请输入课程名称').fill('新课程名称')
+  await steps.getByText('课程资料', { exact: true }).click()
+  await expect(page).toHaveURL(/setup=materials$/)
+  await expect(page.getByRole('button', { name: '下一步，准备课程内容', exact: true })).toBeVisible()
+  expect(calls.find(call => call.path === '/courses/41' && call.method === 'PUT')?.body.title).toBe('新课程名称')
+  await steps.getByText('3', { exact: true }).click()
+  await expect(page).toHaveURL(/setup=content$/)
+  await expect(page.getByText('准备课程内容', { exact: true })).toBeVisible()
+})
+
+test('skipping preparation opens the manual chapter editor without publishing', async ({ page }) => {
+  const calls = await setup(page, { mode: 'AI' })
+  await page.goto('/courses/41?setup=content')
+  await page.getByRole('button', { name: '跳过备课', exact: true }).click()
+  await expect(page).toHaveURL(/\/courses\/41\?tab=content$/)
+  await expect(page.getByRole('button', { name: '新增章节', exact: true })).toBeEnabled()
+  expect(calls.some(call => call.path.endsWith('/setup') && call.body?.contentMode === 'MANUAL')).toBe(true)
+  expect(calls.filter(call => call.path.endsWith('/complete'))).toHaveLength(1)
+  expect(calls.some(call => /\/(?:publish|apply|generate-all)$/.test(call.path))).toBe(false)
 })
 
 test('a failed completion preserves the course creation page and can be retried', async ({ page }) => {

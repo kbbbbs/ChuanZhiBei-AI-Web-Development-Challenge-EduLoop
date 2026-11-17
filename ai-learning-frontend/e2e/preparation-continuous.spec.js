@@ -9,7 +9,7 @@ const draft = (overrides = {}, config = {}) => ({ id: 1, title: '人工智能导
   config: { title: '人工智能导论', categoryId: 1, audience: '本科生', includeQuestions: true, generationMode: 'CONTINUOUS', ...config },
   outline: null, lessons: [], questions: [], sourceFiles: [], sourcesReady: true, currentStage: 'CONFIG', ...overrides })
 
-async function open(page, current) {
+async function open(page, current, props = {}) {
   await page.addInitScript(() => {
     localStorage.setItem('token', 'synthetic-acceptance')
     localStorage.setItem('userId', '2')
@@ -21,6 +21,8 @@ async function open(page, current) {
     const url = new URL(request.url()), path = url.pathname.replace(/^\/backend/, '')
     calls.push({ path, method: request.method(), query: Object.fromEntries(url.searchParams), body: request.postData() ? request.postDataJSON() : null })
     if (path === '/categories') return route.fulfill(ok([{ id: 1, name: '人工智能' }]))
+    if (path === '/courses/12') return route.fulfill(ok({ id: 12, title: '人工智能导论', categoryId: 1 }))
+    if (path === '/api/rag/courses/12/knowledge-base') return route.fulfill(ok({ id: 'course-library' }))
     if (path === '/api/preparations' && request.method() === 'GET') return route.fulfill(ok([{ id: 1, title: '人工智能导论', currentStage: current().currentStage }]))
     if (path === '/api/preparations/1') return route.fulfill(ok(current()))
     if (path.startsWith('/api/preparations/1/')) return route.fulfill(ok({ ...current(), generationStatus: 'SUCCEEDED' }))
@@ -36,7 +38,7 @@ import {createPinia} from '${dep('pinia')}'
 import ElementPlus from '${dep('element-plus')}'
 import {createRouter,createMemoryHistory} from '${dep('vue-router')}'
 import Component from '/src/views/teacher/IntelligentResourceGen.vue'
-const app=createApp(Component)
+const app=createApp(Component, ${JSON.stringify(props)})
 app.use(createPinia());app.use(ElementPlus);app.use(createRouter({history:createMemoryHistory(),routes:[]}));app.mount('#app')
 </script></body></html>` }))
   await page.goto('/__preparation-continuous')
@@ -44,6 +46,54 @@ app.use(createPinia());app.use(ElementPlus);app.use(createRouter({history:create
   await page.getByRole('option', { name: /人工智能导论/ }).click()
   return calls
 }
+
+test('course creation keeps question settings and the complete draft defaults without the delivery card', async ({ page }) => {
+  const calls = await open(page, () => draft({ config: { targetCourseId: 12, audience: '本科生' } }), { courseId: 12, creationMode: true })
+  await expect(page.getByTestId('generation-options')).toHaveCount(0)
+  await expect(page.getByRole('heading', { name: '题目生成设置' })).toBeVisible()
+  await page.getByRole('button', { name: '保存并生成完整草稿' }).click()
+  await expect.poll(() => calls.filter(call => call.path.endsWith('/generate-all')).length).toBe(1)
+  expect(calls.find(call => call.path.endsWith('/config'))?.body).toMatchObject({ includeQuestions: true, generationMode: 'CONTINUOUS' })
+})
+
+test('each preparation step opens independently without generating or applying incomplete content', async ({ page }) => {
+  const calls = await open(page, () => draft({ config: { targetCourseId: 12, audience: '本科生' } }), { courseId: 12, creationMode: true })
+  const steps = page.getByRole('navigation', { name: '备课步骤' })
+  const outlineStep = steps.getByRole('button', { name: '章节骨架', exact: true })
+  await outlineStep.getByText('2', { exact: true }).click()
+  await expect(outlineStep).toHaveAttribute('aria-current', 'step')
+  await expect(page.getByText('尚未生成章节骨架')).toBeVisible()
+  await expect(page.getByRole('button', { name: '确认骨架并生成课时' })).toBeDisabled()
+  await steps.getByText('课时 Markdown', { exact: true }).click()
+  await expect(page.getByText('尚未生成课时内容')).toBeVisible()
+  await steps.getByRole('button', { name: '章节题目', exact: true }).press('Enter')
+  await expect(page.getByText('尚未生成题目')).toBeVisible()
+  await steps.getByRole('button', { name: '应用草稿', exact: true }).click()
+  await expect(page.getByText('草稿尚未准备完成')).toBeVisible()
+  await expect(page.getByRole('button', { name: '预览并应用到课程' })).toHaveCount(0)
+  await steps.getByRole('button', { name: '生成设置', exact: true }).click()
+  await expect(page.getByRole('heading', { name: '设置生成内容' })).toBeVisible()
+  expect(calls.filter(call => call.method !== 'GET')).toEqual([])
+})
+
+test('generation progress leaves the manually opened preparation panel in view', async ({ page }) => {
+  let current = draft({ currentStage: 'OUTLINE_REVIEW', generationStatus: 'RUNNING', outline })
+  const calls = await open(page, () => current)
+  const steps = page.getByRole('navigation', { name: '备课步骤' })
+  const questionsStep = steps.getByRole('button', { name: '章节题目', exact: true })
+  await questionsStep.click()
+  await expect(page.getByText('尚未生成题目')).toBeVisible()
+  const reads = calls.filter(call => call.path === '/api/preparations/1').length
+  const lessons = outline.chapters[0].lessons.map(lesson => ({ ...lesson, contentMd: '# 草稿正文', status: 'GENERATED' }))
+  current = { ...current, currentStage: 'LESSON_REVIEW', generationStatus: 'SUCCEEDED', lessons }
+  await expect.poll(() => calls.filter(call => call.path === '/api/preparations/1').length).toBeGreaterThan(reads)
+  await expect(page.getByText('可以离开页面，生成进度会保存在草稿中。')).toHaveCount(0)
+  await expect(questionsStep).toHaveAttribute('aria-current', 'step')
+  await expect(page.getByText('尚未生成题目')).toBeVisible()
+  await steps.getByRole('button', { name: '课时 Markdown', exact: true }).click()
+  await expect(page.locator('.markdown-editor .cm-content')).toHaveText('# 草稿正文')
+  expect(calls.filter(call => call.method !== 'GET')).toEqual([])
+})
 
 test('the default flow generates the whole draft in one run and can leave out questions', async ({ page }) => {
   const calls = await open(page, () => draft())

@@ -289,6 +289,7 @@ test("course management reaches the graph through course details", async ({
     .filter({ hasText: course.title })
     .getByRole("button", { name: "课程详情", exact: true })
     .click();
+  await page.getByRole("tab", { name: "课程资料", exact: true }).click();
   await page.getByRole("tab", { name: "知识图谱", exact: true }).click();
   await expect(page).toHaveURL(/courses\/41/);
   await expect(
@@ -539,6 +540,7 @@ test("late generation response after changing course does not restart the previo
     .filter({ hasText: "机器学习" })
     .getByRole("button", { name: "课程详情", exact: true })
     .click();
+  await page.getByRole("tab", { name: "课程资料", exact: true }).click();
   await page.getByRole("tab", { name: "知识图谱", exact: true }).click();
   await expectCanvasNode(page, "概率分布");
   const previousReads = calls.filter(

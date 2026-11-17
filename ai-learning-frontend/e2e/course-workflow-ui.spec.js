@@ -62,13 +62,21 @@ test('create saves a draft and resumes its materials step after refresh', async 
   expect(calls.filter(call => call.path === '/courses' && call.method === 'POST')).toHaveLength(1)
 })
 
-test('course owner sees graph alongside the existing workspace tabs and private material controls', async ({ page }) => {
+test('course owner accesses chat, search and graph under course materials, including old links', async ({ page }) => {
   await fixture(page)
-  await page.goto('/courses/41')
-  for (const name of ['课程内容', '课程资料', '智能问答', '检索与验证', '知识图谱']) {
-    await expect(page.getByRole('tab', { name, exact: true })).toBeVisible()
-  }
-  await expect(page.getByRole('tab')).toHaveCount(5)
+  await page.goto('/courses/41?tab=chat')
+  const workspace = page.getByTestId('course-workspace-tabs')
+  const materials = page.getByTestId('course-material-tabs')
+  await expect(workspace.getByRole('tab')).toHaveText(['课程内容', '课程资料', 'AI 备课'])
+  await expect(workspace.getByRole('tab', { name: '课程资料' })).toHaveAttribute('aria-selected', 'true')
+  await expect(materials.getByRole('tab')).toHaveText(['资料与出处', '智能问答', '检索与验证', '知识图谱'])
+  await expect(materials.getByRole('tab', { name: '智能问答' })).toHaveAttribute('aria-selected', 'true')
+  await materials.getByRole('tab', { name: '检索与验证' }).click()
+  await expect(page).toHaveURL(/tab=materials&material=search$/)
+  await page.reload()
+  await expect(materials.getByRole('tab', { name: '检索与验证' })).toHaveAttribute('aria-selected', 'true')
+  await materials.getByRole('tab', { name: '知识图谱' }).click()
+  await expect(materials.getByRole('tab', { name: '知识图谱' })).toHaveAttribute('aria-selected', 'true')
   await expect(page.getByRole('button', { name: '课程设置与发布' })).toHaveCount(0)
 })
 
@@ -107,7 +115,7 @@ test('student course detail does not expose teacher tabs', async ({ page }) => {
   await fixture(page, { role: 'student' })
   await page.goto('/courses/41?tab=preparation')
   await expect(page.getByRole('heading', { name: '章节与课时' })).toBeVisible()
-  await expect(page.getByRole('tab', { name: '智能备课', exact: true })).toHaveCount(0)
+  await expect(page.getByRole('tab', { name: 'AI 备课', exact: true })).toHaveCount(0)
   await expect(page.getByRole('button', { name: '课程设置与发布' })).toHaveCount(0)
 })
 
@@ -132,7 +140,7 @@ test('administrator course detail entry returns to course administration', async
   await page.goto('/courses/41?tab=materials')
   await expect(page).toHaveURL(/\/courses$/)
   await expect(page.getByRole('tab', { name: '课程资料', exact: true })).toHaveCount(0)
-  await expect(page.getByRole('tab', { name: '智能备课', exact: true })).toHaveCount(0)
+  await expect(page.getByRole('tab', { name: 'AI 备课', exact: true })).toHaveCount(0)
   await expect(page.getByRole('heading', { name: '章节与课时' })).toHaveCount(0)
 })
 
@@ -148,14 +156,18 @@ test('legacy assignment previews original versions and can be rolled back', asyn
   expect(calls.some(call => call.path.endsWith('/rollback') && call.method === 'POST')).toBe(true)
 })
 
-test('legacy preparation links open the requested course draft from nested config', async ({ page }) => {
-  await fixture(page, { setupStage: 'CONTENT' })
-  await page.route('**/backend/api/preparations/11', route => route.fulfill({ json: { code: '200', data: {
-    id: 11, title: '指定草稿', teacherId: 7, projectStatus: 'DRAFT', currentStage: 'CONFIG', generationStatus: 'IDLE',
-    config: { title: '课程流程测试', targetCourseId: 41, categoryId: 1, audience: '指定草稿对象', difficulty: 'beginner', questionConfig: { countPerChapter: 5, types: [] } },
-    sourceFiles: [], knowledgeBaseIds: [], lessons: [], questions: [],
-  } } }))
-  await page.goto('/resource-gen?projectId=11')
-  await expect(page).toHaveURL(/courses\/41\?setup=content/)
-  await expect(page.getByPlaceholder('例如：计算机专业大二本科生')).toHaveValue('指定草稿对象')
-})
+for (const [setupStage, query] of [['CONTENT', 'setup=content'], ['COMPLETED', 'tab=preparation&projectId=11']]) {
+  test(`legacy preparation links open the requested draft for a ${setupStage} course`, async ({ page }) => {
+    await fixture(page, { setupStage })
+    const courseBinding = setupStage === 'CONTENT' ? { config: { targetCourseId: 41 } } : { targetCourseId: 41 }
+    await page.route('**/backend/api/preparations/11', route => route.fulfill({ json: { code: '200', data: {
+      id: 11, title: '指定草稿', teacherId: 7, projectStatus: 'DRAFT', currentStage: 'CONFIG', generationStatus: 'IDLE',
+      ...courseBinding,
+      config: { ...courseBinding.config, title: '课程流程测试', categoryId: 1, audience: '指定草稿对象', difficulty: 'beginner', questionConfig: { countPerChapter: 5, types: [] } },
+      sourceFiles: [], knowledgeBaseIds: [], lessons: [], questions: [],
+    } } }))
+    await page.goto('/resource-gen?projectId=11')
+    await expect(page).toHaveURL(`/courses/41?${query}`)
+    await expect(page.getByPlaceholder('例如：计算机专业大二本科生')).toHaveValue('指定草稿对象')
+  })
+}

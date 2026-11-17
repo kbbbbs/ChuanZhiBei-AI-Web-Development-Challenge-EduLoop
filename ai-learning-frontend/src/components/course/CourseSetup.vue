@@ -1,19 +1,31 @@
 <template>
   <section class="course-setup" v-loading="loading">
     <el-steps :active="stepIndex" align-center data-testid="course-creation-steps">
-      <el-step title="基本信息" /><el-step title="课程资料" /><el-step title="课程内容" />
+      <el-step
+        v-for="step in steps"
+        :key="step.stage"
+        :title="step.title"
+        :aria-label="step.title"
+        :aria-current="workflow?.setupStage === step.stage ? 'step' : undefined"
+        :aria-disabled="!workflow || busy"
+        role="button"
+        tabindex="0"
+        @click="setStep(step.stage)"
+        @keydown.enter.prevent="setStep(step.stage)"
+        @keydown.space.prevent="setStep(step.stage)"
+      />
     </el-steps>
     <el-alert v-if="error" :title="error" type="error" :closable="false" show-icon>
       <el-button link @click="load">重新加载进度</el-button>
     </el-alert>
     <template v-if="workflow">
-      <CourseForm v-if="workflow.setupStage === 'BASIC'" :course-id="courseId" creation-step @saved="basicSaved" />
+      <CourseForm v-if="workflow.setupStage === 'BASIC'" ref="basicFormRef" :course-id="courseId" creation-step @saved="basicSaved" />
       <template v-else-if="workflow.setupStage === 'MATERIALS'">
         <TeacherKnowledgeBase :key="courseId" :course-id="courseId" workspace-tab="documents" embedded />
         <div class="setup-actions">
-          <el-button :disabled="saving" @click="setStep('BASIC')">返回基本信息</el-button>
-          <el-button :disabled="saving" @click="exitDraft">保存草稿并退出</el-button>
-          <el-button type="primary" :loading="saving" @click="setStep('CONTENT')">下一步，准备课程内容</el-button>
+          <el-button :disabled="busy" @click="setStep('BASIC')">返回基本信息</el-button>
+          <el-button :disabled="busy" @click="exitDraft">保存草稿并退出</el-button>
+          <el-button type="primary" :loading="saving" :disabled="busy" @click="setStep('CONTENT')">下一步，准备课程内容</el-button>
         </div>
       </template>
       <template v-else>
@@ -26,12 +38,16 @@
           embedded
           @project-change="projectChanged"
           @materials="setStep('MATERIALS')"
-        />
+        >
+          <template v-if="!aiApplied" #secondary-actions>
+            <el-button link class="skip-preparation" :disabled="busy" @click="switchToManual(true)">跳过备课</el-button>
+          </template>
+        </IntelligentResourceGen>
         <el-result v-else-if="workflow.contentMode === 'IMPORT'" icon="success" title="课件内容已组织完成" sub-title="完成创建后，可在课程详情中维护章节与课时。" />
         <p v-else class="manual-note">完成创建后，可在课程详情中手动添加章节和课时。</p>
         <div class="setup-actions">
-          <el-button v-if="workflow.contentMode === 'AI' && !aiApplied" :loading="saving" @click="skipGeneration">取消生成</el-button>
-          <el-button v-if="canComplete" type="primary" :loading="saving" @click="finishSetup">完成创建</el-button>
+          <el-button v-if="workflow.contentMode === 'AI' && !aiApplied" :disabled="busy" @click="switchToManual(false)">取消生成</el-button>
+          <el-button v-if="canComplete" type="primary" :loading="saving" :disabled="busy" @click="finishSetup">完成创建</el-button>
         </div>
       </template>
     </template>
@@ -53,8 +69,15 @@ const props = defineProps({ courseId: { type: Number, required: true } })
 const emit = defineEmits(['updated'])
 const router = useRouter()
 const workflow = ref(null), loading = ref(false), saving = ref(false), error = ref('')
+const basicFormRef = ref(null), navigating = ref(false), skippedPreparation = ref(false)
 const preparationRef = ref(null), aiApplied = ref(false), activeProjectId = ref(null)
-const stepIndex = computed(() => ['BASIC', 'MATERIALS', 'CONTENT'].indexOf(workflow.value?.setupStage))
+const steps = [
+  { stage: 'BASIC', title: '基本信息' },
+  { stage: 'MATERIALS', title: '课程资料' },
+  { stage: 'CONTENT', title: '课程内容' },
+]
+const stepIndex = computed(() => steps.findIndex(step => step.stage === workflow.value?.setupStage))
+const busy = computed(() => loading.value || saving.value || navigating.value)
 const canComplete = computed(() => ['MANUAL', 'IMPORT'].includes(workflow.value?.contentMode) || (workflow.value?.contentMode === 'AI' && aiApplied.value))
 let projectSave = Promise.resolve(true)
 
@@ -93,18 +116,40 @@ async function flushPreparation() {
   // Flushing configuration can create a preparation and queue its course association.
   return await projectSave
 }
-async function setStep(stage) {
-  if (!await flushPreparation() || !await saveWorkflow({ setupStage: stage, ...(stage === 'CONTENT' && !workflow.value.contentMode ? { contentMode: 'AI' } : {}) })) return
-  await router.replace({ path: `/courses/${props.courseId}`, query: { setup: stage.toLowerCase() } })
+async function navigate(action) {
+  if (!workflow.value || busy.value) return
+  navigating.value = true
+  try { await action() }
+  finally { navigating.value = false }
+}
+async function setStep(stage, basicAlreadySaved = false) {
+  if (workflow.value?.setupStage === stage) return
+  await navigate(async () => {
+    const leavingBasic = workflow.value.setupStage === 'BASIC'
+    if (leavingBasic && !basicAlreadySaved) {
+      if (!await basicFormRef.value?.saveForNavigation() || !await load()) return
+    }
+    if (!await flushPreparation()) return
+    const changes = { setupStage: stage }
+    if (stage === 'CONTENT' && !workflow.value.contentMode) changes.contentMode = 'AI'
+    if (!await saveWorkflow(changes)) return
+    await router.replace({ path: `/courses/${props.courseId}`, query: { setup: stage.toLowerCase() } })
+    if (leavingBasic) emit('updated')
+  })
 }
 async function basicSaved({ exit }) {
   if (!await load()) return
   if (exit) return exitDraft()
-  await setStep('MATERIALS')
+  await setStep('MATERIALS', true)
 }
-async function skipGeneration() {
-  if (saving.value || !await flushPreparation()) return
-  await saveWorkflow({ contentMode: 'MANUAL' })
+async function switchToManual(openEditor) {
+  await navigate(async () => {
+    if (!await flushPreparation() || aiApplied.value || !await saveWorkflow({ contentMode: 'MANUAL' })) return
+    if (openEditor) {
+      skippedPreparation.value = true
+      await completeCourse(true)
+    }
+  })
 }
 function projectChanged(state) {
   aiApplied.value = state.applied
@@ -120,12 +165,21 @@ async function exitDraft() {
   await router.push('/courses/drafts')
 }
 async function finishSetup() {
-  if (!canComplete.value || !await flushPreparation()) return
+  await navigate(async () => {
+    if (canComplete.value && await flushPreparation()) await completeCourse(skippedPreparation.value)
+  })
+}
+async function completeCourse(openEditor) {
   saving.value = true; error.value = ''
   try {
     requireSuccess(await request.post(`/courses/${props.courseId}/complete`, { workflowVersion: workflow.value.workflowVersion }))
     ElMessage.success('课程创建完成')
-    await router.replace('/courses')
+    if (openEditor) {
+      await router.replace({ path: `/courses/${props.courseId}`, query: { tab: 'content' } })
+      emit('updated')
+    } else {
+      await router.replace('/courses')
+    }
   } catch (problem) { error.value = problem.message || '完成创建失败，请重试' }
   finally { saving.value = false }
 }
@@ -135,7 +189,10 @@ onMounted(load)
 <style scoped>
 .course-setup { padding-bottom: 40px; }
 .course-setup > .el-steps { margin: 8px 0 28px; }
+.course-setup :deep(.el-step[role='button'][aria-disabled='false']) { cursor: pointer; }
+.course-setup :deep(.el-step[role='button']:focus-visible) { outline: 2px solid var(--line-accent); outline-offset: 4px; }
 .setup-actions { display: flex; gap: 12px; flex-wrap: wrap; }
 .setup-actions { justify-content: flex-end; margin-top: 24px; }
+.skip-preparation { min-height: 32px; padding-inline: var(--space-2); }
 .manual-note { color: var(--text-body); margin: 28px 0; }
 </style>

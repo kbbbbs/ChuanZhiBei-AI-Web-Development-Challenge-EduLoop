@@ -20,9 +20,12 @@ import { getRecords, requireSuccess } from '@/utils/apiHelpers'
 const route = useRoute(), router = useRouter()
 const projectId = computed(() => route.query.projectId || route.query.draftId || route.query.id)
 const courses = ref([]), selectedCourseId = ref(null), loading = ref(false), binding = ref(false), error = ref('')
-async function destination(courseId) {
+async function destination(courseId, standalonePublication = false) {
   const course = requireSuccess(await request.get(`/courses/${courseId}`)).data
-  if (course.setupStage === 'COMPLETED') return { path: `/courses/${courseId}`, query: { tab: 'content' } }
+  if (course.setupStage === 'COMPLETED') {
+    const query = standalonePublication ? { tab: 'content' } : { tab: 'preparation', projectId: projectId.value }
+    return { path: `/courses/${courseId}`, query }
+  }
   const workflow = requireSuccess(await request.get(`/courses/${courseId}/setup`)).data
   requireSuccess(await request.put(`/courses/${courseId}/setup`, {
     setupStage: 'CONTENT', contentMode: 'AI', preparationId: projectId.value ? Number(projectId.value) : workflow.preparationId,
@@ -35,9 +38,10 @@ async function load() {
   try {
     if (projectId.value) {
       const project = requireSuccess(await request.get(`/api/preparations/${projectId.value}`)).data
-      const courseId = project.config?.targetCourseId || project.targetCourseId || project.publishedCourseId
+      const targetCourseId = project.config?.targetCourseId || project.targetCourseId
+      const courseId = targetCourseId || project.publishedCourseId
       if (courseId) {
-        await router.replace(await destination(courseId))
+        await router.replace(await destination(courseId, !targetCourseId))
         return
       }
     }

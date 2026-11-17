@@ -1,6 +1,6 @@
 import { test, expect } from '@playwright/test'
 
-async function mountWorkspace(page, tab = 'documents') {
+async function mountWorkspace(page, tab = 'documents', { rejectFirstAccessUpdate = false } = {}) {
   const source = await (await page.request.get('/src/components/knowledge/NativeKnowledgeWorkspace.vue')).text()
   const store = await (await page.request.get('/src/store/user.js')).text()
   const dep = name => (source + store).match(new RegExp('/node_modules/[^\"\\s]*' + name + '\\.js\\?v=[a-z0-9]+'))?.[0]
@@ -15,14 +15,35 @@ app.use(createPinia());app.use(ElementPlus);app.use(createRouter({history:create
 </script></body></html>`}))
   await page.addInitScript(()=>{localStorage.setItem('userId','7');localStorage.setItem('roleCode','teacher');localStorage.setItem('token','fixture')})
   const calls=[]
+  const access = [
+    { document_id: 'doc', version: 0, read_excerpt: true, download_allowed: true },
+    { document_id: 'slides', version: 1, read_excerpt: true, download_allowed: true },
+  ]
   await page.route('**/backend/**', async route=>{
     const path=new URL(route.request().url()).pathname.replace('/backend','')
     calls.push({path,body:route.request().postData()})
     const ok=data=>route.fulfill({json:{code:'200',data}})
     if(path==='/api/rag/courses/12/knowledge-base')return ok({id:'course-kb',name:'课程专属库',owner_id:7})
     if(path==='/api/rag/knowledge-bases')return ok([{id:'legacy',name:'不应使用的旧库',owner_id:7}])
-    if(path.endsWith('/documents'))return ok([{id:'doc',title:'教材',document_version:1,parse_status:'success'}])
-    if(path.endsWith('/document-access'))return ok([])
+    if(path.endsWith('/documents'))return ok([
+      {id:'doc',title:'教材',document_version:1,parse_status:'success'},
+      {id:'slides',title:'课件',document_version:1,parse_status:'success'},
+    ])
+    if (path.endsWith('/document-access')) {
+      if (route.request().method() === 'PUT') {
+        if (rejectFirstAccessUpdate) {
+          rejectFirstAccessUpdate = false
+          return route.fulfill({ json: { code: '500', msg: '权限保存暂不可用' } })
+        }
+        const { documentIds, readExcerpt, downloadAllowed } = route.request().postDataJSON()
+        for (const documentId of documentIds) {
+          const previous = access.findIndex(row => row.document_id === documentId && row.version === 1)
+          if (previous !== -1) access.splice(previous, 1)
+          access.push({ document_id: documentId, version: 1, read_excerpt: readExcerpt, download_allowed: downloadAllowed })
+        }
+      }
+      return ok(access)
+    }
     if(path==='/api/rag/search')return ok({hits:[],actualMode:'NONE'})
     return ok([])
   })
@@ -37,7 +58,7 @@ test('course workspace resolves its own library and hides global library selecti
   await expect(page.locator('.library-panel')).toHaveCount(0)
   await expect.poll(()=>calls.some(c=>c.path==='/api/rag/courses/12/knowledge-base')).toBe(true)
   expect(calls.some(c=>c.path==='/api/rag/knowledge-bases')).toBe(false)
-  await expect(page.locator('.el-tag').filter({hasText:'仅教师使用'})).toBeVisible()
+  await expect(page.getByRole('row', { name: /教材/ })).toContainText('仅教师使用')
 })
 
 test('course search carries course scope',async({page})=>{
@@ -99,11 +120,38 @@ test('course preparation inherits course information and submits its target cour
   await expect(page.getByText('等待课程资料处理，有可用内容后自动生成')).toBeVisible()
 })
 
-test('teachers explicitly open selected course documents to students', async ({ page }) => {
-  const calls = await mountWorkspace(page)
-  await page.locator('.el-table__header .el-checkbox').click()
-  await page.getByRole('button', { name: '开放给学生', exact: true }).click()
-  await expect.poll(() => calls.some(call => call.path.endsWith('/document-access') && call.body && JSON.parse(call.body).readExcerpt === true && JSON.parse(call.body).documentIds.includes('doc'))).toBe(true)
+test('teachers save access per document and the control keeps the last confirmed access after a failure', async ({ page }) => {
+  const calls = await mountWorkspace(page, 'documents', { rejectFirstAccessUpdate: true })
+  const documentRow = page.getByRole('row', { name: /教材/ })
+  const slidesRow = page.getByRole('row', { name: /课件/ })
+  const accessSelect = documentRow.getByRole('combobox', { name: '教材的学生访问权限' })
+  const changeAccess = async label => {
+    await expect(accessSelect).toBeEnabled()
+    await documentRow.locator('.el-select').click({ timeout: 5000 })
+    await page.getByRole('option', { name: label, exact: true }).click({ timeout: 5000 })
+  }
+
+  await expect(page.getByRole('checkbox')).toHaveCount(0)
+  await expect(page.getByText(/已选 .* 份资料/)).toHaveCount(0)
+  await expect(page.locator('.document-toolbar').getByRole('button', { name: '根据资料出题' })).toBeVisible()
+  await expect(documentRow).toContainText('仅教师使用')
+  await expect(slidesRow).toContainText('开放并允许下载')
+
+  await changeAccess('开放给学生')
+  await expect(page.locator('.el-alert').getByText('权限保存暂不可用')).toBeVisible()
+  await expect(documentRow).toContainText('仅教师使用')
+
+  for (const label of ['开放给学生', '开放并允许下载', '仅教师使用']) {
+    await changeAccess(label)
+    await expect(documentRow).toContainText(label)
+    await expect(slidesRow).toContainText('开放并允许下载')
+  }
+  expect(calls.filter(call => call.path.endsWith('/document-access') && call.body).map(call => JSON.parse(call.body))).toEqual([
+    { documentIds: ['doc'], readExcerpt: true, downloadAllowed: false },
+    { documentIds: ['doc'], readExcerpt: true, downloadAllowed: false },
+    { documentIds: ['doc'], readExcerpt: true, downloadAllowed: true },
+    { documentIds: ['doc'], readExcerpt: false, downloadAllowed: false },
+  ])
 })
 
 test('multiple uploads use the current course library and failed files can retry', async ({ page }) => {

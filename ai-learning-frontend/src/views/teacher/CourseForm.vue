@@ -28,7 +28,7 @@
     />
 
     <section v-loading="loading" class="content-panel" aria-label="课程信息">
-      <el-form :model="form" :rules="rules" :disabled="formLocked" ref="formRef" label-position="top" @submit.prevent>
+      <el-form :model="form" :rules="rules" :disabled="formLocked || submitLoading" ref="formRef" label-position="top" @submit.prevent>
         <el-form-item label="课程名称" prop="title">
           <el-input v-model="form.title" placeholder="请输入课程名称" />
         </el-form-item>
@@ -104,6 +104,7 @@ const {
 // The course whose saved data is in the form. An update sends every field, so saving
 // anything else would overwrite that course with the blank defaults.
 const loadedCourseId = ref(null)
+let savedBasicFields = ''
 const formLocked = computed(() => isEdit.value && loadedCourseId.value !== editingId.value)
 const canSubmit = computed(() => (isEdit.value ? !formLocked.value : !categoriesFailed.value))
 const submitLoading = ref(false)
@@ -138,6 +139,13 @@ const form = reactive({
   ...defaultForm()
 })
 
+function basicFields() {
+  return {
+    title: form.title, categoryId: form.categoryId, teacherId: form.teacherId,
+    difficulty: form.difficulty, description: form.description, coverUrl: form.coverUrl,
+  }
+}
+
 const rules = {
   title: [{ required: true, message: '请输入课程名称', trigger: 'blur' }],
   categoryId: [{ required: true, message: '请选择分类', trigger: 'change' }],
@@ -157,40 +165,33 @@ const loadCourse = (id) => guarded(async (isCurrent) => {
     throw new Error('课程详情无效')
   }
   Object.assign(form, course)
+  savedBasicFields = JSON.stringify(basicFields())
   loadedCourseId.value = id
 })
 
 const retryCourse = () => loadCourse(editingId.value)
 
-const handleSubmit = async (exitAfterSave = false) => {
-  if (submitLoading.value) return
-  try {
-    await formRef.value.validate()
-  } catch (e) {
-    return
-  }
-
-  // Checked after validation, which awaits, so a route change cannot redirect this save.
-  if (!canSubmit.value) return
-  const courseId = editingId.value
-  const data = {
-    title: form.title, categoryId: form.categoryId, teacherId: form.teacherId,
-    difficulty: form.difficulty, description: form.description, coverUrl: form.coverUrl,
-    ...(!courseId ? { status: 2, publishNotice: false, creationKey: creationKey.value } : {})
-  }
-  let res
-
+const handleSubmit = async (exitAfterSave = false, notifyParent = true) => {
+  if (submitLoading.value) return false
   submitLoading.value = true
   try {
-    if (courseId) {
-      res = await updateCourse(courseId, data)
-    } else {
-      res = await addCourse(data)
+    try {
+      await formRef.value.validate()
+    } catch {
+      return false
     }
 
-    requireSuccess(res)
+    // Checked after validation, which awaits, so a route change cannot redirect this save.
+    if (!canSubmit.value) return false
+    const courseId = editingId.value
+    const fields = basicFields()
+    const data = courseId ? fields : { ...fields, status: 2, publishNotice: false, creationKey: creationKey.value }
+    const res = requireSuccess(await (courseId ? updateCourse(courseId, data) : addCourse(data)))
+
     if (courseId) {
+      savedBasicFields = JSON.stringify(fields)
       ElMessage.success('基本信息已保存')
+      if (!notifyParent) return true
       if (props.creationStep) emit('saved', { exit: exitAfterSave })
       else router.push(returnPath.value)
     } else {
@@ -200,12 +201,22 @@ const handleSubmit = async (exitAfterSave = false) => {
       ElMessage.success('课程草稿已保存')
       router.replace(exitAfterSave ? '/courses/drafts' : { path: `/courses/${id}`, query: { setup: 'materials' } })
     }
+    return true
   } catch (e) {
     ElMessage.error(e.message || '课程保存失败，填写内容已保留，可重试')
+    return false
   } finally {
     submitLoading.value = false
   }
 }
+
+function saveForNavigation() {
+  if (formLocked.value || submitLoading.value) return false
+  if (JSON.stringify(basicFields()) === savedBasicFields) return true
+  return handleSubmit(false, false)
+}
+
+defineExpose({ saveForNavigation })
 
 const handleExit = async () => {
   if (isEdit.value && !props.creationStep) return router.push(returnPath.value)
