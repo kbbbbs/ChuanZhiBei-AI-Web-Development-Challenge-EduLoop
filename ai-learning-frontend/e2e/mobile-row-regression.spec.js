@@ -3,7 +3,7 @@ import { installRouteFixtures } from './helpers/full-route-fixtures'
 import { installTeacherFixtures } from './helpers/teacher-route-fixtures'
 
 const routes = [
-  { path: '/courses', roles: ['teacher', 'admin'], identity: '浏览器测试课程', actions: ['课程详情', '编辑信息', '发布', '删除'], adminActions: ['编辑信息', '调整教学班', '删除'] },
+  { path: '/courses', roles: ['teacher', 'admin'], identity: '浏览器测试课程', actions: ['课程详情', '发布', '删除'], adminActions: ['编辑信息', '调整教学班', '删除'] },
   { path: '/users', roles: ['admin'], identity: 'fixture-user', actions: ['编辑', '删除'] },
   { path: '/categories', roles: ['admin'], identity: '测试分类', actions: ['编辑', '删除'] },
   { path: '/questions', roles: ['teacher', 'admin'], identity: '验收题目内容', actions: ['编辑', '删除'], teacherFixture: true },

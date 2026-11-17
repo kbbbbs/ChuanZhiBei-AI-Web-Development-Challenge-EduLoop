@@ -1,15 +1,25 @@
 <template>
   <div class="course-detail workspace-page" v-loading="loading">
-    <PageHeader
-      :eyebrow="setupStep ? '新建课程' : '课程工作台'"
-      :title="course?.title || (setupStep ? '新建课程' : '课程工作台')"
-      :description="course?.description || ''"
-    >
-      <template #actions>
-        <el-tag v-if="course.id" :type="course.status === 1 ? 'success' : 'info'">{{ course.status === 1 ? '已发布' : setupStep ? '创建中' : '未发布' }}</el-tag>
-        <el-button v-if="!setupStep" @click="router.push(isStudent ? '/my-classes' : '/courses')">返回列表</el-button>
-      </template>
-    </PageHeader>
+    <header class="course-workspace-heading">
+      <div class="course-heading-copy">
+        <p class="course-eyebrow">{{ setupStep ? '新建课程' : '课程工作台' }}</p>
+        <div class="course-heading-title">
+          <h1>
+            <button v-if="canManageCourse && !setupStep" class="editable-course-title" title="编辑基本信息" @click="basicInfoVisible = true">
+              {{ course.title }}<el-icon aria-hidden="true"><EditPen /></el-icon>
+            </button>
+            <template v-else>{{ course?.title || '新建课程' }}</template>
+          </h1>
+          <el-tag v-if="course.id" :type="course.status === 1 ? 'success' : 'info'">{{ course.status === 1 ? '已发布' : setupStep ? '创建中' : '未发布' }}</el-tag>
+        </div>
+        <p v-if="course.description" class="course-description">{{ course.description }}</p>
+        <p v-if="course.id && !setupStep" class="course-metadata">{{ difficultyLabel }}<span>·</span>{{ chapters.length }} 个章节<span>·</span>{{ lessonCount }} 个课时</p>
+      </div>
+      <div v-if="!setupStep" class="course-heading-actions">
+        <el-button v-if="canManageCourse && workspaceTab !== 'preparation'" @click="selectWorkspaceTab('preparation')">AI 备课</el-button>
+        <el-button @click="router.push(isStudent ? '/my-classes' : '/courses')">返回列表</el-button>
+      </div>
+    </header>
 
     <ErrorNotice
       v-if="contentFailed"
@@ -20,7 +30,7 @@
       @retry="reloadContent"
     />
 
-    <section v-if="course.id" class="content-panel" aria-label="课程信息">
+    <section v-if="course.id && isStudent" class="content-panel" aria-label="课程信息">
       <dl class="definition-grid">
         <div>
           <dt>课程名称</dt>
@@ -57,19 +67,19 @@
       <el-tabs v-if="canManageCourse || canViewGraph" :model-value="workspaceTab" :before-leave="selectWorkspaceTab" data-testid="course-workspace-tabs" class="course-workspace-tabs">
         <el-tab-pane label="课程内容" name="content" />
         <el-tab-pane v-if="canManageMaterials" label="课程资料" name="materials" />
-        <el-tab-pane v-if="canManageCourse" label="AI 备课" name="preparation" />
+        <el-tab-pane v-if="canManageMaterials" label="智能问答" name="chat" />
         <el-tab-pane v-if="canViewGraph && !canManageMaterials" label="知识图谱" name="graph" />
       </el-tabs>
       <section v-if="canManageMaterials && workspaceTab === 'materials'" aria-label="课程资料">
         <el-tabs v-model="materialTab" data-testid="course-material-tabs">
-          <el-tab-pane label="资料与出处" name="documents" />
-          <el-tab-pane label="智能问答" name="chat" />
+          <el-tab-pane label="资料文件" name="documents" />
           <el-tab-pane label="检索与验证" name="search" />
           <el-tab-pane label="知识图谱" name="graph" />
         </el-tabs>
         <CourseKnowledgeGraph v-if="materialTab === 'graph'" :key="courseId" :course-id="courseId" />
         <TeacherKnowledgeBase v-else :key="`${courseId}:${materialTab}`" :course-id="courseId" :workspace-tab="materialTab" embedded />
       </section>
+      <TeacherKnowledgeBase v-else-if="canManageMaterials && workspaceTab === 'chat'" :key="`course-chat:${courseId}`" :course-id="courseId" workspace-tab="chat" embedded />
       <CourseKnowledgeGraph v-else-if="canViewGraph && workspaceTab === 'graph'" :key="courseId" :course-id="courseId" />
       <IntelligentResourceGen
         v-else-if="canManageCourse && workspaceTab === 'preparation'"
@@ -79,7 +89,7 @@
         embedded
         @applied="reloadContent"
       />
-    <section v-show="workspaceTab === 'content'" class="content-panel" aria-labelledby="chapter-heading">
+    <section v-show="workspaceTab === 'content'" class="content-panel course-content-panel" aria-labelledby="chapter-heading">
       <div class="section-head">
         <div>
           <h2 id="chapter-heading">章节与课时</h2>
@@ -88,6 +98,56 @@
         <el-button v-if="canManageCourse" type="primary" @click="handleAddChapter">新增章节</el-button>
       </div>
 
+      <div v-if="canManageCourse && chapters.length" class="course-content-workspace">
+        <nav class="course-directory" aria-label="章节课时目录">
+          <p class="directory-label">课程目录</p>
+          <section v-for="(chapter, chapterIndex) in chapters" :key="chapter.id" class="directory-chapter">
+            <div class="directory-chapter-heading">
+              <strong><span aria-hidden="true">{{ chapterIndex + 1 }}. </span><span>{{ chapter.title }}</span></strong>
+              <el-dropdown trigger="click">
+                <el-button text size="small" :aria-label="`${chapter.title}章节操作`">···</el-button>
+                <template #dropdown>
+                  <el-dropdown-menu>
+                    <el-dropdown-item @click="handleEditChapter(chapter)">编辑章节</el-dropdown-item>
+                    <el-dropdown-item @click="handleDeleteChapter(chapter)">删除章节</el-dropdown-item>
+                  </el-dropdown-menu>
+                </template>
+              </el-dropdown>
+            </div>
+            <button v-for="(lesson, lessonIndex) in chapter.lessons" :key="lesson.id" class="directory-lesson" :aria-label="lesson.title" :class="{ selected: selectedLesson?.id === lesson.id }" @click="selectedLessonId = lesson.id">
+              <span>{{ chapterIndex + 1 }}.{{ lessonIndex + 1 }}</span>{{ lesson.title }}
+            </button>
+            <div class="chapter-actions">
+              <el-button text size="small" @click="handleAddLesson(chapter)">＋ 添加课时</el-button>
+            </div>
+          </section>
+        </nav>
+        <article v-if="selectedLesson" class="course-lesson-preview" data-testid="course-lesson-preview" aria-label="课时内容预览" tabindex="0">
+          <div class="lesson-preview-toolbar">
+            <span>{{ resourceTypeLabel(selectedLesson.resourceType) }}</span>
+            <div class="lesson-preview-actions">
+              <el-button @click="handleEditLesson(selectedLesson)">编辑课时</el-button>
+              <el-dropdown trigger="click">
+                <el-button :aria-label="`${selectedLesson.title}更多操作`">···</el-button>
+                <template #dropdown><el-dropdown-menu><el-dropdown-item @click="handleDeleteLesson(selectedLesson)">删除课时</el-dropdown-item></el-dropdown-menu></template>
+              </el-dropdown>
+            </div>
+          </div>
+          <h2>{{ selectedLesson.title }}</h2>
+          <div v-if="selectedLesson.videoResourceId" class="lesson-resource-status">
+            <el-tag :type="videoStatusTagType(selectedLesson)" size="small">{{ videoStatusLabel(selectedLesson) }}</el-tag>
+            <el-tooltip :content="knowledgeStatusTip(selectedLesson)"><el-tag :type="knowledgeStatusTagType(selectedLesson)" size="small">{{ knowledgeStatusLabel(selectedLesson) }}</el-tag></el-tooltip>
+            <el-button v-if="canRetryVideo(selectedLesson)" size="small" :loading="retryingResourceId === selectedLesson.videoResourceId" @click="handleRetryVideo(selectedLesson)">重试</el-button>
+          </div>
+          <div v-if="selectedLessonMarkdown" class="lesson-preview-markdown" v-html="renderMarkdown(selectedLessonMarkdown)" />
+          <div v-else class="lesson-resource-summary">
+            <p>{{ selectedLesson.resourceType?.startsWith('interactive_json') ? '互动课本已保存，可在编辑课时中维护内容块。' : selectedLesson.resourceUrl ? '课时资源已关联，可在编辑课时中查看与维护。' : '该课时尚未填写正文，可继续编辑。' }}</p>
+          </div>
+          <div class="lesson-preview-footer"><el-button @click="selectWorkspaceTab('materials')">查看课程参考资料</el-button><el-button text type="primary" @click="selectWorkspaceTab('chat')">向课程助手提问 →</el-button></div>
+        </article>
+        <div v-else class="empty-lesson-preview"><AppEmpty description="选择章节添加课时，开始准备教学内容" /></div>
+      </div>
+      <template v-else-if="!canManageCourse">
       <el-collapse v-model="activeChapters">
         <el-collapse-item v-for="chapter in chapters" :key="chapter.id" :name="chapter.id">
           <template #title>
@@ -148,10 +208,14 @@
           </el-table>
         </el-collapse-item>
       </el-collapse>
+      </template>
       <AppEmpty v-if="!chapters.length && !loading && !contentFailed" description="暂无章节" />
     </section>
 
     </template>
+    <el-dialog v-model="basicInfoVisible" title="编辑基本信息" width="min(680px, 94vw)" destroy-on-close :close-on-click-modal="false">
+      <CourseForm :course-id="courseId" dialog-mode @saved="basicInfoSaved" @cancel="basicInfoVisible = false" />
+    </el-dialog>
     <!-- Chapter Dialog -->
     <el-dialog v-model="chapterDialogVisible" :title="chapterForm.id ? '编辑章节' : '新增章节'" width="500px">
       <el-form :model="chapterForm" :rules="chapterRules" ref="chapterFormRef" label-position="top">
@@ -332,7 +396,9 @@ import { useUserStore } from '@/store/user'
 import { useConfirm } from '@/composables/useConfirm'
 import AppEmpty from '@/components/AppEmpty.vue'
 import ErrorNotice from '@/components/ui/ErrorNotice.vue'
-import PageHeader from '@/components/ui/PageHeader.vue'
+import { EditPen } from '@element-plus/icons-vue'
+import CourseForm from './CourseForm.vue'
+import { renderMarkdown } from '@/utils/markdown'
 import CourseSetup from '@/components/course/CourseSetup.vue'
 import IntelligentResourceGen from './IntelligentResourceGen.vue'
 import TeacherKnowledgeBase from './TeacherKnowledgeBase.vue'
@@ -372,6 +438,7 @@ const materialTabs = ['documents', 'chat', 'search', 'graph']
 const preparationRef = ref(null)
 const workspaceTab = computed(() => {
   const tab = route.query.tab
+  if (canManageMaterials.value && (tab === 'chat' || tab === 'materials' && route.query.material === 'chat')) return 'chat'
   if (canManageMaterials.value && (tab === 'materials' || materialTabs.includes(tab))) return 'materials'
   if (tab === 'preparation' && canManageCourse.value) return 'preparation'
   if (tab === 'graph' && canViewGraph.value) return 'graph'
@@ -412,6 +479,25 @@ const joinedClassId = ref(null)
 const joining = ref(false)
 const chapters = ref([])
 const activeChapters = ref([])
+const basicInfoVisible = ref(false)
+const selectedLessonId = ref(null)
+const lessonCount = computed(() => chapters.value.reduce((count, chapter) => count + (chapter.lessons?.length || 0), 0))
+const difficultyLabel = computed(() => ({ beginner: '入门', intermediate: '基础', advanced: '进阶' }[course.value.difficulty] || course.value.difficulty || '课程内容'))
+const selectedLesson = computed(() => {
+  const lessons = chapters.value.flatMap(chapter => chapter.lessons || [])
+  return lessons.find(lesson => lesson.id === selectedLessonId.value) || lessons[0] || null
+})
+const selectedLessonMarkdown = computed(() => {
+  const lesson = selectedLesson.value
+  if (!lesson || !['markdown', 'article'].includes(lesson.resourceType)) return ''
+  const page = parseLessonJson(lesson.content)
+  if (Array.isArray(page?.blocks)) return page.blocks.filter(block => !block.type || block.type === 'markdown').map(block => block.content || '').join('\n\n')
+  return lesson.content || ''
+})
+async function basicInfoSaved() {
+  basicInfoVisible.value = false
+  await loadCourse()
+}
 const videoResources = ref(new Map())
 let videoResourcePollTimer = null
 
@@ -863,6 +949,8 @@ const handleDeleteLesson = async (lesson) => {
 
 const loadPage = async () => {
   stopVideoResourcePolling()
+  basicInfoVisible.value = false
+  selectedLessonId.value = null
   course.value = {}
   chapters.value = []
   activeChapters.value = []
@@ -1100,6 +1188,344 @@ onUnmounted(() => {
 </script>
 
 <style scoped>
+.course-detail {
+  gap: 0;
+  padding-bottom: 100px;
+}
+.course-detail > .content-panel[aria-label='课程信息'] {
+  margin-bottom: 24px;
+}
+.course-detail > .error-notice {
+  margin-bottom: 20px;
+}
+.course-workspace-heading {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 24px;
+  margin: 8px 0 28px;
+}
+.course-heading-copy {
+  min-width: 0;
+}
+.course-eyebrow {
+  margin: 0 0 8px;
+  font-size: 12px;
+  color: var(--text-subtle);
+}
+.course-heading-title {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 16px;
+}
+.course-heading-title h1 {
+  margin: 0;
+  font-size: 28px;
+  line-height: 1.4;
+  letter-spacing: -0.7px;
+  overflow-wrap: anywhere;
+}
+.editable-course-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 12px;
+  padding: 0;
+  border: 0;
+  color: inherit;
+  background: transparent;
+  cursor: pointer;
+  font: inherit;
+  text-align: left;
+  overflow-wrap: anywhere;
+}
+.editable-course-title .el-icon {
+  font-size: 16px;
+  color: var(--text-subtle);
+  flex-shrink: 0;
+}
+.editable-course-title:hover {
+  color: var(--accent);
+}
+.editable-course-title:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 5px;
+  border-radius: 4px;
+}
+.course-description {
+  margin: 9px 0 0;
+  color: var(--text-body);
+  font-size: 13px;
+  line-height: 1.8;
+  max-width: 75ch;
+}
+.course-metadata {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+  color: var(--text-subtle);
+  font-size: 12px;
+  margin: 12px 0 0;
+}
+.course-heading-actions {
+  display: flex;
+  gap: 10px;
+  flex-shrink: 0;
+  padding-top: 25px;
+}
+.course-heading-actions .el-button + .el-button {
+  margin-left: 0;
+}
+.course-workspace-tabs {
+  margin-bottom: 24px;
+}
+.course-workspace-tabs :deep(.el-tabs__item) {
+  font-size: 14px;
+  padding-block: 12px;
+  height: 52px;
+}
+.course-workspace-tabs :deep(.el-tabs__header) {
+  margin-bottom: 0;
+}
+[data-testid='course-material-tabs'] {
+  margin-bottom: 20px;
+}
+[data-testid='course-material-tabs'] :deep(.el-tabs__nav-wrap::after) {
+  display: none;
+}
+[data-testid='course-material-tabs'] :deep(.el-tabs__active-bar) {
+  display: none;
+}
+[data-testid='course-material-tabs'] :deep(.el-tabs__nav) {
+  padding: 4px;
+  background: var(--surface-sunken);
+  border-radius: 9px;
+}
+[data-testid='course-material-tabs'] :deep(.el-tabs__item) {
+  padding: 0 18px;
+  height: 34px;
+  font-size: 12px;
+  border-radius: 6px;
+}
+[data-testid='course-material-tabs'] :deep(.el-tabs__item.is-active) {
+  background: var(--surface-base);
+  box-shadow: 0 1px 5px #2030530a;
+}
+.course-content-panel {
+  padding: 0;
+  overflow: hidden;
+}
+.course-content-panel > .section-head {
+  padding: 22px 26px;
+  margin: 0;
+  border-bottom: 1px solid var(--line-default);
+}
+.course-content-panel > .section-head h2 {
+  font-size: 16px;
+}
+.course-content-panel > .section-head p {
+  font-size: 12px;
+}
+.course-content-workspace {
+  display: grid;
+  grid-template-columns: 270px minmax(0, 1fr);
+  height: min(760px, calc(100dvh - 340px));
+  min-height: 480px;
+  overflow: hidden;
+}
+.course-directory {
+  min-height: 0;
+  overflow: auto;
+  padding: 22px 16px;
+  background: var(--surface-canvas);
+  border-right: 1px solid var(--line-default);
+}
+.directory-label {
+  color: var(--text-subtle);
+  font-size: 12px;
+  padding: 0 10px;
+  margin: 0 0 17px;
+}
+.directory-chapter + .directory-chapter {
+  margin-top: 14px;
+}
+.directory-chapter-heading {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 6px;
+  padding: 8px 6px 8px 10px;
+}
+.directory-chapter-heading strong {
+  font-size: 13px;
+  line-height: 1.8;
+  overflow-wrap: anywhere;
+}
+.directory-chapter-heading :deep(.el-button) {
+  padding: 2px 5px;
+  min-height: 24px;
+}
+.directory-lesson {
+  display: flex;
+  gap: 8px;
+  width: 100%;
+  background: transparent;
+  color: var(--text-body);
+  border: 0;
+  border-radius: 7px;
+  font: inherit;
+  font-size: 12px;
+  padding: 11px 12px;
+  cursor: pointer;
+  text-align: left;
+  overflow-wrap: anywhere;
+  line-height: 1.7;
+}
+.directory-lesson span {
+  flex-shrink: 0;
+  color: var(--text-subtle);
+}
+.directory-lesson:hover {
+  background: var(--surface-sunken);
+}
+.directory-lesson.selected {
+  color: var(--accent);
+  background: var(--surface-accent);
+}
+.directory-lesson.selected span {
+  color: var(--accent);
+}
+.course-directory .chapter-actions {
+  padding: 5px 6px;
+}
+.course-directory .chapter-actions .el-button {
+  font-size: 12px;
+  color: var(--text-subtle);
+}
+.course-lesson-preview {
+  padding: 28px 36px 36px;
+  min-width: 0;
+  min-height: 0;
+  overflow: auto;
+}
+.lesson-preview-toolbar {
+  display: flex;
+  gap: 12px;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 23px;
+}
+.lesson-preview-toolbar > span {
+  font-size: 12px;
+  color: var(--text-subtle);
+}
+.lesson-preview-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.course-lesson-preview > h2 {
+  font-size: 25px;
+  margin: 0 0 23px;
+  overflow-wrap: anywhere;
+}
+.lesson-preview-markdown {
+  font-size: 14px;
+  line-height: 1.95;
+  color: var(--text-body);
+  overflow-wrap: anywhere;
+}
+.lesson-preview-markdown :deep(h2),
+.lesson-preview-markdown :deep(h3) {
+  margin: 24px 0 12px;
+  color: var(--text-strong);
+}
+.lesson-preview-markdown :deep(img) {
+  max-width: 100%;
+}
+.lesson-preview-markdown :deep(pre) {
+  white-space: pre-wrap;
+  padding: 16px;
+  background: var(--surface-sunken);
+  border-radius: 8px;
+}
+.lesson-preview-markdown :deep(table) {
+  display: block;
+  max-width: 100%;
+  overflow: auto;
+}
+.lesson-preview-footer {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 32px;
+  padding-top: 20px;
+  border-top: 1px solid var(--line-subtle);
+}
+.lesson-preview-footer .el-button + .el-button {
+  margin-left: 0;
+}
+.lesson-resource-status {
+  display: flex;
+  gap: 10px;
+  flex-wrap: wrap;
+  margin-bottom: 20px;
+}
+.lesson-resource-summary {
+  color: var(--text-subtle);
+  min-height: 150px;
+  font-size: 13px;
+  line-height: 1.9;
+}
+.empty-lesson-preview {
+  display: grid;
+  place-items: center;
+}
+@media (max-width: 900px) {
+  .course-content-workspace {
+    grid-template-columns: 220px minmax(0, 1fr);
+  }
+  .course-lesson-preview {
+    padding: 24px;
+  }
+}
+@media (max-width: 680px) {
+  .course-workspace-heading {
+    flex-direction: column;
+    gap: 14px;
+  }
+  .course-heading-title h1 {
+    font-size: 23px;
+  }
+  .course-heading-actions {
+    padding-top: 0;
+    flex-wrap: wrap;
+  }
+  .course-content-workspace {
+    display: block;
+    height: auto;
+    overflow: visible;
+  }
+  .course-directory {
+    border-right: 0;
+    border-bottom: 1px solid var(--line-default);
+    max-height: 340px;
+    overflow: auto;
+  }
+  .course-content-panel > .section-head {
+    padding: 18px;
+  }
+  .course-lesson-preview {
+    padding: 22px 18px;
+    overflow: visible;
+  }
+  .lesson-preview-toolbar {
+    flex-wrap: wrap;
+  }
+  .course-lesson-preview > h2 {
+    font-size: 21px;
+  }
+}
 .student-course-actions {
   display: flex;
   align-items: center;

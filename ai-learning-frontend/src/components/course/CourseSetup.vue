@@ -1,5 +1,5 @@
 <template>
-  <section class="course-setup" v-loading="loading">
+  <section class="course-setup" data-testid="course-creation-panel" v-loading="loading">
     <el-steps :active="stepIndex" align-center data-testid="course-creation-steps">
       <el-step
         v-for="step in steps"
@@ -21,7 +21,13 @@
     <template v-if="workflow">
       <CourseForm v-if="workflow.setupStage === 'BASIC'" ref="basicFormRef" :course-id="courseId" creation-step @saved="basicSaved" />
       <template v-else-if="workflow.setupStage === 'MATERIALS'">
-        <TeacherKnowledgeBase :key="courseId" :course-id="courseId" workspace-tab="documents" embedded />
+        <div class="setup-stage setup-stage--materials">
+          <header class="stage-heading">
+            <h2>准备课程资料</h2>
+            <p>教材、课件与参考资料将共同用于课程问答、检索和智能备课。</p>
+          </header>
+          <TeacherKnowledgeBase :key="courseId" :course-id="courseId" workspace-tab="documents" embedded />
+        </div>
         <div class="setup-actions">
           <el-button :disabled="busy" @click="setStep('BASIC')">返回基本信息</el-button>
           <el-button :disabled="busy" @click="exitDraft">保存草稿并退出</el-button>
@@ -29,22 +35,24 @@
         </div>
       </template>
       <template v-else>
-        <IntelligentResourceGen
-          v-if="contentMode === 'AI'"
-          ref="preparationRef"
-          :course-id="courseId"
-          :initial-project-id="workflow.preparationId"
-          creation-mode
-          embedded
-          @project-change="projectChanged"
-          @materials="setStep('MATERIALS')"
-        >
-          <template v-if="!aiApplied" #secondary-actions>
-            <el-button link class="skip-preparation" :disabled="busy" @click="switchToManual(true)">跳过备课</el-button>
-          </template>
-        </IntelligentResourceGen>
-        <el-result v-else-if="contentMode === 'IMPORT'" icon="success" title="课件内容已组织完成" sub-title="完成创建后，可在课程详情中维护章节与课时。" />
-        <p v-else class="manual-note">完成创建后，可在课程详情中手动添加章节和课时。</p>
+        <div class="setup-stage setup-stage--content">
+          <IntelligentResourceGen
+            v-if="contentMode === 'AI'"
+            ref="preparationRef"
+            :course-id="courseId"
+            :initial-project-id="workflow.preparationId"
+            creation-mode
+            embedded
+            @project-change="projectChanged"
+            @materials="setStep('MATERIALS')"
+          >
+            <template v-if="!aiApplied" #secondary-actions>
+              <el-button link class="skip-preparation" :disabled="busy" @click="switchToManual(true)">跳过备课</el-button>
+            </template>
+          </IntelligentResourceGen>
+          <el-result v-else-if="contentMode === 'IMPORT'" icon="success" title="课件内容已组织完成" sub-title="完成创建后，可在课程详情中维护章节与课时。" />
+          <p v-else class="manual-note">完成创建后，可在课程详情中手动添加章节和课时。</p>
+        </div>
         <div class="setup-actions">
           <el-button v-if="contentMode === 'AI' && !aiApplied" :disabled="busy" @click="switchToManual(false)">取消生成</el-button>
           <el-button v-if="canComplete" type="primary" :loading="saving" :disabled="busy" @click="finishSetup">完成创建</el-button>
@@ -195,12 +203,95 @@ onMounted(load)
 </script>
 
 <style scoped>
-.course-setup { padding-bottom: 40px; }
-.course-setup > .el-steps { margin: 8px 0 28px; }
+.course-setup {
+  min-width: 0;
+  background: var(--surface-base);
+  border: 1px solid var(--line-subtle);
+  border-radius: var(--radius-xl);
+}
+
+.course-setup > .el-steps {
+  width: min(100%, 780px);
+  margin: var(--space-8) auto;
+  padding-inline: var(--space-5);
+}
+
+.course-setup :deep(.el-step__line) {
+  background: var(--line-subtle);
+}
+
+.course-setup :deep(.el-step__head.is-process .el-step__icon) {
+  color: var(--text-on-accent);
+  background: var(--accent);
+  border-color: var(--accent);
+}
+
+.course-setup :deep(.el-step__title.is-process) {
+  color: var(--accent);
+}
+
+.course-setup > .el-alert {
+  width: auto;
+  margin: 0 var(--space-6) var(--space-6);
+}
+
+.setup-stage {
+  min-width: 0;
+  padding: var(--space-4) var(--space-8) var(--space-8);
+}
+
+.stage-heading {
+  margin-bottom: var(--space-6);
+}
+
+.stage-heading h2 {
+  margin: 0;
+  font-size: var(--text-xl);
+  font-weight: 650;
+}
+
+.stage-heading p {
+  margin: var(--space-2) 0 0;
+  color: var(--text-subtle);
+  font-size: var(--text-sm);
+  line-height: 1.7;
+}
+
 .course-setup :deep(.el-step[role='button'][aria-disabled='false']) { cursor: pointer; }
 .course-setup :deep(.el-step[role='button']:focus-visible) { outline: 2px solid var(--line-accent); outline-offset: 4px; }
-.setup-actions { display: flex; gap: 12px; flex-wrap: wrap; }
-.setup-actions { justify-content: flex-end; margin-top: 24px; }
+.setup-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: var(--space-3);
+  flex-wrap: wrap;
+  padding: var(--space-5) var(--space-8);
+  border-top: 1px solid var(--line-subtle);
+}
+
+.setup-actions .el-button + .el-button {
+  margin-left: 0;
+}
+
 .skip-preparation { min-height: 32px; padding-inline: var(--space-2); }
 .manual-note { color: var(--text-body); margin: 28px 0; }
+
+@media (max-width: 640px) {
+  .course-setup > .el-steps {
+    margin-block: var(--space-6);
+    padding-inline: var(--space-2);
+  }
+
+  .course-setup :deep(.el-step__title) {
+    font-size: var(--text-xs);
+  }
+
+  .setup-stage {
+    padding: var(--space-2) var(--space-4) var(--space-6);
+  }
+
+  .setup-actions {
+    padding: var(--space-4);
+    gap: var(--space-2);
+  }
+}
 </style>

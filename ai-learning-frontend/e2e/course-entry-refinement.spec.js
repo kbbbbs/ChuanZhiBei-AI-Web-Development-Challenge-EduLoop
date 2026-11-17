@@ -64,7 +64,7 @@ test('creation basic step has only Exit and Next and saves a draft on exit',asyn
 test('materials next opens generation directly and cancelling skips to explicit completion',async({page})=>{
  const calls=await setup(page,{stage:'MATERIALS'});await page.goto('/courses/41')
  await page.getByRole('button',{name:'下一步，准备课程内容',exact:true}).click()
- await expect(page.getByRole('button',{name:'预览并应用到课程',exact:true})).toBeVisible()
+ await expect(page.getByRole('button',{name:'确认并完成备课',exact:true})).toBeVisible()
  await expect(page.locator('.content-choices')).toHaveCount(0)
  for(const name of ['返回课程资料','更换准备方式','保存草稿并退出'])await expect(page.locator('.setup-actions').getByRole('button',{name,exact:true})).toHaveCount(0)
  await page.getByRole('button',{name:'取消生成',exact:true}).click()

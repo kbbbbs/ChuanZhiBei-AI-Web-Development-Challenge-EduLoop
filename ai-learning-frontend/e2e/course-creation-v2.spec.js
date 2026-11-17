@@ -1,10 +1,10 @@
 import { test, expect } from '@playwright/test'
 
-async function setup(page, { stage = 'CONTENT', mode = null, prepared = false, role = 'teacher', generationStatus = 'SUCCEEDED' } = {}) {
+async function setup(page, { stage = 'CONTENT', mode = null, prepared = false, role = 'teacher', generationStatus = 'SUCCEEDED', rolledBackInitially = false } = {}) {
   let course = { id: 41, teacherId: 7, title: '人工智能基础', categoryId: 1, difficulty: 'beginner', status: 2,
     setupStage: stage, contentMode: mode, preparationId: mode === 'AI' ? 21 : null, workflowVersion: 1 }
   let applied = prepared
-  let rolledBack = false
+  let rolledBack = rolledBackInitially
   let lessonContent = '# 正文'
   const calls = []
   const project = () => ({ id: 21, projectStatus: applied ? 'PUBLISHED' : 'DRAFT', currentStage: applied ? 'PUBLISHED' : generationStatus === 'RUNNING' ? 'LESSON_REVIEW' : 'READY_TO_PUBLISH', generationStatus,
@@ -63,12 +63,12 @@ test('AI preparation stays inside the third creation step and resumes without co
   await expect(page.getByTestId('course-creation-steps')).toContainText('课程资料')
   await expect(page.getByRole('button', { name: '返回列表', exact: true })).toHaveCount(0)
   await expect(page.getByRole('tab', { name: '课程资料', exact: true })).toHaveCount(0)
-  await expect(page.getByRole('button', { name: '预览并应用到课程', exact: true })).toBeVisible()
+  await expect(page.getByRole('button', { name: '确认并完成备课', exact: true })).toBeVisible()
   await expect.poll(() => calls.some(call => call.path.endsWith('/setup') && call.body?.preparationId === 21)).toBe(true)
   await page.goto('/courses/drafts')
   await expect(page).toHaveURL(/\/courses\/drafts$/)
   await page.goto('/courses/41')
-  await expect(page.getByRole('button', { name: '预览并应用到课程', exact: true })).toBeVisible()
+  await expect(page.getByRole('button', { name: '确认并完成备课', exact: true })).toBeVisible()
   expect(calls.some(call => call.path.endsWith('/complete'))).toBe(false)
   expect(errors).toEqual([])
 })
@@ -76,8 +76,7 @@ test('AI preparation stays inside the third creation step and resumes without co
 test('applying AI content waits for an explicit complete creation click', async ({ page }) => {
   const calls = await setup(page, { mode: 'AI' })
   await page.goto('/courses/41')
-  await page.getByRole('button', { name: '预览并应用到课程', exact: true }).click()
-  await page.getByRole('dialog').getByRole('button', { name: '确认应用到当前课程', exact: true }).click()
+  await page.getByRole('button', { name: '确认并完成备课', exact: true }).click()
   await expect(page.getByRole('button', { name: '完成创建', exact: true })).toBeEnabled()
   expect(calls.some(call => call.path.endsWith('/complete'))).toBe(false)
   await page.reload()
@@ -102,7 +101,7 @@ test('completed course has three workspace tabs and basic edit returns to its li
   const calls = await setup(page, { stage: 'COMPLETED' })
   await page.goto('/courses/41')
   await expect(page.getByRole('tab')).toHaveCount(3)
-  await expect(page.getByRole('tab', { name: 'AI 备课', exact: true })).toBeVisible()
+  await expect(page.locator('.course-detail').getByRole('button', { name: 'AI 备课', exact: true })).toBeVisible()
   await expect(page.getByRole('tab', { name: '课程设置', exact: true })).toHaveCount(0)
   await page.goto('/courses/create?id=41&returnTo=%2Fcourses%3Fpage%3D2')
   await expect(page.getByRole('radio', { name: '发布', exact: true })).toHaveCount(0)
@@ -118,12 +117,12 @@ test('completed course has three workspace tabs and basic edit returns to its li
 test('completed course preparation applies to the same course and refreshes its chapters', async ({ page }) => {
   const calls = await setup(page, { stage: 'COMPLETED', mode: 'MANUAL' })
   await page.goto('/courses/41')
-  await page.getByRole('tab', { name: 'AI 备课', exact: true }).click()
-  await expect(page.getByRole('heading', { name: '准备课程内容' })).toBeVisible()
+  await page.locator('.course-detail').getByRole('button', { name: 'AI 备课', exact: true }).click()
+  await expect(page.getByRole('button', { name: '生成设置', exact: true })).toBeVisible()
   await page.getByRole('button', { name: '生成设置', exact: true }).click()
   await expect(page.getByRole('heading', { name: '题目生成设置' })).toBeVisible()
   await expect(page.getByTestId('generation-options')).toHaveCount(0)
-  await page.getByRole('button', { name: '应用草稿', exact: true }).click()
+  await page.getByRole('button', { name: '生成完成', exact: true }).click()
   await page.getByRole('button', { name: '预览并应用到课程', exact: true }).click()
   await page.getByRole('dialog').getByRole('button', { name: '确认应用到当前课程', exact: true }).click()
   await page.getByRole('button', { name: '查看课程内容', exact: true }).click()
@@ -157,7 +156,7 @@ test('creation step numbers and labels navigate and retain basic information edi
   expect(calls.find(call => call.path === '/courses/41' && call.method === 'PUT')?.body.title).toBe('新课程名称')
   await steps.getByText('3', { exact: true }).click()
   await expect(page).toHaveURL(/setup=content$/)
-  await expect(page.getByText('准备课程内容', { exact: true })).toBeVisible()
+  await expect(page.getByRole('button', { name: '生成设置', exact: true })).toBeVisible()
 })
 
 test('skipping preparation opens the manual chapter editor without publishing', async ({ page }) => {
@@ -207,23 +206,19 @@ test('a running background preparation can save and exit to the draft box', asyn
 test('ready AI content can be read and edited before applying', async ({ page }) => {
   const calls = await setup(page, { mode: 'AI' })
   await page.goto('/courses/41')
-  await page.getByRole('button', { name: '查看课时正文', exact: true }).click()
   await expect(page.locator('.markdown-editor .cm-content')).toHaveText('# 正文')
   await page.locator('.markdown-editor .cm-content').fill('教师修订正文')
-  await page.getByRole('button', { name: '返回应用前检查', exact: true }).click()
-  await expect(page.getByRole('button', { name: '预览并应用到课程', exact: true })).toBeVisible()
-  await page.getByRole('button', { name: '查看课时正文', exact: true }).click()
+  await page.getByRole('button', { name: '章节骨架', exact: true }).click()
+  await page.getByRole('button', { name: '课时 Markdown', exact: true }).click()
   await expect(page.locator('.markdown-editor .cm-content')).toHaveText('教师修订正文')
   expect(calls.find(call => call.path.endsWith('/lessons') && call.method === 'PUT')?.body?.[0]?.contentMd).toBe('教师修订正文')
   expect(calls.some(call => call.path.endsWith('/apply'))).toBe(false)
 })
 
-test('rolling back an application removes completion until new content is applied', async ({ page }) => {
-  await setup(page, { mode: 'AI', prepared: true })
+test('a previously rolled back application stays incomplete after refresh', async ({ page }) => {
+  await setup(page, { mode: 'AI', prepared: true, rolledBackInitially: true })
   await page.goto('/courses/41')
-  await expect(page.getByRole('button', { name: '完成创建', exact: true })).toBeEnabled()
-  await page.getByRole('button', { name: '回退本次应用', exact: true }).click()
-  await page.getByRole('dialog', { name: '回退本次应用' }).getByRole('button', { name: '确定', exact: true }).click()
+  await expect(page.getByText('本次应用已回退', { exact: true })).toBeVisible()
   await expect(page.getByRole('button', { name: '完成创建', exact: true })).toHaveCount(0)
   await page.reload()
   await expect(page.getByText('本次应用已回退', { exact: true })).toBeVisible()

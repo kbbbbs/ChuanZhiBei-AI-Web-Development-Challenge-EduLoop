@@ -38,12 +38,15 @@ import {createPinia} from '${dep('pinia')}'
 import ElementPlus from '${dep('element-plus')}'
 import {createRouter,createMemoryHistory} from '${dep('vue-router')}'
 import Component from '/src/views/teacher/IntelligentResourceGen.vue'
-const app=createApp(Component, ${JSON.stringify(props)})
+const app=createApp(Component, ${JSON.stringify(props.courseId ? { ...props, initialProjectId: 1 } : props)})
 app.use(createPinia());app.use(ElementPlus);app.use(createRouter({history:createMemoryHistory(),routes:[]}));app.mount('#app')
 </script></body></html>` }))
   await page.goto('/__preparation-continuous')
-  await page.getByRole('combobox', { name: '继续最近的备课草稿' }).click()
-  await page.getByRole('option', { name: /人工智能导论/ }).click()
+  if (props.courseId) await expect(page.getByRole('heading', { name: '设置生成内容' })).toBeVisible()
+  else {
+    await page.getByRole('combobox', { name: '继续最近的备课草稿' }).click()
+    await page.getByRole('option', { name: /人工智能导论/ }).click()
+  }
   return calls
 }
 
@@ -68,8 +71,7 @@ test('each preparation step opens independently without generating or applying i
   await expect(page.getByText('尚未生成课时内容')).toBeVisible()
   await steps.getByRole('button', { name: '章节题目', exact: true }).press('Enter')
   await expect(page.getByText('尚未生成题目')).toBeVisible()
-  await steps.getByRole('button', { name: '应用草稿', exact: true }).click()
-  await expect(page.getByText('草稿尚未准备完成')).toBeVisible()
+  await expect(steps.getByRole('button', { name: '生成完成', exact: true })).toBeDisabled()
   await expect(page.getByRole('button', { name: '预览并应用到课程' })).toHaveCount(0)
   await steps.getByRole('button', { name: '生成设置', exact: true }).click()
   await expect(page.getByRole('heading', { name: '设置生成内容' })).toBeVisible()

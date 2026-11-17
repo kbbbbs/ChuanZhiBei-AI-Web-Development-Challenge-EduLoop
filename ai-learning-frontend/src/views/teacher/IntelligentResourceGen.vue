@@ -1,6 +1,6 @@
 <template>
   <div class="preparation-page workspace-page">
-    <header class="preparation-header">
+    <header v-if="!courseId" class="preparation-header">
       <div class="preparation-heading">
         <span class="preparation-heading-icon" aria-hidden="true"><el-icon><Reading /></el-icon></span>
         <div class="preparation-heading-copy">
@@ -37,6 +37,8 @@
         </div>
       </div>
     </header>
+
+    <div v-if="courseId" class="course-preparation-actions"><slot name="secondary-actions" /></div>
 
     <p v-if="contextBusy" class="context-lock-note" role="status">正在提交当前草稿，完成前不能切换草稿或新建备课。</p>
 
@@ -83,7 +85,7 @@
               class="stage-step"
               :aria-current="activeStep === index ? 'step' : undefined"
               :aria-label="step.title"
-              :disabled="changingStep || contextBusy || projectLoading"
+              :disabled="changingStep || contextBusy || projectLoading || (creationMode && index === 4 && project?.projectStatus !== 'PUBLISHED')"
               @click="goToStep(index)"
             >
               <span class="stage-number" aria-hidden="true">{{ index + 1 }}</span>
@@ -102,7 +104,7 @@
         <el-progress :percentage="project?.progress || 0" :stroke-width="10" />
       </div>
 
-      <div v-if="readyForApplication && activeStep > 0 && activeStep < 4" class="stage-actions">
+      <div v-if="!creationMode && readyForApplication && activeStep > 0 && activeStep < 4" class="stage-actions">
         <el-button :disabled="changingStep || contextBusy" @click="goToStep(4)">返回应用前检查</el-button>
       </div>
 
@@ -321,7 +323,7 @@
         <el-empty v-else description="尚未生成课时内容" />
         <div class="stage-actions between-actions">
           <el-button @click="goToStep(1)">返回骨架</el-button>
-          <div><el-button v-if="missingLessons.length" type="warning" plain :loading="regenerating" :disabled="stageActionDisabled" data-testid="fill-missing-lessons" @click="fillMissingLessons">补齐未完成的 {{ missingLessons.length }} 个课时</el-button><el-button :loading="regenerating" :disabled="stageActionDisabled" @click="retryLessons">重新生成未修改的课时</el-button><el-button type="primary" :loading="submitting" :disabled="stageActionDisabled" @click="approveLessonsAndGenerateQuestions">{{ config.includeQuestions ? '确认课时并生成题目' : '确认课时，进入发布' }}</el-button></div>
+          <div><el-button v-if="missingLessons.length" type="warning" plain :loading="regenerating" :disabled="stageActionDisabled" data-testid="fill-missing-lessons" @click="fillMissingLessons">补齐未完成的 {{ missingLessons.length }} 个课时</el-button><el-button :loading="regenerating" :disabled="stageActionDisabled" @click="retryLessons">重新生成未修改的课时</el-button><el-button type="primary" :loading="submitting" :disabled="stageActionDisabled" @click="approveLessonsAndGenerateQuestions">{{ config.includeQuestions ? '确认课时并生成题目' : creationMode ? '确认并完成备课' : '确认课时，进入发布' }}</el-button></div>
         </div>
       </section>
 
@@ -355,12 +357,13 @@
         <el-empty v-else :description="config.includeQuestions ? '尚未生成题目' : '当前草稿未选择生成章节题目'" />
         <div class="stage-actions between-actions">
           <el-button @click="goToStep(2)">返回课时</el-button>
-          <div v-if="config.includeQuestions"><el-button v-if="missingQuestionGroups.length" type="warning" plain :loading="regenerating" :disabled="stageActionDisabled" @click="fillMissingQuestions">补齐未完成的 {{ missingQuestionGroups.length }} 章题目</el-button><el-button :loading="regenerating" :disabled="stageActionDisabled" @click="retryQuestions">重新生成未修改的章节题目</el-button><el-button type="primary" :loading="submitting" :disabled="stageActionDisabled" @click="approveQuestions">确认题目并进入发布</el-button></div>
+          <div v-if="config.includeQuestions"><el-button v-if="missingQuestionGroups.length" type="warning" plain :loading="regenerating" :disabled="stageActionDisabled" @click="fillMissingQuestions">补齐未完成的 {{ missingQuestionGroups.length }} 章题目</el-button><el-button :loading="regenerating" :disabled="stageActionDisabled" @click="retryQuestions">重新生成未修改的章节题目</el-button><el-button type="primary" :loading="submitting" :disabled="stageActionDisabled" @click="approveQuestions">{{ creationMode ? '确认并完成备课' : '确认题目并进入发布' }}</el-button></div>
         </div>
       </section>
 
       <section v-else class="stage-panel publish-stage">
-        <div v-if="readyForApplication" class="publish-summary">
+        <el-result v-if="creationMode && project?.projectStatus === 'PUBLISHED' && lastApplicationId && !applicationRolledBack" class="creation-complete" icon="success" title="生成完成" />
+        <div v-else-if="readyForApplication" class="publish-summary">
           <el-icon><Check /></el-icon>
           <h3>{{ courseId ? '应用前检查' : '发布前检查' }}</h3>
           <p v-if="courseId">生成结果将应用到当前课程。默认追加，也可以在预览中明确选择要替换的课时。</p>
@@ -460,7 +463,10 @@ const narrow = useNarrowScreen()
 const { resolvedTheme } = useTheme()
 const configFormRef = ref()
 const project = ref(null)
-const projectStep = computed(() => stepFromStage(project.value?.currentStage))
+const projectStep = computed(() => {
+  if (props.creationMode && project.value?.currentStage === 'READY_TO_PUBLISH') return project.value.config?.includeQuestions === false ? 2 : 3
+  return stepFromStage(project.value?.currentStage)
+})
 const selectedStep = ref(null)
 const activeStep = computed(() => selectedStep.value ?? projectStep.value)
 const changingStep = ref(false)
@@ -520,7 +526,7 @@ const preparationSteps = computed(() => [
   { title: '章节骨架', description: '审核课程结构' },
   { title: '课时 Markdown', description: '审核教学正文' },
   { title: '章节题目', description: config.includeQuestions ? '审核题库内容' : '本次不生成' },
-  { title: props.courseId ? '应用草稿' : '发布草稿', description: '集中检查后写入' },
+  { title: props.courseId ? '生成完成' : '发布草稿', description: props.creationMode ? '课程内容已就绪' : '集中检查后写入' },
 ])
 const configurationReady = ref(false)
 const configurationStorageKey = computed(() => props.courseId ? `eduloop:course-preparation-config:${props.courseId}` : '')
@@ -1001,7 +1007,11 @@ async function approveLessonsAndGenerateQuestions() {
     if (res.code !== '200') return
     draftSave.clearLocal()
     res = config.includeQuestions ? await generatePreparationQuestions(target.id, 'missing') : await markPreparationReady(target.id)
-    if (res.code === '200' && isSameContext(target)) { applyProject(res.data); schedulePoll() }
+    if (res.code === '200' && isSameContext(target)) {
+      applyProject(res.data)
+      if (props.creationMode && !config.includeQuestions) await finishCreationPreparation(target)
+      else schedulePoll()
+    }
   } catch (error) {
     reportWriteFailure('课时未保存或题目未开始生成', error)
   } finally { submitting.value = false }
@@ -1015,7 +1025,10 @@ async function approveQuestions() {
     if (res.code !== '200') return
     draftSave.clearLocal()
     res = await markPreparationReady(target.id)
-    if (res.code === '200' && isSameContext(target)) applyProject(res.data)
+    if (res.code === '200' && isSameContext(target)) {
+      applyProject(res.data)
+      if (props.creationMode) await finishCreationPreparation(target)
+    }
   } catch (error) {
     reportWriteFailure('题目未保存', error)
   } finally { submitting.value = false }
@@ -1056,6 +1069,24 @@ function saveQuestionEdit() {
   questionDialogVisible.value = false
 }
 
+// The final review button explicitly confirms an append to the course being created.
+// The existing application endpoint retains version checks and idempotency.
+async function finishCreationPreparation(target) {
+  try {
+    if (!await draftSave.flush() || !isSameContext(target)) return
+    applicationPreview.value = requireSuccess(await previewPreparationApplication(target.id)).data
+    if (!isSameContext(target)) return
+    Object.keys(replacementTargets).forEach(key => delete replacementTargets[key])
+    if (applicationPreview.value.alreadyApplied) {
+      await readProject(target.id)
+      return
+    }
+    await applyApplication()
+  } catch (problem) {
+    reportWriteFailure('内容写入未完成，请重试确认', problem)
+  }
+}
+
 async function previewApplication() {
   if (!readyForApplication.value || contextBusy.value) return
   const target = pinEditingContext()
@@ -1088,7 +1119,7 @@ async function applyApplication() {
     await readProject(project.value.id)
     await loadRecentDrafts()
     ElMessage.success('生成内容已应用到当前课程')
-  } catch (problem) { reportWriteFailure('内容未应用，请重新预览后重试', problem) }
+  } catch (problem) { reportWriteFailure(props.creationMode ? '内容写入未完成，请重试确认' : '内容未应用，请重新预览后重试', problem) }
   finally { publishing.value = false }
 }
 async function rollbackApplication() {
@@ -1289,6 +1320,10 @@ onBeforeUnmount(() => {
 .markdown-editor { height: 560px; }
 .question-count { margin-left: var(--space-2); }
 .publish-stage { display: grid; place-items: center; }
+.course-preparation-actions { display: flex; justify-content: flex-end; }
+.course-preparation-actions:empty { display: none; }
+.creation-complete { padding-block: 70px; }
+.creation-complete :deep(.el-result__icon svg) { width: 88px; height: 88px; }
 .publish-summary { max-width: 760px; text-align: center; }
 .publish-summary > .el-icon { font-size: 56px; color: var(--positive); }
 .publish-summary h3 { font-size: var(--text-2xl); margin: var(--space-3) 0 var(--space-2); }

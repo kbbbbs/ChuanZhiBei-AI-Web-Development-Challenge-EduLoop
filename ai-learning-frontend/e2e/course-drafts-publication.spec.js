@@ -44,7 +44,7 @@ async function fixture(page, { role = 'teacher', userId = '7', classes = null, p
   return calls
 }
 
-test('completed courses and drafts expose distinct actions and preserve list state for basic editing', async ({ page }) => {
+test('completed courses and drafts expose distinct actions and preserve list filters with distinct basic editing entries', async ({ page }) => {
   const calls = await fixture(page)
   await page.goto('/courses?title=人工智能&pageNum=2&pageSize=5')
   await expect(page.getByRole('button', { name: '草稿箱', exact: true })).toBeVisible()
@@ -54,12 +54,7 @@ test('completed courses and drafts expose distinct actions and preserve list sta
   await expect(courseRow.getByRole('button', { name: '课程详情', exact: true })).toBeVisible()
   // A published course keeps a way to change its classes, so an emptied class list is never a dead end.
   await expect(page.getByRole('button', { name: '发布范围', exact: true }).first()).toBeEnabled()
-  await courseRow.getByRole('button', { name: '编辑信息', exact: true }).click()
-  await expect(page).toHaveURL(/\/courses\/create\?id=41&returnTo=/)
-  const editUrl = new URL(page.url())
-  const returnUrl = new URL(editUrl.searchParams.get('returnTo'), page.url())
-  expect(returnUrl.pathname).toBe('/courses')
-  expect(Object.fromEntries(returnUrl.searchParams)).toEqual({ title: '人工智能', pageNum: '2', pageSize: '5' })
+  await expect(courseRow.getByRole('button', { name: '编辑信息', exact: true })).toHaveCount(0)
   await page.goto('/courses/drafts')
   await expect(page.getByRole('heading', { name: '草稿箱', exact: true })).toBeVisible()
   await expect(page.getByRole('button', { name: '继续编辑', exact: true })).toBeVisible()
