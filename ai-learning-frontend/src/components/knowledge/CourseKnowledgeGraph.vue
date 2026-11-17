@@ -137,6 +137,7 @@
         <div class="graph-layout">
           <div class="graph-stage" aria-label="知识点关系画布">
             <KnowledgeGraphCanvas
+              class="course-graph-canvas"
               ref="network"
               :title="graph.title || '课程知识图谱'"
               :nodes="canvasNodes"
@@ -219,6 +220,7 @@
         此章节示范来自 d6bb3d9，用于体验原版图谱的动态展示与交互。
       </p>
       <KnowledgeGraphCanvas
+        class="course-graph-canvas"
         :title="chapterExample.title"
         :nodes="exampleNodes"
         :edges="exampleEdges"
@@ -596,6 +598,9 @@ onBeforeUnmount(() => {
 <style scoped>
 .course-graph {
   min-width: 0;
+}
+.course-graph-canvas :deep(.presentation-heading h2) {
+  color: #e9f1ff;
 }
 .graph-head,
 .graph-actions,

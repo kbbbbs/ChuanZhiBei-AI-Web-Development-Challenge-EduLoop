@@ -134,6 +134,7 @@ test("course graph restores the original Cytoscape motion and presentation contr
   await page.getByRole("button", { name: "播放动态", exact: true }).click();
   await page.getByRole("button", { name: "全屏展示", exact: true }).click();
   await expect(stage).toHaveAttribute("data-presentation", "true");
+  await expect(stage.locator(".presentation-heading h2")).toHaveCSS("color", "rgb(233, 241, 255)");
   const box = await stage.boundingBox(),
     viewport = page.viewportSize();
   expect(box.x).toBe(0);
