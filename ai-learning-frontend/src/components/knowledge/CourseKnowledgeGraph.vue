@@ -10,10 +10,11 @@
         <p v-if="graph.nodes.length">
           {{ graph.nodes.length }} 个知识点 ·
           {{ graph.relations.length }} 条关系
+          <span v-if="graph.storage === 'NEO4J'"> · Neo4j 图数据库</span>
         </p>
       </div>
       <div class="graph-actions">
-        <el-button @click="showExample = true">算法双语示例</el-button>
+        <el-button @click="showExample = true">章节示范</el-button>
         <el-button
           v-if="canManage && !running"
           type="primary"
@@ -72,15 +73,57 @@
             placeholder="搜索知识点"
             aria-label="搜索知识点"
           />
-          <el-select v-model="layout" aria-label="图谱布局" @change="arrange">
-            <el-option label="环形布局" value="circle" />
-            <el-option label="网格布局" value="grid" />
+          <el-select v-model="relationType" aria-label="关系类型">
+            <el-option label="全部关系" value="" />
+            <el-option
+              v-for="type in relationTypes"
+              :key="type"
+              :label="relationLabels[type] || type"
+              :value="type"
+            />
           </el-select>
-          <el-button @click="resetView">重置视图</el-button>
-          <el-button v-if="selectedId" link @click="selectedId = ''"
-            >清除节点筛选</el-button
+        </div>
+        <div class="path-controls" aria-label="知识关联路径">
+          <el-select
+            v-model="pathFrom"
+            filterable
+            placeholder="起点知识点"
+            aria-label="起点知识点"
+          >
+            <el-option
+              v-for="node in graph.nodes"
+              :key="node.id"
+              :label="node.label"
+              :value="node.id"
+            />
+          </el-select>
+          <span aria-hidden="true">→</span>
+          <el-select
+            v-model="pathTo"
+            filterable
+            placeholder="终点知识点"
+            aria-label="终点知识点"
+          >
+            <el-option
+              v-for="node in graph.nodes"
+              :key="node.id"
+              :label="node.label"
+              :value="node.id"
+            />
+          </el-select>
+          <el-button
+            :disabled="!pathFrom || !pathTo || pathFrom === pathTo"
+            :loading="querying"
+            @click="findPath"
+            >查找关联路径</el-button
+          >
+          <el-button v-if="pathIds.length" link @click="clearPath"
+            >清除路径</el-button
           >
         </div>
+        <p v-if="queryNotice" role="status" class="graph-status">
+          {{ queryNotice }}
+        </p>
         <div v-if="search.trim()" class="search-matches">
           <el-button
             v-for="node in matchingNodes"
@@ -93,34 +136,48 @@
         </div>
         <div class="graph-layout">
           <div class="graph-stage" aria-label="知识点关系画布">
-            <VueFlow
-              ref="flow"
-              v-model:nodes="flowNodes"
-              :edges="flowEdges"
-              :min-zoom="0.1"
-              :max-zoom="3"
-              fit-view-on-init
-              :nodes-draggable="true"
-              :pan-on-drag="true"
-              @node-click="selectNode($event.node.id)"
-              @pane-click="selectedId = ''"
+            <KnowledgeGraphCanvas
+              ref="network"
+              :title="graph.title || '课程知识图谱'"
+              :nodes="canvasNodes"
+              :edges="canvasEdges"
+              :selected-id="selectedRelationId || selectedId"
+              :relation-type="relationType"
+              :path-ids="pathIds"
+              @node-select="selectNode"
+              @edge-select="selectRelation"
+              @clear-selection="clearSelection"
             />
           </div>
           <aside class="graph-details">
+            <template v-if="selectedRelation">
+              <h3>
+                {{ nodeLabel(selectedRelation.source) }} →
+                {{ nodeLabel(selectedRelation.target) }}
+              </h3>
+              <p class="node-description">{{ selectedRelation.label }}</p>
+              <RagCitations
+                :course-id="courseId"
+                :citations="selectedRelation.citations || []"
+              />
+            </template>
             <template v-if="selectedNode">
               <h3>{{ selectedNode.label }}</h3>
               <p class="node-description">
-                {{ selectedNode.description || '查看关联关系与参考资料。' }}
+                {{ selectedNode.description || "查看关联关系与参考资料。" }}
               </p>
               <el-button type="primary" plain @click="askAboutNode"
                 >围绕此知识点提问</el-button
+              >
+              <el-button :loading="querying" @click="exploreNode"
+                >查看相邻知识</el-button
               >
               <RagCitations
                 :course-id="courseId"
                 :citations="selectedNode.citations || []"
               />
             </template>
-            <h3>{{ selectedNode ? '关联关系' : '关系明细' }}</h3>
+            <h3>{{ selectedNode ? "关联关系" : "关系明细" }}</h3>
             <el-empty
               v-if="!visibleRelations.length"
               description="暂无关联关系"
@@ -137,12 +194,12 @@
               <button @click="selectNode(relation.source)">
                 {{ nodeLabel(relation.source) }}
               </button>
-              <span>{{ relation.label || '关联' }} →</span>
+              <span>{{ relation.label || "关联" }} →</span>
               <button @click="selectNode(relation.target)">
                 {{ nodeLabel(relation.target) }}
               </button>
               <RagCitations
-                v-if="selectedNode"
+                v-if="selectedNode || pathIds.length || selectedRelation"
                 :course-id="courseId"
                 :citations="relation.citations || []"
               />
@@ -154,311 +211,386 @@
 
     <el-dialog
       v-model="showExample"
-      title="算法双语示例"
+      title="机器学习概述 · 章节示范"
       width="min(1250px, 96vw)"
       destroy-on-close
     >
       <p class="example-note">
-        此预设示例用于体验图谱交互。当前课程生成结果展示在课程知识图谱中。
+        此章节示范来自 d6bb3d9，用于体验原版图谱的动态展示与交互。
       </p>
-      <AlgorithmBilingualGraph />
+      <KnowledgeGraphCanvas
+        :title="chapterExample.title"
+        :nodes="exampleNodes"
+        :edges="exampleEdges"
+      />
     </el-dialog>
   </section>
 </template>
 
 <script setup>
-import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue'
-import { useRouter } from 'vue-router'
-import { VueFlow } from '@vue-flow/core'
-import '@vue-flow/core/dist/style.css'
-import '@vue-flow/core/dist/theme-default.css'
-import { useUserStore } from '@/store/user'
-import { useAssistant } from '@/composables/useAssistant'
+import { computed, nextTick, onBeforeUnmount, ref, watch } from "vue";
+import { useRouter } from "vue-router";
+import KnowledgeGraphCanvas from "./KnowledgeGraphCanvas.vue";
+import { useUserStore } from "@/store/user";
+import { useAssistant } from "@/composables/useAssistant";
 import {
   cancelCourseGraph,
   generateCourseGraph,
   getCourseGraph,
-} from '@/api/courseGraph'
-import AlgorithmBilingualGraph from './AlgorithmBilingualGraph.vue'
-import RagCitations from './RagCitations.vue'
+  getGraphNeighbors,
+  getGraphPath,
+} from "@/api/courseGraph";
+import { chapterGraph as chapterExample } from "@/data/machineLearningChapterGraph";
+import RagCitations from "./RagCitations.vue";
 
-const props = defineProps({ courseId: { type: Number, required: true } })
+const props = defineProps({ courseId: { type: Number, required: true } });
 const user = useUserStore(),
   router = useRouter(),
-  assistant = useAssistant()
-const graph = ref({ nodes: [], relations: [], canManage: false })
+  assistant = useAssistant();
+const graph = ref({ nodes: [], relations: [], canManage: false });
 const loading = ref(false),
   submitting = ref(false),
-  stopping = ref(false)
-const error = ref(''),
+  stopping = ref(false);
+const error = ref(""),
   forbidden = ref(false),
-  search = ref(''),
-  selectedId = ref('')
-const layout = ref('circle'),
-  flow = ref(null),
-  flowNodes = ref([]),
-  showExample = ref(false)
+  search = ref(""),
+  selectedId = ref("");
+const relationType = ref(""),
+  network = ref(null),
+  selectedRelationId = ref(""),
+  showExample = ref(false);
+const pathFrom = ref(""),
+  pathTo = ref(""),
+  pathIds = ref([]),
+  querying = ref(false),
+  queryNotice = ref("");
+const relationLabels = {
+  HAS_CHAPTER: "包含章节",
+  COVERS: "涉及知识",
+  IS_A: "属于",
+  HAS_TASK: "任务类型",
+  HAS_EXAMPLE: "示例",
+  USED_FOR: "用于",
+  MEASURED_BY: "评价指标",
+  PREREQUISITE_FOR: "先修关系",
+  RELATED_TO: "相关知识",
+};
+const exampleNodes = chapterExample.nodes.map((node) => ({
+  ...node,
+  name: node.label,
+  type: ["optimization", "gradient"].includes(node.id)
+    ? "ALGORITHM"
+    : node.id === "model"
+      ? "MODEL"
+      : "CONCEPT",
+}));
+const exampleEdges = chapterExample.relations.map((edge) => ({
+  ...edge,
+  type: edge.kind === "learning" ? "PREREQUISITE_FOR" : "RELATED_TO",
+}));
 let version = 0,
   timer = null,
-  controller = null
-const job = computed(() => graph.value.job || {})
+  controller = null,
+  querySequence = 0;
+const job = computed(() => graph.value.job || {});
 const running = computed(() =>
-  ['RUNNING', 'PENDING', 'QUEUED', 'GENERATING'].includes(
-    String(job.value.status || graph.value.status || '').toUpperCase(),
+  ["RUNNING", "PENDING", "QUEUED", "GENERATING"].includes(
+    String(job.value.status || graph.value.status || "").toUpperCase(),
   ),
-)
+);
 const canManage = computed(
   () => user.isTeacher && graph.value.canManage === true,
-)
-const retryable = computed(() => ['FAILED', 'INTERRUPTED', 'CANCELLED'].includes(job.value.status))
-const savedChunks = computed(() => Number(job.value.savedChunks || 0))
-const generateLabel = computed(() => retryable.value
-  ? (savedChunks.value ? '继续生成' : '重新生成')
-  : (graph.value.nodes.length ? '更新知识图谱' : '生成知识图谱'))
+);
+const retryable = computed(() =>
+  ["FAILED", "INTERRUPTED", "CANCELLED"].includes(job.value.status),
+);
+const savedChunks = computed(() => Number(job.value.savedChunks || 0));
+const generateLabel = computed(() =>
+  retryable.value
+    ? savedChunks.value
+      ? "继续生成"
+      : "重新生成"
+    : graph.value.nodes.length
+      ? "更新知识图谱"
+      : "生成知识图谱",
+);
 const emptyDescription = computed(() => {
-  if (running.value) return '图谱生成中'
-  if (!canManage.value) return '当前课程暂无已开放的知识图谱'
-  if (retryable.value && savedChunks.value) return '已保存部分进度，点击继续生成完成知识图谱。'
-  if (retryable.value) return '上次生成未完成，点击重新生成。'
-  if (job.value.status === 'COMPLETED') return '已处理全部可用资料，未提取到知识点，可更新资料后重新生成。'
-  return '点击生成知识图谱，使用课程中已处理完成的资料。'
-})
+  if (running.value) return "图谱生成中";
+  if (!canManage.value) return "当前课程暂无已开放的知识图谱";
+  if (retryable.value && savedChunks.value)
+    return "已保存部分进度，点击继续生成完成知识图谱。";
+  if (retryable.value) return "上次生成未完成，点击重新生成。";
+  if (job.value.status === "COMPLETED")
+    return "已处理全部可用资料，未提取到知识点，可更新资料后重新生成。";
+  return "点击生成知识图谱，使用课程中已处理完成的资料。";
+});
 const jobError = computed(() =>
-  ['FAILED', 'INTERRUPTED', 'CANCELLED'].includes(
+  ["FAILED", "INTERRUPTED", "CANCELLED"].includes(
     String(job.value.status).toUpperCase(),
   )
     ? job.value.error ||
       job.value.errorMessage ||
-      (job.value.status === 'CANCELLED'
-        ? '图谱生成已停止，可以重新生成。'
-        : '图谱生成未完成，请重新生成。')
-    : '',
-)
+      (job.value.status === "CANCELLED"
+        ? "图谱生成已停止，可以重新生成。"
+        : "图谱生成未完成，请重新生成。")
+    : "",
+);
 const progressCurrent = computed(() =>
   Number(
     job.value.currentChunk ?? job.value.current_chunk ?? job.value.current ?? 0,
   ),
-)
+);
 const progressTotal = computed(() =>
   Number(
     job.value.totalChunks ?? job.value.total_chunks ?? job.value.total ?? 0,
   ),
-)
+);
 const sourceSummary = computed(() => {
-  if (!graph.value.generatedAt && !graph.value.nodes.length) return ''
-  const summary = graph.value.sourceSummary
-  if (typeof summary === 'string') return summary
-  if (!summary || typeof summary !== 'object') return ''
+  if (!graph.value.generatedAt && !graph.value.nodes.length) return "";
+  const summary = graph.value.sourceSummary;
+  if (typeof summary === "string") return summary;
+  if (!summary || typeof summary !== "object") return "";
   const included =
-    summary.includedChunks ?? summary.included_chunks ?? summary.included ?? 0
+    summary.includedChunks ?? summary.included_chunks ?? summary.included ?? 0;
   const available =
     summary.availableChunks ??
     summary.available_chunks ??
     summary.available ??
-    included
+    included;
   const docs =
-    summary.includedDocuments ?? summary.includedDocs ?? summary.included_docs
+    summary.includedDocuments ?? summary.includedDocs ?? summary.included_docs;
   const processing =
     summary.processingDocuments ??
     summary.processingDocs ??
     summary.processing_docs ??
-    0
-  return `${docs == null ? '' : `已使用 ${docs} 份资料，`}已覆盖片段 ${included}/${available}${summary.truncated ? '，本次采用部分片段生成' : ''}${processing ? `，另有 ${processing} 份资料正在处理` : ''}`
-})
+    0;
+  return `${docs == null ? "" : `已使用 ${docs} 份资料，`}已覆盖片段 ${included}/${available}${summary.truncated ? "，本次采用部分片段生成" : ""}${processing ? `，另有 ${processing} 份资料正在处理` : ""}`;
+});
 const selectedNode = computed(() =>
   graph.value.nodes.find(
     (node) => String(node.id) === String(selectedId.value),
   ),
-)
+);
 const matchingNodes = computed(() =>
   graph.value.nodes
     .filter((node) =>
-      `${node.label} ${node.description || ''}`
+      `${node.label} ${node.description || ""}`
         .toLowerCase()
         .includes(search.value.trim().toLowerCase()),
     )
     .slice(0, 30),
-)
+);
 const visibleRelations = computed(() =>
   graph.value.relations.filter(
     (relation) =>
-      !selectedId.value ||
-      String(relation.source) === String(selectedId.value) ||
-      String(relation.target) === String(selectedId.value),
+      (!relationType.value ||
+        (relation.type || "RELATED_TO") === relationType.value) &&
+      (pathIds.value.length
+        ? pathIds.value.includes(relation.id)
+        : selectedRelationId.value
+          ? relation.id === selectedRelationId.value
+          : !selectedId.value ||
+            String(relation.source) === String(selectedId.value) ||
+            String(relation.target) === String(selectedId.value)),
   ),
-)
+);
 const nodeLabel = (id) =>
   graph.value.nodes.find((node) => String(node.id) === String(id))?.label ||
-  '知识点'
-const flowEdges = computed(() =>
-  graph.value.relations.map((relation, index) => ({
-    id: String(relation.id || `relation-${index}`),
-    source: String(relation.source),
-    target: String(relation.target),
-    label: relation.label || '关联',
-    style: {
-      stroke: 'var(--accent)',
-      opacity:
-        !selectedId.value ||
-        relation.source === selectedId.value ||
-        relation.target === selectedId.value
-          ? 1
-          : 0.2,
-    },
-    labelStyle: { fill: 'var(--text-body)', fontSize: '11px' },
+  "知识点";
+const selectedRelation = computed(() =>
+  graph.value.relations.find((item) => item.id === selectedRelationId.value),
+);
+const relationTypes = computed(() => [
+  ...new Set(graph.value.relations.map((item) => item.type || "RELATED_TO")),
+]);
+const canvasNodes = computed(() =>
+  graph.value.nodes.map((node) => ({
+    ...node,
+    name: node.label,
+    type: ["CONCEPT", "TASK", "ALGORITHM", "MODEL", "METRIC"].includes(
+      node.type || node.category,
+    )
+      ? node.type || node.category
+      : "CONCEPT",
   })),
-)
+);
+const canvasEdges = computed(() =>
+  graph.value.relations.map((edge, index) => ({
+    ...edge,
+    id: String(edge.id || `relation-${index}`),
+    type: edge.type || "RELATED_TO",
+  })),
+);
 
-function arrange() {
-  const nodes = graph.value.nodes
-  const columns = Math.ceil(Math.sqrt(nodes.length))
-  const extent =
-    (Math.floor(Math.sqrt(Math.max(0, nodes.length - 1) / 8)) + 1) * 250
-  flowNodes.value = nodes.map((node, index) => {
-    const ring = Math.floor(Math.sqrt(index / 8))
-    const ringStart = 8 * ring * ring
-    const ringCount = Math.min(8 * (2 * ring + 1), nodes.length - ringStart)
-    const radius = (ring + 1) * 250
-    const angle = ((index - ringStart) * 2 * Math.PI) / ringCount
-    const position =
-      layout.value === 'grid'
-        ? { x: (index % columns) * 230, y: Math.floor(index / columns) * 110 }
-        : {
-            x: extent + radius * Math.cos(angle),
-            y: extent + radius * Math.sin(angle),
-          }
-    return {
-      id: String(node.id),
-      label: node.label,
-      data: { label: node.label },
-      position,
-    }
-  })
-  nextTick(resetView)
-}
-function resetView() {
-  flow.value?.fitView({ padding: 0.2, duration: 200 })
+function clearSelection() {
+  selectedId.value = "";
+  selectedRelationId.value = "";
+  clearPath();
 }
 function selectNode(id) {
-  selectedId.value = String(id)
-  nextTick(() =>
-    flow.value?.fitView({
-      nodes: [String(id)],
-      padding: 0.4,
-      minZoom: 0.8,
-      maxZoom: 1.2,
-      duration: 200,
-    }),
-  )
+  if (querying.value) clearPath();
+  selectedRelationId.value = "";
+  selectedId.value = String(id);
+  nextTick(() => network.value?.focus(String(id)));
 }
+function selectRelation(id) {
+  selectedId.value = "";
+  selectedRelationId.value = String(id);
+  nextTick(() => network.value?.focusRelation(String(id)));
+}
+function clearPath() {
+  querySequence++;
+  pathIds.value = [];
+  queryNotice.value = "";
+  querying.value = false;
+}
+async function queryGraph(request) {
+  const current = version;
+  const sequence = ++querySequence;
+  querying.value = true;
+  queryNotice.value = "";
+  try {
+    const result = await request();
+    if (current !== version || sequence !== querySequence) return;
+    pathIds.value = [
+      ...result.nodes.map((node) => node.id),
+      ...result.relations.map((edge) => edge.id),
+    ];
+    queryNotice.value = pathIds.value.length
+      ? `已找到 ${result.relations.length} 条关联关系${result.truncated ? "，本次仅显示部分结果，可缩小关系范围继续查看" : ""}`
+      : "未找到可访问的关联路径";
+  } catch (problem) {
+    if (current === version && sequence === querySequence)
+      queryNotice.value = problem.message || "关联查询失败，请重试";
+  } finally {
+    if (current === version && sequence === querySequence)
+      querying.value = false;
+  }
+}
+function exploreNode() {
+  if (selectedId.value)
+    queryGraph(() =>
+      getGraphNeighbors(
+        props.courseId,
+        selectedId.value,
+        1,
+        relationType.value,
+      ),
+    );
+}
+function findPath() {
+  queryGraph(() => getGraphPath(props.courseId, pathFrom.value, pathTo.value));
+}
+watch([pathFrom, pathTo, relationType], clearPath);
 function askAboutNode() {
-  if (!selectedNode.value) return
+  if (!selectedNode.value) return;
   assistant.stateFor({ courseId: props.courseId }).draft =
-    `请结合本课程资料解释“${selectedNode.value.label}”，并说明它与相关知识点的关系。`
+    `请结合本课程资料解释“${selectedNode.value.label}”，并说明它与相关知识点的关系。`;
   router.push({
-    path: '/knowledge-base',
+    path: "/knowledge-base",
     query: { courseId: String(props.courseId) },
-  })
+  });
 }
 function schedule() {
-  clearTimeout(timer)
-  if (running.value) timer = setTimeout(() => load(false), 1200)
+  clearTimeout(timer);
+  if (running.value) timer = setTimeout(() => load(false), 1200);
 }
 async function load(initial = true) {
-  clearTimeout(timer)
+  clearTimeout(timer);
   const current = version,
-    courseId = props.courseId
-  controller?.abort()
-  controller = new AbortController()
-  if (initial) loading.value = true
-  error.value = ''
-  forbidden.value = false
+    courseId = props.courseId;
+  controller?.abort();
+  controller = new AbortController();
+  if (initial) loading.value = true;
+  error.value = "";
+  forbidden.value = false;
   try {
-    const result = await getCourseGraph(courseId, { signal: controller.signal })
-    if (current !== version || courseId !== props.courseId) return
-    const previous = JSON.stringify(graph.value.nodes)
+    const result = await getCourseGraph(courseId, {
+      signal: controller.signal,
+    });
+    if (current !== version || courseId !== props.courseId) return;
     graph.value = {
       ...result,
       nodes: Array.isArray(result.nodes) ? result.nodes : [],
       relations: Array.isArray(result.relations) ? result.relations : [],
-    }
-    if (JSON.stringify(graph.value.nodes) !== previous) arrange()
-    if (!selectedNode.value) selectedId.value = ''
-    schedule()
+    };
+    if (!selectedNode.value) selectedId.value = "";
+    schedule();
   } catch (problem) {
-    if (current !== version || problem.code === 'ERR_CANCELED') return
-    graph.value = { nodes: [], relations: [], canManage: false }
-    flowNodes.value = []
-    selectedId.value = ''
+    if (current !== version || problem.code === "ERR_CANCELED") return;
+    graph.value = { nodes: [], relations: [], canManage: false };
+    selectedId.value = "";
     error.value =
       problem?.response?.data?.msg ||
       problem.message ||
-      '知识图谱读取失败，请重试'
+      "知识图谱读取失败，请重试";
     forbidden.value =
-      String(problem?.response?.status || problem.code) === '403'
+      String(problem?.response?.status || problem.code) === "403";
   } finally {
-    if (current === version) loading.value = false
+    if (current === version) loading.value = false;
   }
 }
 async function generate() {
   const current = version,
-    courseId = props.courseId
-  submitting.value = true
-  error.value = ''
+    courseId = props.courseId;
+  submitting.value = true;
+  error.value = "";
   try {
     const requestId =
       globalThis.crypto?.randomUUID?.() ||
-      `${Date.now()}-${Math.random().toString(36).slice(2)}`
-    const created = await generateCourseGraph(courseId, requestId)
-    if (current !== version || courseId !== props.courseId) return
-    graph.value = { ...graph.value, job: created.job || created }
-    await load(false)
+      `${Date.now()}-${Math.random().toString(36).slice(2)}`;
+    const created = await generateCourseGraph(courseId, requestId);
+    if (current !== version || courseId !== props.courseId) return;
+    graph.value = { ...graph.value, job: created.job || created };
+    await load(false);
   } catch (problem) {
     if (current === version)
       error.value =
         problem?.response?.data?.msg ||
         problem.message ||
-        '无法开始生成，请重试'
+        "无法开始生成，请重试";
   } finally {
-    if (current === version) submitting.value = false
+    if (current === version) submitting.value = false;
   }
 }
 async function stop() {
-  if (!job.value.id) return
+  if (!job.value.id) return;
   const current = version,
     courseId = props.courseId,
-    jobId = job.value.id
-  stopping.value = true
+    jobId = job.value.id;
+  stopping.value = true;
   try {
-    await cancelCourseGraph(courseId, jobId)
-    if (current === version && courseId === props.courseId) await load(false)
+    await cancelCourseGraph(courseId, jobId);
+    if (current === version && courseId === props.courseId) await load(false);
   } catch (problem) {
     if (current === version)
       error.value =
-        problem?.response?.data?.msg || problem.message || '停止失败，请重试'
+        problem?.response?.data?.msg || problem.message || "停止失败，请重试";
   } finally {
-    if (current === version) stopping.value = false
+    if (current === version) stopping.value = false;
   }
 }
 watch(
   () => props.courseId,
   () => {
-    version++
-    selectedId.value = ''
-    search.value = ''
-    submitting.value = false
-    stopping.value = false
-    graph.value = { nodes: [], relations: [], canManage: false }
-    flowNodes.value = []
-    load()
+    version++;
+    clearSelection();
+    pathFrom.value = "";
+    pathTo.value = "";
+    querying.value = false;
+    search.value = "";
+    submitting.value = false;
+    stopping.value = false;
+    graph.value = { nodes: [], relations: [], canManage: false };
+    load();
   },
   { immediate: true },
-)
+);
 onBeforeUnmount(() => {
-  version++
-  clearTimeout(timer)
-  controller?.abort()
-})
+  version++;
+  clearTimeout(timer);
+  controller?.abort();
+});
 </script>
 
 <style scoped>
@@ -472,6 +604,19 @@ onBeforeUnmount(() => {
   gap: 12px;
   align-items: center;
   flex-wrap: wrap;
+}
+.path-controls {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+  margin-bottom: 16px;
+}
+.path-controls .el-select {
+  width: min(220px, 100%);
+}
+.graph-stage :deep(.network-wrap:not(.is-presenting)) {
+  border-radius: var(--radius-lg);
 }
 .graph-head {
   justify-content: space-between;
@@ -504,14 +649,14 @@ onBeforeUnmount(() => {
   gap: 18px;
 }
 .graph-stage {
-  height: 570px;
+  min-width: 0;
   border: 1px solid var(--line-default);
   border-radius: var(--radius-lg);
   background: var(--surface-base);
 }
 .graph-details {
   min-width: 0;
-  max-height: 570px;
+  max-height: 640px;
   overflow: auto;
   padding: 16px;
   border: 1px solid var(--line-default);
@@ -549,19 +694,12 @@ onBeforeUnmount(() => {
   gap: 8px;
   margin-bottom: 12px;
 }
-:deep(.vue-flow__node-default) {
-  background: var(--surface-base);
-  color: var(--text-strong);
-  border-color: var(--accent);
-  border-radius: 9px;
-  overflow-wrap: anywhere;
-}
 @media (max-width: 950px) {
   .graph-layout {
     grid-template-columns: minmax(0, 1fr);
   }
   .graph-stage {
-    height: 460px;
+    min-width: 0;
   }
   .graph-details {
     max-height: none;
@@ -575,7 +713,7 @@ onBeforeUnmount(() => {
     gap: 8px;
   }
   .graph-stage {
-    height: 390px;
+    min-width: 0;
   }
   .graph-actions {
     gap: 6px;

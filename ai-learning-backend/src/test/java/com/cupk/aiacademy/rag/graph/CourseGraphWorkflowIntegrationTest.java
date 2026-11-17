@@ -79,6 +79,7 @@ class CourseGraphWorkflowIntegrationTest {
     @Autowired JdbcTemplate db;
     @Autowired ObjectMapper json;
     @MockBean ChatModelClient model;
+    @MockBean Neo4jCourseGraphStore graphStorage;
     int course;
     int classroom;
     String mainDocument;
@@ -87,6 +88,33 @@ class CourseGraphWorkflowIntegrationTest {
     @BeforeEach
     void prepare() {
         reset(model);
+        Map<String, List<Map<String, Object>>> stored =
+                new java.util.concurrent.ConcurrentHashMap<>();
+        doAnswer(
+                        call -> {
+                            stored.put(call.getArgument(0), call.getArgument(1));
+                            return null;
+                        })
+                .when(graphStorage)
+                .save(anyString(), anyList());
+        when(graphStorage.read(anyString(), anyList()))
+                .thenAnswer(
+                        call -> {
+                            var sources =
+                                    call.<List<com.cupk.aiacademy.rag.RagSearchHit>>getArgument(1);
+                            var ids =
+                                    sources.stream()
+                                            .map(com.cupk.aiacademy.rag.RagSearchHit::chunkId)
+                                            .collect(java.util.stream.Collectors.toSet());
+                            return stored.getOrDefault(call.getArgument(0), List.of()).stream()
+                                    .filter(
+                                            fragment ->
+                                                    ids.contains(
+                                                            ((com.cupk.aiacademy.rag.RagSearchHit)
+                                                                            fragment.get("source"))
+                                                                    .chunkId()))
+                                    .toList();
+                        });
         course = IDS.incrementAndGet();
         classroom = course;
         db.update(
@@ -193,6 +221,33 @@ class CourseGraphWorkflowIntegrationTest {
         assertThrows(ForbiddenException.class, () -> graphs.read(course));
         login(1, "admin");
         assertThrows(ForbiddenException.class, () -> graphs.read(course));
+    }
+
+    @Test
+    void unavailableGraphDatabaseKeepsAuthorizedKeywordRetrievalAndReportsTheMissingGraph()
+            throws Exception {
+        generate();
+        login(3, "student");
+        when(graphStorage.read(anyString(), anyList()))
+                .thenThrow(
+                        new com.cupk.aiacademy.rag.RagAccessException("503", "Neo4j unavailable"));
+        var response = knowledge.searchForCourse(course, "梯度下降", 3, 5);
+        assertEquals("200", response.getCode());
+        var found = json.convertValue(response.getData(), RagSearchResponse.class);
+        assertFalse(found.hits().isEmpty());
+        assertTrue(found.graphPaths().isEmpty());
+        assertTrue(found.warning().contains("Neo4j"));
+        doAnswer(
+                        call -> {
+                            db.update(
+                                    "UPDATE t_teaching_class SET course_open=FALSE WHERE id=?",
+                                    classroom);
+                            throw new com.cupk.aiacademy.rag.RagAccessException(
+                                    "503", "Neo4j unavailable");
+                        })
+                .when(graphStorage)
+                .read(anyString(), anyList());
+        assertEquals("403", knowledge.searchForCourse(course, "梯度下降", 3, 5).getCode());
     }
 
     private void generate() throws Exception {

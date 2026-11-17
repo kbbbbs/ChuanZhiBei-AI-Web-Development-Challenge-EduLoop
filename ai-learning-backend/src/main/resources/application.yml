@@ -55,6 +55,14 @@ mybatis-plus:
 server:
   port: 8080
 spring:
+  neo4j:
+    uri: ${NEO4J_URI:bolt://127.0.0.1:7687}
+    authentication:
+      username: ${NEO4J_USERNAME:neo4j}
+      password: ${NEO4J_PASSWORD:}
+  data:
+    neo4j:
+      database: ${NEO4J_DATABASE:neo4j}
   # Only the explicitly configured guarded models are created; no SDK GPT defaults.
   autoconfigure:
     exclude: org.springframework.ai.autoconfigure.openai.OpenAiAutoConfiguration
@@ -110,6 +118,8 @@ agent:
     min-confidence: 0.6
 
 rag:
+  graph:
+    enabled: ${RAG_GRAPH_ENABLED:false}
   retrieval:
     rrf-k: ${RAG_RETRIEVAL_RRF_K:1}
     candidate-limit: ${RAG_RETRIEVAL_CANDIDATE_LIMIT:20}

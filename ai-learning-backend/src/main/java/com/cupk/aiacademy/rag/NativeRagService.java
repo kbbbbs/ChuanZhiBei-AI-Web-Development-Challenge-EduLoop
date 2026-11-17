@@ -584,7 +584,17 @@ public class NativeRagService {
     private RagSearchResponse enrichCourse(Integer courseId,String query,int limit,List<Map<String,Object>> rows,
             RagSearchResponse baseline,Runnable stillAuthorized,Integer visualActor) {
         if(courseGraphs==null)return baseline;
-        var graph=courseGraphs.read(courseId);
+        Map<String, Object> graph;
+        try {
+            graph = courseGraphs.read(courseId);
+        } catch (RagAccessException unavailable) {
+            if (!"503".equals(unavailable.code())) throw unavailable;
+            stillAuthorized.run();
+            String warning = (baseline.warning() == null ? "" : baseline.warning() + "；")
+                    + "Neo4j 图谱暂不可用，本次使用已授权的课程资料检索。";
+            return new RagSearchResponse(baseline.hits(), baseline.mode(), warning,
+                    baseline.actualMode(), baseline.degradedReason(), baseline.indexVersions(), List.of());
+        }
         var candidates=rows.stream().map(row->hit(row,0)).toList();
         var enriched=GraphRagEnricher.enrich(courseId,query,graph,baseline,candidates,limit);
         if(enriched!=baseline && visualActor!=null) {

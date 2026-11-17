@@ -54,6 +54,7 @@ public class CourseKnowledgeGraphService {
     private final RagAuthorizationService authorization;
     private final CourseKnowledgeService libraries;
     private final ChatModelClient model;
+    private final Neo4jCourseGraphStore graphStore;
     private final TransactionTemplate transactions;
     private final ExecutorService workers = Executors.newVirtualThreadPerTaskExecutor();
     private final Map<String, Future<?>> running = new ConcurrentHashMap<>();
@@ -64,13 +65,15 @@ public class CourseKnowledgeGraphService {
             PermissionService permissions,
             RagAuthorizationService authorization,
             CourseKnowledgeService libraries,
-            ChatModelClient model) {
+            ChatModelClient model,
+            Neo4jCourseGraphStore graphStore) {
         this.db = db;
         this.json = json;
         this.permissions = permissions;
         this.authorization = authorization;
         this.libraries = libraries;
         this.model = model;
+        this.graphStore = graphStore;
         transactions =
                 new TransactionTemplate(
                         new DataSourceTransactionManager(
@@ -83,7 +86,13 @@ public class CourseKnowledgeGraphService {
                 "CREATE TABLE IF NOT EXISTS course_graph_snapshot(course_id INT PRIMARY"
                     + " KEY,graph_json MEDIUMTEXT NOT NULL,sources_json MEDIUMTEXT NOT"
                     + " NULL,source_summary_json MEDIUMTEXT NOT NULL,generated_at TIMESTAMP DEFAULT"
-                    + " CURRENT_TIMESTAMP)");
+                    + " CURRENT_TIMESTAMP,graph_ref VARCHAR(36))");
+        if (Arrays.stream(
+                        db.queryForRowSet("SELECT * FROM course_graph_snapshot WHERE 1=0")
+                                .getMetaData()
+                                .getColumnNames())
+                .noneMatch("graph_ref"::equalsIgnoreCase))
+            db.execute("ALTER TABLE course_graph_snapshot ADD COLUMN graph_ref VARCHAR(36)");
         db.execute(
                 "CREATE TABLE IF NOT EXISTS course_graph_job(id VARCHAR(36) PRIMARY KEY,course_id"
                     + " INT NOT NULL,request_id VARCHAR(80) NOT NULL,owner_id INT NOT NULL,status"
@@ -100,9 +109,9 @@ public class CourseKnowledgeGraphService {
             db.execute("ALTER TABLE course_graph_job ADD COLUMN resume_job_id VARCHAR(36)");
         db.execute(
                 "CREATE TABLE IF NOT EXISTS course_graph_fragment(job_id VARCHAR(36) NOT"
-                    + " NULL,chunk_id VARCHAR(40) NOT NULL,index_version VARCHAR(40) NOT"
-                    + " NULL,document_version INT NOT NULL,parse_revision INT NOT"
-                    + " NULL,fragment_json MEDIUMTEXT NOT NULL,PRIMARY KEY(job_id,chunk_id))");
+                        + " NULL,chunk_id VARCHAR(40) NOT NULL,index_version VARCHAR(40) NOT"
+                        + " NULL,document_version INT NOT NULL,parse_revision INT NOT"
+                        + " NULL,fragment_json MEDIUMTEXT NOT NULL,PRIMARY KEY(job_id,chunk_id))");
         db.update(
                 "UPDATE course_graph_job SET status='INTERRUPTED',error_text='服务已重启，已保存的进度可以继续生成',"
                         + "updated_at=CURRENT_TIMESTAMP WHERE status='RUNNING'");
@@ -116,6 +125,7 @@ public class CourseKnowledgeGraphService {
     public Map<String, Object> read(int courseId) {
         AuthUtils.LoginUser actor = requireRead(courseId);
         boolean manager = "teacher".equals(actor.getRoleCode());
+        Map<String, Object> observedJob = manager ? latestJob(courseId) : null;
         Map<String, Object> course =
                 db.queryForMap("SELECT title FROM t_course WHERE id=?", courseId);
         Map<String, Object> result = new LinkedHashMap<>();
@@ -127,7 +137,9 @@ public class CourseKnowledgeGraphService {
         List<Map<String, Object>> fragments =
                 snapshots.isEmpty()
                         ? List.of()
-                        : readMaps(text(snapshots.getFirst().get("graph_json")));
+                        : storedFragments(courseId, snapshots.getFirst(), actor);
+        result.put("storage", "NEO4J");
+        result.put("graphRef", snapshots.isEmpty() ? null : snapshots.getFirst().get("graph_ref"));
         List<Map<String, Object>> visible = new ArrayList<>();
         int invalidSources = 0;
         for (Map<String, Object> fragment : fragments) {
@@ -165,7 +177,7 @@ public class CourseKnowledgeGraphService {
                             "当前可访问资料"));
         }
         result.put("stale", stale);
-        result.put("job", manager ? latestJob(courseId) : null);
+        result.put("job", observedJob);
         requireRead(courseId);
         List<Map<String, Object>> confirmed =
                 visible.stream()
@@ -255,6 +267,77 @@ public class CourseKnowledgeGraphService {
         return read(courseId);
     }
 
+    private List<Map<String, Object>> storedFragments(
+            int courseId, Map<String, Object> snapshot, AuthUtils.LoginUser actor) {
+        List<RagSearchHit> current = readySources(courseId);
+        String ref = text(snapshot.get("graph_ref"));
+        if (ref.isBlank()) {
+            var legacy = readMaps(text(snapshot.get("graph_json")));
+            if (legacy.isEmpty()) return List.of();
+            Map<String, RagSearchHit> byId = new HashMap<>();
+            current.forEach(hit -> byId.put(hit.chunkId(), hit));
+            var valid =
+                    legacy.stream()
+                            .filter(
+                                    fragment ->
+                                            GraphRetrievalPath.sameVersion(
+                                                    source(fragment),
+                                                    byId.get(source(fragment).chunkId())))
+                            .toList();
+            Integer owner =
+                    db.queryForObject(
+                            "SELECT teacher_id FROM t_course WHERE id=?", Integer.class, courseId);
+            valid =
+                    valid.stream()
+                            .filter(
+                                    fragment ->
+                                            db.queryForObject(
+                                                            "SELECT COUNT(*) FROM native_rag_base"
+                                                                + " WHERE id=? AND owner_id=?",
+                                                            Integer.class,
+                                                            source(fragment).kbId(),
+                                                            owner)
+                                                    > 0)
+                            .toList();
+            ref =
+                    UUID.nameUUIDFromBytes(
+                                    (courseId + ":" + text(snapshot.get("graph_json")))
+                                            .getBytes(StandardCharsets.UTF_8))
+                            .toString();
+            graphStore.save(ref, valid);
+            db.update(
+                    "UPDATE course_graph_snapshot SET graph_ref=? WHERE course_id=? AND graph_ref"
+                        + " IS NULL AND graph_json=?",
+                    ref,
+                    courseId,
+                    snapshot.get("graph_json"));
+            ref =
+                    db.queryForObject(
+                            "SELECT graph_ref FROM course_graph_snapshot WHERE course_id=?",
+                            String.class,
+                            courseId);
+            snapshot.put("graph_ref", ref);
+        }
+        List<Map<String, Object>> versions = readMaps(text(snapshot.get("sources_json")));
+        List<RagSearchHit> allowed =
+                current.stream()
+                        .filter(
+                                hit ->
+                                        versions.stream()
+                                                .anyMatch(version -> versionMatches(version, hit)))
+                        .filter(hit -> readableSource(courseId, hit, actor))
+                        .toList();
+        return graphStore.read(ref, allowed);
+    }
+
+    private boolean versionMatches(Map<String, Object> version, RagSearchHit hit) {
+        return Objects.equals(version.get("chunkId"), hit.chunkId())
+                && Objects.equals(version.get("documentId"), hit.documentId())
+                && Objects.equals(version.get("indexVersion"), hit.indexVersion())
+                && Objects.equals(number(version.get("documentVersion")), hit.documentVersion())
+                && Objects.equals(number(version.get("parseRevision")), hit.parseRevision());
+    }
+
     public Map<String, Object> cancel(int courseId, String jobId) {
         requireTeacher(courseId);
         if (db.queryForObject(
@@ -288,57 +371,36 @@ public class CourseKnowledgeGraphService {
                             + " id=?",
                     selected.size(),
                     jobId);
-            List<Map<String, Object>> fragments = new ArrayList<>();
+            Map<String, Map<String, Object>> completedFragments = new LinkedHashMap<>();
             String resumeJob =
                     db.queryForObject(
                             "SELECT resume_job_id FROM course_graph_job WHERE id=?",
                             String.class,
                             jobId);
-            for (int index = 0; index < selected.size(); index++) {
+            for (var source : selected) {
                 requireRunning(courseId, jobId);
-                RagSearchHit source = selected.get(index);
                 if (!readableSource(courseId, source, UserContext.get()))
                     throw new ForbiddenException("生成资料权限或版本已改变，请重新生成");
-                List<Map<String, Object>> saved =
-                        db.queryForList(
-                                "SELECT fragment_json FROM course_graph_fragment WHERE job_id=? AND"
-                                    + " chunk_id=? AND index_version=? AND document_version=? AND"
-                                    + " parse_revision=?",
-                                resumeJob,
-                                source.chunkId(),
-                                source.indexVersion(),
-                                source.documentVersion(),
-                                source.parseRevision());
-                Map<String, Object> fragment =
-                        saved.isEmpty()
-                                ? extractWithRetry(courseId, jobId, source)
-                                : readMap(text(saved.getFirst().get("fragment_json")));
-                fragments.add(fragment);
-                int completed = index + 1;
-                transactions.executeWithoutResult(
-                        status -> {
-                            db.queryForMap(
-                                    "SELECT status FROM course_graph_job WHERE id=? FOR UPDATE",
-                                    jobId);
-                            requireRunning(courseId, jobId);
-                            db.update(
-                                    "INSERT INTO"
-                                        + " course_graph_fragment(job_id,chunk_id,index_version,document_version,parse_revision,fragment_json)"
-                                        + " VALUES(?,?,?,?,?,?)",
-                                    jobId,
-                                    source.chunkId(),
-                                    source.indexVersion(),
-                                    source.documentVersion(),
-                                    source.parseRevision(),
-                                    write(fragment));
-                            db.update(
-                                    "UPDATE course_graph_job SET"
-                                        + " current_chunk=?,updated_at=CURRENT_TIMESTAMP WHERE id=?"
-                                        + " AND status='RUNNING'",
-                                    completed,
-                                    jobId);
-                        });
+                Map<String, Object> saved = savedFragment(resumeJob, source);
+                if (saved != null) {
+                    completedFragments.put(source.chunkId(), saved);
+                    saveCheckpoint(courseId, jobId, source, saved, completedFragments.size());
+                }
             }
+            graphStore.verify();
+            for (var source : selected) {
+                requireRunning(courseId, jobId);
+                if (completedFragments.containsKey(source.chunkId())) continue;
+                if (!readableSource(courseId, source, UserContext.get()))
+                    throw new ForbiddenException("生成资料权限或版本已改变，请重新生成");
+                var fragment = extractWithRetry(courseId, jobId, source);
+                completedFragments.put(source.chunkId(), fragment);
+                saveCheckpoint(courseId, jobId, source, fragment, completedFragments.size());
+            }
+            List<Map<String, Object>> fragments =
+                    selected.stream().map(hit -> completedFragments.get(hit.chunkId())).toList();
+            requireRunning(courseId, jobId);
+            graphStore.save(jobId, fragments);
             transactions.executeWithoutResult(
                     status -> {
                         db.queryForMap("SELECT id FROM t_course WHERE id=? FOR UPDATE", courseId);
@@ -356,20 +418,22 @@ public class CourseKnowledgeGraphService {
                                 == 0)
                             db.update(
                                     "INSERT INTO"
-                                        + " course_graph_snapshot(course_id,graph_json,sources_json,source_summary_json)"
-                                        + " VALUES(?,?,?,?)",
+                                        + " course_graph_snapshot(course_id,graph_json,sources_json,source_summary_json,graph_ref)"
+                                        + " VALUES(?,?,?,?,?)",
                                     courseId,
-                                    write(fragments),
+                                    "[]",
                                     versions,
-                                    write(summary));
+                                    write(summary),
+                                    jobId);
                         else
                             db.update(
                                     "UPDATE course_graph_snapshot SET"
-                                        + " graph_json=?,sources_json=?,source_summary_json=?,generated_at=CURRENT_TIMESTAMP"
+                                        + " graph_json=?,sources_json=?,source_summary_json=?,graph_ref=?,generated_at=CURRENT_TIMESTAMP"
                                         + " WHERE course_id=?",
-                                    write(fragments),
+                                    "[]",
                                     versions,
                                     write(summary),
+                                    jobId,
                                     courseId);
                         db.update(
                                 "UPDATE course_graph_job SET"
@@ -389,6 +453,116 @@ public class CourseKnowledgeGraphService {
             running.remove(jobId);
             UserContext.clear();
         }
+    }
+
+    private Map<String, Object> savedFragment(String previousJob, RagSearchHit source) {
+        Set<String> visited = new HashSet<>();
+        while (previousJob != null && !previousJob.isBlank()) {
+            if (!visited.add(previousJob)) throw new BusinessException("图谱任务关联异常，请重新建立生成任务");
+            var rows =
+                    db.queryForList(
+                            "SELECT fragment_json FROM course_graph_fragment WHERE job_id=? AND"
+                                + " chunk_id=? AND index_version=? AND document_version=? AND"
+                                + " parse_revision=?",
+                            previousJob,
+                            source.chunkId(),
+                            source.indexVersion(),
+                            source.documentVersion(),
+                            source.parseRevision());
+            if (!rows.isEmpty()) return readMap(text(rows.getFirst().get("fragment_json")));
+            previousJob =
+                    db.queryForObject(
+                            "SELECT resume_job_id FROM course_graph_job WHERE id=?",
+                            String.class,
+                            previousJob);
+        }
+        return null;
+    }
+
+    private void saveCheckpoint(
+            int courseId,
+            String jobId,
+            RagSearchHit source,
+            Map<String, Object> fragment,
+            int completed) {
+        transactions.executeWithoutResult(
+                status -> {
+                    db.queryForMap(
+                            "SELECT status FROM course_graph_job WHERE id=? FOR UPDATE", jobId);
+                    requireRunning(courseId, jobId);
+                    db.update(
+                            "INSERT INTO"
+                                + " course_graph_fragment(job_id,chunk_id,index_version,document_version,parse_revision,fragment_json)"
+                                + " VALUES(?,?,?,?,?,?)",
+                            jobId,
+                            source.chunkId(),
+                            source.indexVersion(),
+                            source.documentVersion(),
+                            source.parseRevision(),
+                            write(fragment));
+                    db.update(
+                            "UPDATE course_graph_job SET"
+                                + " current_chunk=?,updated_at=CURRENT_TIMESTAMP WHERE id=? AND"
+                                + " status='RUNNING'",
+                            completed,
+                            jobId);
+                });
+    }
+
+    public Map<String, Object> neighbors(
+            int courseId, String entity, int depth, String relationType) {
+        var visible = read(courseId);
+        Set<String> nodes = ids(visible, "nodes"), edges = ids(visible, "relations");
+        if (!nodes.contains(entity)) throw new BusinessException("请选择当前课程可见的知识点");
+        var slice =
+                graphStore.neighbors(
+                        text(visible.get("graphRef")), entity, depth, relationType, nodes, edges);
+        return queryResult(courseId, visible, slice);
+    }
+
+    public Map<String, Object> paths(int courseId, String from, String to) {
+        var visible = read(courseId);
+        Set<String> nodes = ids(visible, "nodes"), edges = ids(visible, "relations");
+        if (!nodes.contains(from) || !nodes.contains(to))
+            throw new BusinessException("请选择当前课程可见的两个知识点");
+        return queryResult(
+                courseId,
+                visible,
+                graphStore.paths(text(visible.get("graphRef")), from, to, nodes, edges));
+    }
+
+    private Set<String> ids(Map<String, Object> data, String key) {
+        return maps(data.get(key)).stream()
+                .map(item -> text(item.get("id")))
+                .collect(java.util.stream.Collectors.toSet());
+    }
+
+    private Map<String, Object> queryResult(
+            int courseId, Map<String, Object> before, GraphSlice slice) {
+        var current = read(courseId);
+        if (!Objects.equals(before.get("graphRef"), current.get("graphRef")))
+            throw new BusinessException("图谱已更新，请重新查询关联");
+        Set<String> nodes =
+                slice.nodes().stream()
+                        .map(item -> text(item.get("id")))
+                        .collect(java.util.stream.Collectors.toSet());
+        Set<String> edges =
+                slice.edges().stream()
+                        .map(item -> text(item.get("id")))
+                        .collect(java.util.stream.Collectors.toSet());
+        return Map.of(
+                "nodes",
+                maps(current.get("nodes")).stream()
+                        .filter(node -> nodes.contains(text(node.get("id"))))
+                        .toList(),
+                "relations",
+                maps(current.get("relations")).stream()
+                        .filter(edge -> edges.contains(text(edge.get("id"))))
+                        .toList(),
+                "truncated",
+                slice.truncated(),
+                "storage",
+                "NEO4J");
     }
 
     private Map<String, Object> extractWithRetry(int courseId, String jobId, RagSearchHit source)
@@ -440,6 +614,7 @@ public class CourseKnowledgeGraphService {
                     + "仅输出JSON：{\"nodes\":[{\"label\":\"知识点原文名称\",\"description\":\"仅依据片段的简短解释\",\"category\":\"分类\"}],"
                     + "\"relations\":[{\"source\":\"知识点原文名称\",\"target\":\"知识点原文名称\",\"label\":\"片段支持的关系\"}]}。"
                     + "label/source/target必须逐字出现在参考片段中，不能补写资料外的知识点、描述或关系。"
+                    + "节点category选CONCEPT、TASK、ALGORITHM、MODEL或METRIC。关系增加type字段，选HAS_CHAPTER、COVERS、IS_A、HAS_TASK、HAS_EXAMPLE、USED_FOR、MEASURED_BY、PREREQUISITE_FOR或RELATED_TO。"
                     + "最多15个节点、25条关系；资料不足时允许空数组。不要把整句话作为节点名称。";
         var response =
                 model.call(
@@ -490,9 +665,14 @@ public class CourseKnowledgeGraphService {
             String to = labels.get(normalize(text(relation.get("target"))));
             String label = shortText(relation.get("label"), 100);
             if (from == null || to == null || from.equals(to) || label.isBlank()) continue;
-            String id = conceptId(from + "|" + label + "|" + to);
+            String type = shortText(relation.get("type"), 40);
+            if (!Neo4jGraphRepository.RELATION_TYPES.contains(type)) type = "RELATED_TO";
+            String id = conceptId(from + "|" + label + "|" + to + "|" + type);
             if (relationIds.add(id))
-                relations.add(Map.of("id", id, "source", from, "target", to, "label", label));
+                relations.add(
+                        Map.of(
+                                "id", id, "source", from, "target", to, "label", label, "type",
+                                type));
             if (relations.size() >= 25) break;
         }
         return Map.of("source", source, "nodes", nodes, "relations", relations);

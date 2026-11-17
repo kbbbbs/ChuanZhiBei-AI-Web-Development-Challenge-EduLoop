@@ -29,6 +29,7 @@ class CourseKnowledgeGraphServiceTest {
     JdbcTemplate db;
     CourseKnowledgeGraphService graph;
     ChatModelClient model;
+    Neo4jCourseGraphStore storage;
     Set<String> studentDocuments;
 
     @BeforeEach
@@ -102,9 +103,35 @@ class CourseKnowledgeGraphServiceTest {
                         response(
                                 "{\"nodes\":[{\"label\":\"Alpha\",\"description\":\"source"
                                     + " explanation\"},{\"label\":\"Beta\"}],\"relations\":[{\"source\":\"Alpha\",\"target\":\"Beta\",\"label\":\"supports\"}]}"));
+        storage = mock(Neo4jCourseGraphStore.class);
+        Map<String, List<Map<String, Object>>> stored = new ConcurrentHashMap<>();
+        doAnswer(
+                        call -> {
+                            stored.put(call.getArgument(0), call.getArgument(1));
+                            return null;
+                        })
+                .when(storage)
+                .save(anyString(), anyList());
+        when(storage.read(anyString(), anyList()))
+                .thenAnswer(
+                        call -> {
+                            Set<String> allowed = new HashSet<>();
+                            call.<List<RagSearchHit>>getArgument(1)
+                                    .forEach(hit -> allowed.add(hit.chunkId()));
+                            return stored.getOrDefault(call.getArgument(0), List.of()).stream()
+                                    .filter(
+                                            fragment ->
+                                                    allowed.contains(
+                                                            new ObjectMapper()
+                                                                    .convertValue(
+                                                                            fragment.get("source"),
+                                                                            RagSearchHit.class)
+                                                                    .chunkId()))
+                                    .toList();
+                        });
         graph =
                 new CourseKnowledgeGraphService(
-                        db, new ObjectMapper(), permissions, auth, libraries, model);
+                        db, new ObjectMapper(), permissions, auth, libraries, model, storage);
         graph.initialize();
         login(7, "teacher");
     }
@@ -130,6 +157,15 @@ class CourseKnowledgeGraphServiceTest {
         verify(model, times(1)).call(any(Prompt.class), any(Duration.class));
         assertEquals(
                 1, db.queryForObject("SELECT COUNT(*) FROM course_graph_snapshot", Integer.class));
+        assertEquals(
+                "[]",
+                db.queryForObject(
+                        "SELECT graph_json FROM course_graph_snapshot WHERE course_id=10",
+                        String.class));
+        assertNotNull(
+                db.queryForObject(
+                        "SELECT graph_ref FROM course_graph_snapshot WHERE course_id=10",
+                        String.class));
     }
 
     @Test
@@ -244,6 +280,8 @@ class CourseKnowledgeGraphServiceTest {
         db.update("UPDATE native_rag_document SET processing_state='EMBEDDING' WHERE id='second'");
         graph.generate(10, "coverage");
         var ready = await(10);
+        assertEquals(
+                "COMPLETED", job(ready).get("status"), String.valueOf(job(ready).get("error")));
         var summary = (Map<?, ?>) ready.get("sourceSummary");
         assertEquals(31, summary.get("availableChunks"));
         assertEquals(31, summary.get("includedChunks"));
@@ -305,7 +343,8 @@ class CourseKnowledgeGraphServiceTest {
                         (CourseKnowledgeService)
                                 org.springframework.test.util.ReflectionTestUtils.getField(
                                         graph, "libraries"),
-                        model);
+                        model,
+                        storage);
         graph.initialize();
         clearInvocations(model);
         when(model.call(any(Prompt.class), any(Duration.class)))
@@ -317,7 +356,7 @@ class CourseKnowledgeGraphServiceTest {
         var prompt = org.mockito.ArgumentCaptor.forClass(Prompt.class);
         verify(model, times(1)).call(prompt.capture(), any(Duration.class));
         assertTrue(prompt.getValue().getContents().contains("SecondMarker"));
-        assertEquals(2, list(completed, "nodes").size());
+        assertEquals(2, list(completed, "nodes").size(), completed.toString());
     }
 
     @Test
@@ -355,7 +394,7 @@ class CourseKnowledgeGraphServiceTest {
     void existingJobTableReceivesTheResumeColumnWithoutLosingItsRows() {
         db.update(
                 "INSERT INTO course_graph_job(id,course_id,request_id,owner_id,status)"
-                    + " VALUES('legacy',10,'legacy',7,'FAILED')");
+                        + " VALUES('legacy',10,'legacy',7,'FAILED')");
         db.execute("ALTER TABLE course_graph_job DROP COLUMN resume_job_id");
         graph.initialize();
         assertEquals(
@@ -366,6 +405,46 @@ class CourseKnowledgeGraphServiceTest {
                 db.queryForObject(
                         "SELECT resume_job_id FROM course_graph_job WHERE id='legacy'",
                         String.class));
+    }
+
+    @Test
+    void completionDuringGraphIoCannotLabelAnEarlierSnapshotAsTheCompletedTask() throws Exception {
+        source("doc", "chunk", "base", "Alpha supports Beta.");
+        graph.generate(10, "initial");
+        await(10);
+        db.update(
+                "INSERT INTO course_graph_job(id,course_id,request_id,owner_id,status)"
+                    + " VALUES('finishing',10,'finishing',7,'RUNNING')");
+        when(storage.read(anyString(), anyList()))
+                .thenAnswer(
+                        call -> {
+                            db.update(
+                                    "UPDATE course_graph_job SET status='COMPLETED' WHERE"
+                                        + " id='finishing'");
+                            return List.of();
+                        });
+        assertEquals("RUNNING", job(graph.read(10)).get("status"));
+    }
+
+    @Test
+    void graphDatabaseFailureKeepsInheritedCheckpointsForAnotherResume() throws Exception {
+        source("first", "c1", "base", "Alpha supports Beta.");
+        source("second", "c2", "base", "Alpha supports Beta.");
+        when(model.call(any(Prompt.class), any(Duration.class)))
+                .thenReturn(response("{\"nodes\":[{\"label\":\"Alpha\"}],\"relations\":[]}"))
+                .thenThrow(new IllegalStateException("provider unavailable"));
+        graph.generate(10, "first-attempt");
+        assertEquals(1, job(await(10)).get("savedChunks"));
+        doThrow(new RagAccessException("503", "Neo4j unavailable")).when(storage).verify();
+        graph.generate(10, "database-offline");
+        assertEquals(1, job(await(10)).get("savedChunks"));
+        doNothing().when(storage).verify();
+        clearInvocations(model);
+        when(model.call(any(Prompt.class), any(Duration.class)))
+                .thenReturn(response("{\"nodes\":[{\"label\":\"Beta\"}],\"relations\":[]}"));
+        graph.generate(10, "database-restored");
+        assertEquals("COMPLETED", job(await(10)).get("status"));
+        verify(model, times(1)).call(any(Prompt.class), any(Duration.class));
     }
 
     @Test
