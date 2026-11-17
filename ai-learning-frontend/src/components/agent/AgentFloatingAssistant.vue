@@ -254,8 +254,8 @@ function launcherSize() {
 function estimatedPanelSize() {
   const viewport = viewportSize()
   return {
-    width: Math.min(Math.max(viewport.width * 0.34, 400), 480, viewport.width - VIEWPORT_GAP * 2),
-    height: Math.min(viewport.width <= 900 ? 520 : 560, viewport.height - VIEWPORT_GAP * 2),
+    width: Math.min(Math.max(viewport.width * 0.46, 600), 720, viewport.width - VIEWPORT_GAP * 2),
+    height: Math.min(viewport.width <= 600 ? 640 : 760, viewport.height - VIEWPORT_GAP * 2),
   }
 }
 
@@ -444,8 +444,8 @@ onBeforeUnmount(() => {
 .agent-floating-panel {
   position: fixed;
   z-index: 2100;
-  width: clamp(400px, 34vw, 480px);
-  height: min(560px, calc(100vh - 24px));
+  width: clamp(600px, 46vw, 720px);
+  height: min(760px, calc(100vh - 24px));
   max-width: calc(100vw - 24px);
   max-height: calc(100vh - 24px);
   display: flex;
@@ -597,10 +597,10 @@ onBeforeUnmount(() => {
   transform: translateX(28px) scale(.985);
 }
 
-@media (max-width: 900px) {
+@media (max-width: 600px) {
   .agent-floating-panel {
-    width: min(400px, calc(100vw - 24px));
-    height: min(520px, calc(100vh - 24px));
+    width: calc(100vw - 24px);
+    height: min(640px, calc(100vh - 24px));
     border-radius: 16px;
   }
 

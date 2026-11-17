@@ -1,12 +1,12 @@
 <template>
   <p v-if="modeLabel" class="answer-status" data-testid="answer-retrieval-mode">{{ effectiveMode === 'NONE' ? modeLabel : `本次检索：${modeLabel}` }}</p>
   <p v-if="text" class="answer-status">{{ text }}</p>
-  <el-alert v-if="warningText" :title="warningText" type="warning" :closable="false" show-icon class="answer-warning" />
+  <el-alert v-if="showWarning && warningText" :title="warningText" type="warning" :closable="false" show-icon class="answer-warning" />
 </template>
 <script setup>
 import { computed } from 'vue'
 import { actualRetrievalMode, retrievalModeLabel, retrievalWarning } from '@/utils/retrievalStatus'
-const props = defineProps({ status:String, warning:String, mode:String, actualMode:String, degradedReason:String })
+const props = defineProps({ status:String, warning:String, mode:String, actualMode:String, degradedReason:String, showWarning:{ type:Boolean, default:true } })
 const effectiveMode = computed(() => actualRetrievalMode(props.actualMode, props.mode))
 const modeLabel = computed(() => retrievalModeLabel(props.actualMode, props.mode))
 const warningText = computed(() => retrievalWarning(props.degradedReason, props.warning))

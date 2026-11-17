@@ -274,7 +274,7 @@ test('streamed answer is rendered before completion and replaced exactly once', 
 }) => {
   const calls = await setup(page, { streaming: true })
   await page.goto('/knowledge-base')
-  await page.getByPlaceholder('输入问题，Ctrl + Enter 发送').fill('请流式解释')
+  await page.getByPlaceholder('输入问题').fill('请流式解释')
   await page.getByRole('button', { name: '发送', exact: true }).click()
   await expect(
     page.getByText('正在逐段生成的答案', { exact: true }),
@@ -298,7 +298,7 @@ test('stream preview survives collapsing and expanding the same floating convers
   await page.goto('/courses')
   await page.getByRole('button', { name: /打开智能助手/ }).click()
   await page
-    .getByPlaceholder('输入问题，Ctrl + Enter 发送')
+    .getByPlaceholder('输入问题')
     .fill('保持当前流式对话')
   await page.getByRole('button', { name: '发送', exact: true }).click()
   await expect(
@@ -323,7 +323,7 @@ test('stopping removes the incomplete stream preview', async ({ page }) => {
   await setup(page, { streaming: true })
   await page.goto('/knowledge-base')
   await page
-    .getByPlaceholder('输入问题，Ctrl + Enter 发送')
+    .getByPlaceholder('输入问题')
     .fill('停止当前流式对话')
   await page.getByRole('button', { name: '发送', exact: true }).click()
   await expect(
@@ -338,7 +338,7 @@ test('stopping removes the incomplete stream preview', async ({ page }) => {
     await page.getByText('正在逐段生成的答案', { exact: true }).count(),
   ).toBe(0)
   await expect(
-    page.getByPlaceholder('输入问题，Ctrl + Enter 发送'),
+    page.getByPlaceholder('输入问题'),
   ).toBeEnabled()
 })
 
@@ -347,7 +347,7 @@ test('reading older messages prevents an arriving answer from forcing scroll to 
 }) => {
   await setup(page, { long: true, streaming: true })
   await page.goto('/knowledge-base')
-  await page.getByPlaceholder('输入问题，Ctrl + Enter 发送').fill('继续解释')
+  await page.getByPlaceholder('输入问题').fill('继续解释')
   await page.getByRole('button', { name: '发送', exact: true }).click()
   await expect(
     page.getByText('正在逐段生成的答案', { exact: true }),
@@ -401,7 +401,7 @@ test('copying an answer works without the secure clipboard API and restores focu
     }
   })
   await page.goto('/knowledge-base')
-  await page.getByPlaceholder('输入问题，Ctrl + Enter 发送').focus()
+  await page.getByPlaceholder('输入问题').focus()
   await page.getByRole('button', { name: '复制回答' }).click()
   await expect(page.getByText('已复制', { exact: true })).toBeVisible()
   expect(await page.evaluate(() => window.copiedAnswer)).toBe(
@@ -411,7 +411,7 @@ test('copying an answer works without the secure clipboard API and restores focu
   await expect(page.getByRole('button', { name: '复制回答' })).toBeFocused()
 })
 
-test('answers retain the actual retrieval mode and degradation feedback', async ({
+test('answers show the actual retrieval mode without a yellow warning block', async ({
   page,
 }) => {
   await setup(page, { retrieval: true })
@@ -420,8 +420,8 @@ test('answers retain the actual retrieval mode and degradation feedback', async 
     '本次检索：关键词检索',
   )
   await expect(
-    page.getByText('当前按关键词查找资料，语义匹配未启用。', { exact: true }),
-  ).toBeVisible()
+    page.locator('.answer-warning'),
+  ).toHaveCount(0)
 })
 
 test('a short question and answer both remain fully inside the default desktop floating message area', async ({

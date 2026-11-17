@@ -294,7 +294,7 @@ test('node details show authorized sources and start a course assistant question
     .click()
   await expect(page).toHaveURL(/knowledge-base\?courseId=41/)
   await expect(
-    page.getByPlaceholder('输入问题，Ctrl + Enter 发送'),
+    page.getByPlaceholder('输入问题'),
   ).toHaveValue(/监督学习/)
 })
 

@@ -125,7 +125,7 @@ test('student companion chooses courses and answers without a knowledge base pic
   await page.getByRole('combobox', { name: '对话课程' }).press('Enter')
   await page.getByRole('option', { name: '人工智能基础', exact: true }).click()
   await page
-    .getByPlaceholder('输入问题，Ctrl + Enter 发送')
+    .getByPlaceholder('输入问题')
     .fill('什么是人工智能')
   await page.getByRole('button', { name: '发送', exact: true }).click()
   await expect(page.getByText('这是通用解释。', { exact: true })).toBeVisible()
@@ -144,7 +144,7 @@ test('refresh resumes a durable request without submitting the question again', 
 }) => {
   const calls = await fixture(page, { pending: true })
   await page.goto('/knowledge-base?courseId=41')
-  await page.getByPlaceholder('输入问题，Ctrl + Enter 发送').fill('刷新后继续')
+  await page.getByPlaceholder('输入问题').fill('刷新后继续')
   await page.getByRole('button', { name: '发送', exact: true }).click()
   await expect(
     page.getByRole('status').filter({ hasText: '正在处理' }),
@@ -161,7 +161,7 @@ test('terminal failure retries with a new request identifier', async ({
 }) => {
   const calls = await fixture(page, { failOnce: true })
   await page.goto('/knowledge-base')
-  await page.getByPlaceholder('输入问题，Ctrl + Enter 发送').fill('失败后重试')
+  await page.getByPlaceholder('输入问题').fill('失败后重试')
   await page.getByRole('button', { name: '发送', exact: true }).click()
   await expect(
     page.getByText('模型超时，请重试', { exact: true }),
@@ -180,7 +180,7 @@ test('an uncertain network send retries the same request and explicit stop calls
 }) => {
   const calls = await fixture(page, { postFailure: true, pending: true })
   await page.goto('/knowledge-base')
-  await page.getByPlaceholder('输入问题，Ctrl + Enter 发送').fill('网络重试')
+  await page.getByPlaceholder('输入问题').fill('网络重试')
   await page.getByRole('button', { name: '发送', exact: true }).click()
   await page.getByRole('button', { name: '重试', exact: true }).click()
   await expect(
@@ -196,7 +196,7 @@ test('an uncertain network send retries the same request and explicit stop calls
     .poll(() => calls.some((c) => c.path.endsWith('/cancel')))
     .toBe(true)
   await expect(
-    page.getByPlaceholder('输入问题，Ctrl + Enter 发送'),
+    page.getByPlaceholder('输入问题'),
   ).toBeEnabled()
 })
 
@@ -206,7 +206,7 @@ test('teacher previews a concrete operation and confirms it once', async ({
   const calls = await fixture(page, { role: 'teacher', pendingAction: true })
   await page.goto('/knowledge-base')
   await page
-    .getByPlaceholder('输入问题，Ctrl + Enter 发送')
+    .getByPlaceholder('输入问题')
     .fill('修改课程名称')
   await page.getByRole('button', { name: '发送', exact: true }).click()
   await page
@@ -253,7 +253,7 @@ test('teacher course question opens unified chat without loading knowledge manag
   await page.goto('/courses/41?tab=chat')
   await expect(page.getByTestId('assistant-conversation')).toBeVisible()
   await page
-    .getByPlaceholder('输入问题，Ctrl + Enter 发送')
+    .getByPlaceholder('输入问题')
     .fill('解释课程内容')
   await page.getByRole('button', { name: '发送', exact: true }).click()
   await expect(page.getByText('这是通用解释。', { exact: true })).toBeVisible()
@@ -341,13 +341,13 @@ test('switching course starts an isolated conversation and full page hides float
 }) => {
   const calls = await fixture(page)
   await page.goto('/knowledge-base?courseId=41')
-  await page.getByPlaceholder('输入问题，Ctrl + Enter 发送').fill('第一门课程')
+  await page.getByPlaceholder('输入问题').fill('第一门课程')
   await page.getByRole('button', { name: '发送', exact: true }).click()
   await expect(page.getByText('这是通用解释。', { exact: true })).toBeVisible()
   await page.getByRole('combobox', { name: '对话课程' }).press('Enter')
   await page.getByRole('option', { name: '机器学习', exact: true }).click()
   await expect(page.getByText('第一门课程', { exact: true })).toHaveCount(0)
-  await page.getByPlaceholder('输入问题，Ctrl + Enter 发送').fill('第二门课程')
+  await page.getByPlaceholder('输入问题').fill('第二门课程')
   await page.getByRole('button', { name: '发送', exact: true }).click()
   await expect
     .poll(() =>
@@ -367,7 +367,7 @@ test('floating collapse and full-page expansion keep one request and one session
   await page.goto('/courses')
   await page.getByRole('button', { name: /打开智能助手/ }).click()
   await page
-    .getByPlaceholder('输入问题，Ctrl + Enter 发送')
+    .getByPlaceholder('输入问题')
     .fill('解释梯度下降')
   await page.getByRole('button', { name: '发送', exact: true }).click()
   await page.getByRole('button', { name: '关闭智能助手', exact: true }).click()
@@ -389,7 +389,7 @@ test('assistant remains usable on a narrow student screen', async ({ page }) => 
   await page.setViewportSize({ width: 390, height: 844 })
   await fixture(page)
   await page.goto('/knowledge-base?courseId=41')
-  await page.getByPlaceholder('输入问题，Ctrl + Enter 发送').fill('解释人工智能')
+  await page.getByPlaceholder('输入问题').fill('解释人工智能')
   await page.getByRole('button', { name: '发送', exact: true }).click()
   await expect(page.getByText('这是通用解释。', { exact: true })).toBeVisible()
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true)
@@ -416,6 +416,6 @@ test('session listing failure ends loading and explains why history cannot open'
   await page.goto('/knowledge-base?courseId=41&sessionId=1')
   await expect(page.getByText('课程不存在', { exact: true })).toBeVisible()
   await expect(page.getByRole('button', { name: '重试', exact: true })).toBeVisible()
-  await expect(page.getByPlaceholder('输入问题，Ctrl + Enter 发送')).toBeDisabled()
+  await expect(page.getByPlaceholder('输入问题')).toBeDisabled()
   await expect(page.locator('.conversation-messages > .el-loading-mask')).toHaveCount(0)
 })

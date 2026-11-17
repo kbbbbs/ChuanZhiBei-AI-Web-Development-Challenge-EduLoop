@@ -89,21 +89,11 @@
         class="conversation-message"
         :class="message.role"
       >
-        <span class="message-avatar" :class="message.role" aria-hidden="true"
-          ><el-icon
-            ><UserFilled v-if="message.role === 'user'" /><Service
-              v-else /></el-icon
-        ></span>
+        <span class="message-avatar" :class="message.role" aria-hidden="true">
+          <el-icon v-if="message.role === 'user'"><UserFilled /></el-icon>
+          <span v-else class="ai-avatar">AI</span>
+        </span>
         <div class="message-bubble" :class="message.role">
-          <span class="message-role">{{
-            message.role === 'user' ? '你' : assistantName
-          }}</span>
-          <AgentKernelPanel
-            v-if="message.role === 'assistant'"
-            :events="message.streaming ? state.events : message.events || []"
-            :initially-collapsed="!message.streaming"
-            :awaiting-confirmation="Boolean(message.pendingAction && !message.actionResult)"
-          />
           <div v-if="message.role === 'user'" class="user-message-text">
             {{ message.content }}
           </div>
@@ -140,11 +130,8 @@
             :mode="message.retrieval.mode"
             :actual-mode="message.retrieval.actualMode"
             :degraded-reason="message.retrieval.degradedReason"
-            :warning="message.warning || message.retrieval.warning"
+            :show-warning="false"
           />
-          <p v-else-if="message.warning" class="message-warning">
-            {{ message.warning }}
-          </p>
           <p
             v-if="
               ['CANCELLED', 'INTERRUPTED', 'cancelled', 'interrupted'].includes(
@@ -203,16 +190,13 @@
       </article>
       <article
         v-if="
-          (state.generating || state.events.length) &&
+          state.generating &&
           !state.messages.some((message) => message.streaming)
         "
         class="conversation-message assistant"
       >
-        <span class="message-avatar assistant" aria-hidden="true"
-          ><el-icon><Service /></el-icon
-        ></span>
+        <span class="message-avatar assistant ai-avatar" aria-hidden="true">AI</span>
         <div class="message-bubble assistant">
-          <AgentKernelPanel :events="state.events" />
           <div v-if="state.generating" class="generation-status" role="status">
             <span class="typing-dots"><i /><i /><i /></span><span>{{ runtimeLabel }}</span>
           </div>
@@ -258,9 +242,9 @@
           type="textarea"
           :autosize="{ minRows: compact ? 2 : 2, maxRows: compact ? 4 : 6 }"
           maxlength="12000"
-          placeholder="输入问题，Ctrl + Enter 发送"
+          placeholder="输入问题"
           :disabled="!state.ready || state.generating"
-          @keydown.ctrl.enter.prevent="send"
+          @keydown="onInputKeydown"
         />
         <el-button
           v-if="state.requestId"
@@ -277,9 +261,6 @@
           >发送</el-button
         >
       </div>
-      <p class="input-help">
-        Ctrl + Enter 发送<span v-if="!compact"> · 回答可结合参考资料核实</span>
-      </p>
     </footer>
     <el-dialog
       v-model="actionVisible"
@@ -347,7 +328,6 @@ import {
   EditPen,
   FullScreen,
   Plus,
-  Service,
   UserFilled,
 } from '@element-plus/icons-vue'
 import { useUserStore } from '@/store/user'
@@ -361,7 +341,6 @@ import { renameAssistantSession } from '@/api/assistant'
 import RagCitations from '@/components/knowledge/RagCitations.vue'
 import RagAnswerStatus from '@/components/knowledge/RagAnswerStatus.vue'
 import GraphEvidencePaths from '@/components/knowledge/GraphEvidencePaths.vue'
-import AgentKernelPanel from '@/components/ai/AgentKernelPanel.vue'
 import { kernelStateLabels } from '@/utils/kernelStream'
 import { renderMarkdown } from '@/utils/markdown'
 
@@ -585,6 +564,12 @@ async function rename() {
       state.value.error = assistantError(error)
   }
 }
+function onInputKeydown(event) {
+  if (event.key !== 'Enter' || event.shiftKey || event.isComposing || event.keyCode === 229) return
+  event.preventDefault()
+  if (!event.repeat) send()
+}
+
 async function send() {
   if (!state.value.draft.trim() || state.value.requestId || !state.value.ready)
     return
@@ -738,16 +723,7 @@ defineExpose({ sessionId: computed(() => state.value.sessionId) })
   border-color: var(--accent-solid);
   border-radius: 16px 4px 16px 16px;
 }
-.message-role {
-  display: block;
-  margin-bottom: 4px;
-  font-size: 12px;
-  color: var(--text-subtle);
-}
-.user .message-role {
-  color: inherit;
-  opacity: 0.8;
-}
+.ai-avatar { font-size: 14px; font-weight: 750; letter-spacing: .4px; }
 .user-message-text {
   white-space: pre-wrap;
 }
@@ -877,12 +853,6 @@ defineExpose({ sessionId: computed(() => state.value.sessionId) })
   min-width: 72px;
   border-radius: 9px;
 }
-.input-help {
-  margin: 8px 0 0;
-  font-size: 11px;
-  color: var(--text-subtle);
-  line-height: 1.4;
-}
 .selected-context-card {
   padding: 10px 12px;
   border: 1px solid var(--line-accent);
@@ -962,22 +932,23 @@ defineExpose({ sessionId: computed(() => state.value.sessionId) })
   padding: 7px;
 }
 .compact .conversation-messages {
-  padding: 14px 12px;
+  padding: 20px;
 }
 .compact .conversation-message {
-  gap: 8px;
-  margin-bottom: 16px;
+  gap: 12px;
+  margin-bottom: 22px;
 }
 .compact .message-avatar {
-  width: 27px;
-  height: 27px;
+  width: 32px;
+  height: 32px;
   font-size: 17px;
   border-radius: 9px;
 }
 .compact .message-bubble {
-  max-width: calc(100% - 35px);
-  padding: 10px 12px;
-  font-size: 13px;
+  max-width: calc(100% - 44px);
+  padding: 14px 18px;
+  font-size: 15px;
+  line-height: 1.85;
 }
 .compact .conversation-input {
   padding: 10px 12px 8px;
@@ -991,8 +962,8 @@ defineExpose({ sessionId: computed(() => state.value.sessionId) })
 }
 .compact .chat-input-row :deep(.el-textarea__inner) {
   padding: 9px 10px;
-  font-size: 13px;
-  min-height: 56px;
+  font-size: 15px;
+  min-height: 64px;
 }
 .action-parameters {
   display: grid;
