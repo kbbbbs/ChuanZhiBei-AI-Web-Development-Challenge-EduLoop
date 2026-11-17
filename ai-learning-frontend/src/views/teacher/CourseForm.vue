@@ -2,7 +2,7 @@
   <div class="course-form workspace-page workspace-page--narrow">
     <PageHeader v-if="!creationStep"
       eyebrow="课程与班级"
-      :title="isEdit ? '编辑基本信息' : '新建课程'"
+      :title="isEdit ? '编辑信息' : '新建课程'"
       :description="isEdit ? '修改课程名称、分类、简介和封面等基本信息。' : '先保存课程信息，再上传资料并准备课程内容。'"
     />
 
@@ -61,9 +61,8 @@
       </el-form>
 
       <div class="form-actions">
-        <el-button v-if="!creationStep" @click="handleCancel">返回列表</el-button>
-        <el-button v-if="!isEdit || creationStep" :loading="submitLoading" :disabled="!canSubmit" @click="handleSubmit(true)">保存草稿并退出</el-button>
-        <el-button type="primary" :loading="submitLoading" :disabled="!canSubmit" @click="handleSubmit(false)">{{ isEdit && !creationStep ? '保存基本信息' : '下一步，上传资料' }}</el-button>
+        <el-button :loading="submitLoading" :disabled="submitLoading" @click="handleExit">退出</el-button>
+        <el-button type="primary" :loading="submitLoading" :disabled="!canSubmit" @click="handleSubmit(false)">{{ isEdit && !creationStep ? '保存基本信息' : '下一步' }}</el-button>
       </div>
     </section>
   </div>
@@ -208,8 +207,13 @@ const handleSubmit = async (exitAfterSave = false) => {
   }
 }
 
-const handleCancel = () => {
-  router.push(returnPath.value)
+const handleExit = async () => {
+  if (isEdit.value && !props.creationStep) return router.push(returnPath.value)
+  if (!isEdit.value && (!form.title.trim() || !form.categoryId || !form.difficulty)) {
+    persistCreateDraft()
+    return router.push('/courses/drafts')
+  }
+  await handleSubmit(true)
 }
 
 onMounted(() => {

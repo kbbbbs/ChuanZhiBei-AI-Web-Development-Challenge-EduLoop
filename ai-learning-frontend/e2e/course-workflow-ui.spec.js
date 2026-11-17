@@ -46,7 +46,7 @@ test('create saves a draft and resumes its materials step after refresh', async 
   await page.getByPlaceholder('请输入课程名称').fill(course.title)
   await page.locator('.el-form-item').filter({ hasText: '课程分类' }).locator('.el-select__wrapper').click()
   await page.getByRole('option', { name: '计算机' }).click()
-  await page.getByRole('button', { name: '下一步，上传资料' }).click()
+  await page.getByRole('button', { name: '下一步' }).click()
   await expect(page).toHaveURL(/courses\/41\?setup=materials/)
   const create = calls.find(call => call.path === '/courses' && call.method === 'POST')
   expect(JSON.parse(create.data)).toMatchObject({ status: 2, publishNotice: false })
@@ -54,9 +54,9 @@ test('create saves a draft and resumes its materials step after refresh', async 
   await page.reload()
   await expect(page.getByRole('button', { name: '下一步，准备课程内容' })).toBeVisible()
   await page.getByRole('button', { name: '下一步，准备课程内容' }).click()
-  await expect(page.getByRole('button', { name: '一键生成课程内容', exact: true })).toBeVisible()
+  await expect(page.getByRole('button', { name: '取消生成', exact: true })).toBeVisible()
   await page.screenshot({ path: './test-results.codex_tmp/course-workflow/content-choices.png', fullPage: true })
-  await page.getByRole('button', { name: '手动维护', exact: true }).click()
+  await page.getByRole('button', { name: '取消生成', exact: true }).click()
   await page.getByRole('button', { name: '完成创建', exact: true }).click()
   await expect(page).toHaveURL(/\/courses$/)
   expect(calls.filter(call => call.path === '/courses' && call.method === 'POST')).toHaveLength(1)
@@ -94,18 +94,13 @@ test('legacy materials can be assigned to a course from their old entry', async 
 })
 
 
-test('uploaded course files organize lessons without uploading or creating another course', async ({ page }) => {
-  const calls = await fixture(page, { setupStage: 'CONTENT', materialFiles: [{ id: 'file-a', title: '已上传课件', file_name: 'lesson.pdf', page_count: 2 }] })
-  await page.goto('/courses/41?setup=content')
-  await page.getByRole('button', { name: '按课件页面组织课程', exact: true }).click()
-  await page.getByRole('dialog').locator('.el-table__body-wrapper .el-checkbox').first().click()
-  await page.getByRole('button', { name: '组织章节与课时', exact: true }).click()
-  await expect(page.getByRole('button', { name: '完成创建', exact: true })).toBeEnabled()
-  expect(calls.some(call => call.path.endsWith('/complete'))).toBe(false)
-  const imported = calls.find(call => call.path.endsWith('/import-materials'))
-  expect(JSON.parse(imported.data)).toMatchObject({ documentIds: ['file-a'] })
-  expect(JSON.parse(imported.data).requestId).toBeTruthy()
-  expect(calls.filter(call => call.method === 'POST')).toHaveLength(1)
+test('entering content uses existing uploaded files without uploading or creating another course', async ({ page }) => {
+ const calls=await fixture(page,{setupStage:'CONTENT', materialFiles:[{id:'file-a', file_name:'lesson.pdf',page_count:2}]})
+ await page.goto('/courses/41?setup=content')
+ await expect(page.getByRole('button',{name:'取消生成',exact:true})).toBeVisible()
+ await expect(page.locator('.content-choices')).toHaveCount(0)
+ expect(calls.some(c=>c.path==='/courses'&&c.method==='POST')).toBe(false)
+ expect(calls.some(c=>c.path.endsWith('/sources')&&c.method==='POST')).toBe(false)
 })
 
 test('student course detail does not expose teacher tabs', async ({ page }) => {

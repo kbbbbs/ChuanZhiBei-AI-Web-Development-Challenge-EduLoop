@@ -56,13 +56,12 @@
             </template>
           </el-table-column>
         </template>
-        <el-table-column label="操作" :width="narrow ? ROW_SHEET_COLUMN_WIDTH : isAdmin || isDraftBox ? 340 : 510" fixed="right">
+        <el-table-column label="操作" :width="narrow ? ROW_SHEET_COLUMN_WIDTH : isAdmin || isDraftBox ? 320 : 350" fixed="right">
           <template #default="{ row }">
             <RowActions :label="row.title">
               <el-button v-if="isDraftBox" size="small" @click="router.push(`/courses/${row.id}`)">继续编辑</el-button>
               <el-button v-else-if="!isAdmin" size="small" @click="router.push(`/courses/${row.id}`)">课程详情</el-button>
-              <el-button v-if="!isAdmin && !isDraftBox" size="small" @click="router.push({ path: `/courses/${row.id}`, query: { tab: 'graph' } })">知识图谱</el-button>
-              <el-button size="small" type="primary" @click="handleEdit(row)">编辑基本信息</el-button>
+              <el-button size="small" type="primary" @click="handleEdit(row)">编辑信息</el-button>
               <el-button v-if="isAdmin" size="small" @click="openPublication(row)">调整教学班</el-button>
               <el-button v-else-if="!isDraftBox" size="small" type="success" :disabled="row.status === 1" @click="openPublication(row)">
                 {{ row.status === 1 ? '已发布' : '发布' }}

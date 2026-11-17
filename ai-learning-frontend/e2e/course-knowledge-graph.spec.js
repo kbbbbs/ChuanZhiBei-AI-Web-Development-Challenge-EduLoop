@@ -210,17 +210,19 @@ async function fixture(
   return calls
 }
 
-test('course management opens the current courses graph and detail has its graph tab', async ({
+test('course management reaches the graph through course details', async ({
   page,
 }) => {
   const calls = await fixture(page)
   await page.goto('/courses')
+  await expect(page.getByRole('button', { name: '知识图谱', exact: true })).toHaveCount(0)
   await page
     .getByRole('row')
     .filter({ hasText: course.title })
-    .getByRole('button', { name: '知识图谱', exact: true })
+    .getByRole('button', { name: '课程详情', exact: true })
     .click()
-  await expect(page).toHaveURL(/courses\/41\?tab=graph/)
+  await page.getByRole('tab', { name: '知识图谱', exact: true }).click()
+  await expect(page).toHaveURL(/courses\/41/)
   await expect(
     page.getByRole('tab', { name: '知识图谱', exact: true }),
   ).toBeVisible()
@@ -338,7 +340,7 @@ test('denied course graph reveals no cached nodes', async ({ page }) => {
 test('legacy graph link resolves the owning course', async ({ page }) => {
   await fixture(page)
   await page.goto('/knowledge-graph?kbId=old-base')
-  await expect(page).toHaveURL(/courses\/41\?tab=graph/)
+  await expect(page).toHaveURL(/courses\/41/)
   await expect(
     page.getByRole('tab', { name: '知识图谱', exact: true }),
   ).toBeVisible()
@@ -461,8 +463,9 @@ test('late generation response after changing course does not restart the previo
   await page
     .getByRole('row')
     .filter({ hasText: '机器学习' })
-    .getByRole('button', { name: '知识图谱', exact: true })
+    .getByRole('button', { name: '课程详情', exact: true })
     .click()
+  await page.getByRole('tab', { name: '知识图谱', exact: true }).click()
   await expect(
     page.locator('.vue-flow__node').filter({ hasText: '概率分布' }),
   ).toBeVisible()
