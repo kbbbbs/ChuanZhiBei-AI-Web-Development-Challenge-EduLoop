@@ -98,6 +98,12 @@
           <span class="message-role">{{
             message.role === 'user' ? '你' : assistantName
           }}</span>
+          <AgentKernelPanel
+            v-if="message.role === 'assistant'"
+            :events="message.streaming ? state.events : message.events || []"
+            :initially-collapsed="!message.streaming"
+            :awaiting-confirmation="Boolean(message.pendingAction && !message.actionResult)"
+          />
           <div v-if="message.role === 'user'" class="user-message-text">
             {{ message.content }}
           </div>
@@ -117,7 +123,7 @@
             <div v-else v-html="renderMarkdown(message.content || '')" />
           </div>
           <p v-if="message.streaming" class="streaming-status" role="status">
-            <span class="streaming-dot" />正在生成…
+            <span class="streaming-dot" />{{ runtimeLabel }}
           </p>
           <RagCitations
             v-if="message.citations?.length"
@@ -197,7 +203,7 @@
       </article>
       <article
         v-if="
-          state.generating &&
+          (state.generating || state.events.length) &&
           !state.messages.some((message) => message.streaming)
         "
         class="conversation-message assistant"
@@ -205,8 +211,11 @@
         <span class="message-avatar assistant" aria-hidden="true"
           ><el-icon><Service /></el-icon
         ></span>
-        <div class="message-bubble assistant generation-status" role="status">
-          <span class="typing-dots"><i /><i /><i /></span><span>正在处理…</span>
+        <div class="message-bubble assistant">
+          <AgentKernelPanel :events="state.events" />
+          <div v-if="state.generating" class="generation-status" role="status">
+            <span class="typing-dots"><i /><i /><i /></span><span>{{ runtimeLabel }}</span>
+          </div>
         </div>
       </article>
     </div>
@@ -231,13 +240,19 @@
       :closable="false"
     />
     <footer v-else class="conversation-input">
-      <div v-if="selectedContext?.text" class="selected-context">
-        <span>已选文字 {{ selectedContext.text.slice(0, 100) }}</span
-        ><el-button text size="small" @click="$emit('context-consumed')"
-          >移除</el-button
-        >
-      </div>
-      <div class="chat-input-row">
+      <div v-if="selectedContextText" class="selected-context-card">
+          <div class="selected-context-heading">
+            <div>
+              <el-icon><Document /></el-icon>
+              <strong>已加入课时选文</strong>
+              <span v-if="selectedContextLabel">{{ selectedContextLabel }}</span>
+            </div>
+            <el-button text size="small" @click="emit('context-consumed')">移除</el-button>
+          </div>
+          <p>{{ selectedContextText }}</p>
+          <small v-if="props.selectedContext?.truncated">选文较长，已截取前 1500 字作为上下文。</small>
+        </div>
+        <div class="chat-input-row">
         <el-input
           v-model="state.draft"
           type="textarea"
@@ -328,6 +343,7 @@ import {
   ChatDotRound,
   CopyDocument,
   Delete,
+  Document,
   EditPen,
   FullScreen,
   Plus,
@@ -345,6 +361,8 @@ import { renameAssistantSession } from '@/api/assistant'
 import RagCitations from '@/components/knowledge/RagCitations.vue'
 import RagAnswerStatus from '@/components/knowledge/RagAnswerStatus.vue'
 import GraphEvidencePaths from '@/components/knowledge/GraphEvidencePaths.vue'
+import AgentKernelPanel from '@/components/ai/AgentKernelPanel.vue'
+import { kernelStateLabels } from '@/utils/kernelStream'
 import { renderMarkdown } from '@/utils/markdown'
 
 const props = defineProps({
@@ -379,6 +397,9 @@ const scopeLabel = computed(() =>
       ? props.courseTitle || `课程 ${props.courseId}`
       : '通用对话',
 )
+const selectedContextText = computed(() => String(props.selectedContext?.text || '').trim())
+const selectedContextLabel = computed(() => [props.selectedContext?.courseTitle, props.selectedContext?.lessonTitle].filter(Boolean).join(' · '))
+const runtimeLabel = computed(() => kernelStateLabels[state.value.events.at(-1)?.state] || '正在处理…')
 const messageList = ref(null),
   actionVisible = ref(false),
   actionMessage = ref(null),
@@ -479,7 +500,7 @@ watch(
         (message) =>
           `${message.id}:${message.content}:${JSON.stringify(message.sections || [])}`,
       )
-      .join('|'),
+      .join('|') + `:${state.value.events.length}`,
   async () => {
     if (!followMessages.value) return
     await nextTick()
@@ -862,22 +883,58 @@ defineExpose({ sessionId: computed(() => state.value.sessionId) })
   color: var(--text-subtle);
   line-height: 1.4;
 }
-.selected-context {
+.selected-context-card {
+  padding: 10px 12px;
+  border: 1px solid var(--line-accent);
+  border-radius: var(--radius-md);
+  background: var(--surface-accent);
+}
+
+.selected-context-heading,
+.selected-context-heading > div {
   display: flex;
-  align-items: flex-start;
+  align-items: center;
+}
+
+.selected-context-heading {
   justify-content: space-between;
-  gap: 8px;
-  padding: 8px 10px;
-  margin-bottom: 10px;
-  font-size: 12px;
+  gap: 10px;
+}
+
+.selected-context-heading > div {
+  min-width: 0;
+  gap: 6px;
+  color: var(--accent);
+}
+
+.selected-context-heading span {
+  min-width: 0;
+  overflow: hidden;
   color: var(--text-subtle);
-  background: var(--surface-sunken);
-  border-radius: 8px;
+  font-size: 11px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
-.selected-context span {
-  max-height: 55px;
-  overflow: auto;
+
+.selected-context-card p {
+  display: -webkit-box;
+  margin: 7px 0 0;
+  overflow: hidden;
+  color: var(--text-body);
+  font-size: 12px;
+  line-height: 1.6;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+  white-space: pre-wrap;
 }
+
+.selected-context-card small {
+  display: block;
+  margin-top: 5px;
+  color: var(--caution);
+}
+
+.selected-context-card { margin-bottom: 10px; }
 .conversation-error {
   flex: none;
 }

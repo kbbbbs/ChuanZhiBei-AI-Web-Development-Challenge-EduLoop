@@ -79,12 +79,27 @@ public class AgentToolExecutor {
         Map<String, Object> safeArguments = arguments == null ? Map.of() : new LinkedHashMap<>(arguments);
         String query = textArgument(safeArguments, "query");
         int maxItems = intArgument(safeArguments, "maxItems", 10);
-        AgentToolResult result = tool.execute(new AgentToolContext(
+        AgentToolResult result = executeObserved(tool, new AgentToolContext(
                 query,
                 Math.max(1, Math.min(50, maxItems)),
                 safeArguments
         ));
         return result == null ? Optional.empty() : Optional.of(result.withToolName(tool.name()));
+    }
+
+    private AgentToolResult executeObserved(AgentTool tool, AgentToolContext context) {
+        com.cupk.aiacademy.agent.kernel.AgentExecutionProgress.emit("TOOL_VALIDATING", tool.name());
+        com.cupk.aiacademy.agent.kernel.AgentExecutionProgress.emit("TOOL_RUNNING", tool.name());
+        try {
+            var result = tool.execute(context);
+            com.cupk.aiacademy.agent.kernel.AgentExecutionProgress.emit(
+                    result != null && result.success() ? "TOOL_SUCCEEDED" : "TOOL_FAILED", tool.name(),
+                    result != null && result.success() ? com.cupk.aiacademy.agent.kernel.AgentExecutionProgress.summary(result.data()) : null);
+            return result;
+        } catch (RuntimeException failure) {
+            com.cupk.aiacademy.agent.kernel.AgentExecutionProgress.emit("TOOL_FAILED", tool.name());
+            throw failure;
+        }
     }
 
     private String textArgument(Map<String, Object> arguments, String name) {
@@ -111,7 +126,7 @@ public class AgentToolExecutor {
             if (com.cupk.aiacademy.agent.tool.support.AgentToolScope.courseId() != null
                     && tool.declaredOperationType() == com.cupk.aiacademy.agent.tool.api.AgentToolOperationType.READ
                     && !COURSE_SCOPED_READ_TOOLS.contains(tool.name())) continue;
-            AgentToolResult result = tool.execute(toolContext);
+            AgentToolResult result = executeObserved(tool, toolContext);
             if (result != null) {
                 results.add(result.withToolName(tool.name()));
             }

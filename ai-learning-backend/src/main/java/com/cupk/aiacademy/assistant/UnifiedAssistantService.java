@@ -1,6 +1,8 @@
 package com.cupk.aiacademy.assistant;
 
 import com.cupk.aiacademy.agent.action.AgentPendingActionStore;
+import com.cupk.aiacademy.agent.kernel.AgentExecutionProgress;
+import com.cupk.aiacademy.agent.kernel.KernelEvent;
 import com.cupk.aiacademy.agent.core.llm.ChatModelClient;
 import com.cupk.aiacademy.agent.core.service.AgentChatService;
 import com.cupk.aiacademy.common.*;
@@ -41,6 +43,7 @@ public class UnifiedAssistantService {
     private final AgentChatService tools;
     private final AgentPendingActionStore actions;
     private final TransactionTemplate transactions;
+    private final TransactionTemplate eventTransactions;
     private final boolean attachImages;
     private final ExecutorService workers = Executors.newVirtualThreadPerTaskExecutor();
     private final Map<String, Future<?>> running = new ConcurrentHashMap<>();
@@ -81,6 +84,8 @@ public class UnifiedAssistantService {
         this.tools = tools;
         this.actions = actions;
         this.transactions = new TransactionTemplate(manager);
+        this.eventTransactions = new TransactionTemplate(manager);
+        this.eventTransactions.setPropagationBehavior(org.springframework.transaction.TransactionDefinition.PROPAGATION_REQUIRES_NEW);
         this.attachImages = attachImages;
     }
 
@@ -225,7 +230,7 @@ public class UnifiedAssistantService {
             result.add(messageView(scope, row));
         for (var failed :
                 db.queryForList(
-                        "SELECT request_id,status,error_text,updated_at FROM assistant_request"
+                        "SELECT * FROM assistant_request"
                                 + " WHERE session_id=? AND status IN"
                                 + " ('FAILED','CANCELLED','INTERRUPTED') ORDER BY created_at",
                         id)) {
@@ -234,6 +239,8 @@ public class UnifiedAssistantService {
             message.put("requestId", failed.get("request_id"));
             message.put("role", "assistant");
             message.put("createdAt", failed.get("updated_at"));
+            message.put("events", visibleExecutionEvents(failed));
+            message.put("eventsRestricted", !executionScopeReadable(failed));
             result.add(message);
         }
         result.sort(
@@ -291,6 +298,7 @@ public class UnifiedAssistantService {
                                             id,
                                             scope.get("user_id"),
                                             stored);
+                                    recordEvent(id, requestId, "REQUEST_ACCEPTED", null);
                                     append(
                                             id,
                                             "user",
@@ -314,6 +322,8 @@ public class UnifiedAssistantService {
         var result = new LinkedHashMap<String, Object>();
         result.put("requestId", requestId);
         result.put("status", row.get("status"));
+        result.put("events", visibleExecutionEvents(row));
+        result.put("eventsRestricted", !executionScopeReadable(row));
         if (row.get("error_text") != null) result.put("error", row.get("error_text"));
         if (row.get("result_json") != null) {
             var message = readMap(text(row.get("result_json")));
@@ -322,9 +332,12 @@ public class UnifiedAssistantService {
                 validateMessageEvidence(scope, message);
                 message.remove("_streamEvidence");
                 message.remove("_streamPaths");
+                message.put("events", visibleExecutionEvents(row));
                 result.put("message", message);
             } catch (ForbiddenException | RagAccessException denied) {
                 result.put("message", restrictedMessage(message));
+                result.put("events", List.of());
+                result.put("eventsRestricted", true);
             }
         }
         return result;
@@ -363,10 +376,14 @@ public class UnifiedAssistantService {
                     UserContext.set(permissions.resolveActiveUser(owner));
                     String previous = "";
                     long lastProgress = 0;
+                    int sentEvents = 0;
                     try {
                         while (true) {
                             var state = request(id, requestId);
                             String status = text(state.get("status"));
+                            var timeline = (List<?>) state.get("events");
+                            for (; sentEvents < timeline.size(); sentEvents++)
+                                emitter.send(SseEmitter.event().name("state").data(timeline.get(sentEvents)));
                             String snapshot = write(state.get("message"));
                             boolean changed =
                                     state.get("message") != null && !previous.equals(snapshot);
@@ -409,6 +426,63 @@ public class UnifiedAssistantService {
                     }
                 });
         return emitter;
+    }
+
+    private List<Map<String, Object>> visibleExecutionEvents(Map<String, Object> row) {
+        return executionScopeReadable(row) ? executionEvents(row) : List.of();
+    }
+
+    private boolean executionScopeReadable(Map<String, Object> row) {
+        try {
+            String evidenceScope = text(row.get("events_scope_json"));
+            if (!evidenceScope.isBlank()) validateMessageScope(readMap(evidenceScope));
+            return true;
+        } catch (ForbiddenException | RagAccessException denied) {
+            return false;
+        }
+    }
+
+    private List<Map<String, Object>> executionEvents(Map<String, Object> row) {
+        List<Map<String, Object>> events = new ArrayList<>();
+        if (row.get("events_json") != null) {
+            try { events.addAll(json.readValue(text(row.get("events_json")), new TypeReference<List<Map<String, Object>>>() {})); }
+            catch (Exception malformed) { throw new IllegalStateException("运行记录无法读取", malformed); }
+        }
+        String status = text(row.get("status"));
+        String terminal = "INTERRUPTED".equals(status) ? "FAILED" : status;
+        if (!events.isEmpty() && Set.of("COMPLETED", "FAILED", "CANCELLED").contains(terminal)
+                && !terminal.equals(events.getLast().get("state"))) {
+            events.add(eventMap(new KernelEvent(events.size() + 1, terminal, null,
+                    Math.max(elapsedMillis(row, "updated_at"), ((Number) events.getLast().get("elapsedMillis")).longValue()))));
+        }
+        return events;
+    }
+
+    private Map<String, Object> eventMap(KernelEvent event) {
+        return json.convertValue(event, new TypeReference<LinkedHashMap<String, Object>>() {});
+    }
+
+    private long elapsedMillis(Map<String, Object> row, String endColumn) {
+        var start = row.get("created_at");
+        var end = endColumn == null ? null : row.get(endColumn);
+        long startTime = start instanceof java.sql.Timestamp timestamp ? timestamp.getTime() : System.currentTimeMillis();
+        long endTime = end instanceof java.sql.Timestamp timestamp ? timestamp.getTime() : System.currentTimeMillis();
+        return Math.max(0, endTime - startTime);
+    }
+
+    private void recordEvent(int id, String requestId, String state, String toolName) {
+        recordEvent(id, requestId, state, toolName, null);
+    }
+
+    private void recordEvent(int id, String requestId, String state, String toolName, KernelEvent.ToolSummary summary) {
+        transactions.executeWithoutResult(transaction -> {
+            var row = db.queryForMap("SELECT * FROM assistant_request WHERE session_id=? AND request_id=? FOR UPDATE", id, requestId);
+            if (!"RUNNING".equals(row.get("status"))) throw new BusinessException("本次生成已结束");
+            var events = executionEvents(row);
+            events.add(eventMap(new KernelEvent(events.size() + 1, state, toolName, elapsedMillis(row, null), summary)));
+            db.update("UPDATE assistant_request SET events_json=?,updated_at=CURRENT_TIMESTAMP WHERE session_id=? AND request_id=?",
+                    write(events), id, requestId);
+        });
     }
 
     private String streamModel(
@@ -469,6 +543,7 @@ public class UnifiedAssistantService {
         boolean platformRequest = false;
         try {
             UserContext.set(permissions.resolveActiveUser(owner));
+            recordEvent(id, requestId, "CONTEXT_VALIDATING", null);
             var scope = session(id);
             String question = text(input.get("content"));
             Map<String, Object> result;
@@ -478,13 +553,19 @@ public class UnifiedAssistantService {
                         scope.get("course_id") == null
                                 ? visibleCourseIds()
                                 : List.of(integer(scope.get("course_id")));
-                result = platformReply(id, scope, question, requestId);
+                db.update("UPDATE assistant_request SET events_scope_json=? WHERE session_id=? AND request_id=? AND status='RUNNING'",
+                        write(Map.of("platformCourses", permittedCourses)), id, requestId);
+                result = AgentExecutionProgress.observe(
+                        (state, tool, summary) -> eventTransactions.executeWithoutResult(ignored -> recordEvent(id, requestId, state, tool, summary)),
+                        () -> platformReply(id, scope, question, requestId, permittedCourses));
                 result.put("platformCourses", permittedCourses);
             } else result = answer(id, scope, input, requestId);
+            recordEvent(id, requestId, "RESULT_VALIDATING", null);
             session(id);
             validateMessageScope(result);
             validateMessageEvidence(scope, result);
             if (Thread.currentThread().isInterrupted()) throw new InterruptedException();
+            recordEvent(id, requestId, "RESPONSE_SAVING", null);
             Boolean committed =
                     transactions.execute(
                             status -> {
@@ -502,6 +583,8 @@ public class UnifiedAssistantService {
                                 if (!"RUNNING".equals(current.get("status"))) return false;
                                 result.put("requestId", requestId);
                                 result.put("role", "assistant");
+                                recordEvent(id, requestId, "COMPLETED", null);
+                                result.put("events", executionEvents(requestRow(id, requestId)));
                                 int messageId =
                                         append(
                                                 id,
@@ -554,7 +637,7 @@ public class UnifiedAssistantService {
     }
 
     private Map<String, Object> platformReply(
-            int id, Map<String, Object> scope, String question, String requestId) {
+            int id, Map<String, Object> scope, String question, String requestId, List<Integer> permittedCourses) {
         if ("student".equals(UserContext.getCurrentRoleCode()))
             return studentDataReply(scope, question, requestId);
         String scoped = question;
@@ -578,8 +661,9 @@ public class UnifiedAssistantService {
             return result;
         }
         if (planned.context() != null && !planned.context().isBlank()) {
-            var response =
-                    model.call(
+            recordEvent(id, requestId, "MODEL_RUNNING", null);
+            String response =
+                    streamModel(
                             tools.assistantPrompt(
                                     id,
                                     List.of(
@@ -587,8 +671,14 @@ public class UnifiedAssistantService {
                                                     "根据以下实时平台查询结果简洁回答。数据没有提供的事实请说明无法确认。不得声称执行了修改。\n"
                                                             + planned.context()),
                                             new UserMessage(question))),
-                            Duration.ofSeconds(90));
-            return baseMessage(response.getResult().getOutput().getContent(), "PLATFORM");
+                            partial -> {
+                                if (partial.isBlank()) return;
+                                var preview = baseMessage(partial, "GENERATING");
+                                preview.put("platformCourses", permittedCourses);
+                                publishPreview(id, requestId, scope, preview);
+                            });
+            if (response.isBlank()) throw new BusinessException("模型返回空回答，请重试");
+            return baseMessage(response, "PLATFORM");
         }
         return answer(
                 id,
@@ -668,7 +758,16 @@ public class UnifiedAssistantService {
             int id, Map<String, Object> scope, Map<String, Object> input, String requestId) {
         String question = text(input.get("content"));
         String task = text(input.get("taskType"));
-        RagSearchResponse retrieved = retrieve(scope, question);
+        boolean scopedSearch = scope.get("course_id") != null || !text(scope.get("library_id")).isBlank();
+        if (scopedSearch) recordEvent(id, requestId, "TOOL_RUNNING", "course_material_search");
+        RagSearchResponse retrieved;
+        try {
+            retrieved = retrieve(scope, question);
+        } catch (RuntimeException failure) {
+            if (scopedSearch) recordEvent(id, requestId, "TOOL_FAILED", "course_material_search");
+            throw failure;
+        }
+        if (scopedSearch) recordEvent(id, requestId, "TOOL_SUCCEEDED", "course_material_search");
         List<RagSearchHit> hits = retrieved.hits();
         validateEvidence(scope, hits);
         StringBuilder evidence = new StringBuilder();
@@ -725,6 +824,7 @@ public class UnifiedAssistantService {
         }
         prompts.add(new UserMessage(question, media));
         boolean contextual = !lesson.isBlank() || !context.isEmpty();
+        recordEvent(id, requestId, "MODEL_RUNNING", null);
         String raw =
                 streamModel(
                         tools.assistantPrompt(id, prompts),

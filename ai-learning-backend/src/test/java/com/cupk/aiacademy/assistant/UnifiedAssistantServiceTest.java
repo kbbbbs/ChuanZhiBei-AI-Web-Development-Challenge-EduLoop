@@ -123,6 +123,43 @@ class UnifiedAssistantServiceTest {
     }
 
     @Test
+    void executionTimelineIsVisibleBeforeTokensAndSurvivesCompletionAndHistory() throws Exception {
+        int id = create();
+        assistant.send(id, Map.of("requestId", "timeline", "content", "解释梯度"));
+        assertTrue(started.await(2, TimeUnit.SECONDS));
+        var pending = assistant.request(id, "timeline");
+        assertNotNull(pending.get("events"), "old Agent execution timeline must be restored");
+        var events = (List<Map<String, Object>>) pending.get("events");
+        assertEquals(List.of("REQUEST_ACCEPTED", "CONTEXT_VALIDATING", "MODEL_RUNNING"),
+                events.stream().map(event -> event.get("state")).toList());
+        release.countDown();
+        var completed = await(id, "timeline");
+        var finalEvents = (List<Map<String, Object>>) completed.get("events");
+        assertEquals("COMPLETED", finalEvents.getLast().get("state"));
+        for (int i = 0; i < finalEvents.size(); i++) {
+            assertEquals(i + 1, ((Number) finalEvents.get(i).get("sequence")).intValue());
+            assertTrue(((Number) finalEvents.get(i).get("elapsedMillis")).longValue() >= 0);
+        }
+        assertEquals(finalEvents, assistant.messages(id).getLast().get("events"));
+        assertFalse(finalEvents.toString().contains("TOOL_RUNNING"), "general answers do not pretend to call tools");
+    }
+
+    @Test
+    void cancellingKeepsRealTimelineAndAddsOnlyOneTerminalEvent() throws Exception {
+        int id = create();
+        assistant.send(id, Map.of("requestId", "timeline", "content", "解释梯度"));
+        assertTrue(started.await(2, TimeUnit.SECONDS));
+        var cancelled = assistant.cancel(id, "timeline");
+        var events = (List<Map<String, Object>>) cancelled.get("events");
+        assertNotNull(events, "cancelled timelines must remain reviewable");
+        assertEquals("CANCELLED", events.getLast().get("state"));
+        assertEquals(events, assistant.cancel(id, "timeline").get("events"));
+        release.countDown();
+        Thread.sleep(100);
+        assertEquals(events, assistant.messages(id).getLast().get("events"));
+    }
+
+    @Test
     void retryUsesOneRequestAndOneUserMessageAndOrdinaryQuestionSkipsToolPlanner()
             throws Exception {
         int id = create();

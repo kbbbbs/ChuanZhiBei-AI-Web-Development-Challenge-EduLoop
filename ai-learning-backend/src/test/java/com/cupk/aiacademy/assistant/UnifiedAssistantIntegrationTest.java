@@ -78,6 +78,61 @@ class UnifiedAssistantIntegrationTest {
     }
     @AfterEach void clear() { UserContext.clear(); }
 
+    @Test
+    void platformQueryShowsRealPlannerToolEventsAndStreamsItsAnswer() throws Exception {
+        when(model.callPlanning(any(Prompt.class), any(Duration.class))).thenReturn(
+                response("{\"decision\":\"READ\",\"code\":\"course_search\",\"confidence\":0.99}"),
+                response("{\"decision\":\"TOOL\",\"toolName\":\"course_search\",\"arguments\":{\"query\":\"权限验收课程\",\"maxItems\":10},\"confidence\":0.99}"));
+        var tokens = reactor.core.publisher.Sinks.many().unicast().<ChatResponse>onBackpressureBuffer();
+        var subscribed = new CountDownLatch(1);
+        when(model.stream(any(Prompt.class))).thenReturn(tokens.asFlux().doOnSubscribe(s -> subscribed.countDown()));
+        int session = create();
+        assistant.send(session, Map.of("requestId", "tools", "content", "查询我的课程列表"));
+        assertTrue(subscribed.await(6, TimeUnit.SECONDS), "platform answer must stream after real tool lookup");
+        var state = assistant.request(session, "tools");
+        var events = (List<Map<String, Object>>) state.get("events");
+        assertTrue(events.stream().anyMatch(e -> "MODEL_REQUEST".equals(e.get("state"))));
+        assertTrue(events.stream().anyMatch(e -> "TOOL_SUCCEEDED".equals(e.get("state")) && "course_search".equals(e.get("toolName"))));
+        var tool = events.stream().filter(e -> "TOOL_SUCCEEDED".equals(e.get("state"))).findFirst().orElseThrow();
+        var summary = (Map<?, ?>) tool.get("result");
+        assertEquals(1, ((Number) summary.get("itemCount")).intValue());
+        assertEquals(List.of(String.valueOf(course)), summary.get("entityIds"));
+        assertFalse(events.toString().contains("权限验收课程"), "timeline must not contain raw tool data or arguments");
+        tokens.tryEmitNext(response("已查询到当前课程"));
+        long deadline = System.nanoTime() + Duration.ofSeconds(6).toNanos();
+        while (System.nanoTime() < deadline) {
+            state = assistant.request(session, "tools");
+            if (state.get("message") instanceof Map<?, ?> message && String.valueOf(message.get("content")).contains("已查询到")) break;
+            Thread.sleep(20);
+        }
+        assertEquals("RUNNING", state.get("status"));
+        assertTrue(state.toString().contains("已查询到当前课程"));
+        tokens.tryEmitNext(response("，可继续查看章节。"));
+        tokens.tryEmitComplete();
+        var completed = await(session, "tools");
+        assertEquals("COMPLETED", completed.get("status"));
+        assertEquals(completed.get("events"), assistant.messages(session).getLast().get("events"));
+        verify(model, never()).call(any(Prompt.class), any(Duration.class));
+    }
+
+    @Test
+    void stoppedPlatformTimelineRechecksItsOwnScopeAfterAnswerIsDiscarded() throws Exception {
+        when(model.callPlanning(any(Prompt.class), any(Duration.class))).thenReturn(
+                response("{\"decision\":\"READ\",\"code\":\"course_search\",\"confidence\":0.99}"),
+                response("{\"decision\":\"TOOL\",\"toolName\":\"course_search\",\"arguments\":{\"query\":\"权限验收课程\",\"maxItems\":10},\"confidence\":0.99}"));
+        var subscribed = new CountDownLatch(1);
+        when(model.stream(any(Prompt.class))).thenReturn(reactor.core.publisher.Flux.<ChatResponse>never().doOnSubscribe(s -> subscribed.countDown()));
+        int session = ((Number) assistant.createSession(Map.of()).get("id")).intValue();
+        assistant.send(session, Map.of("requestId", "revoke-trace", "content", "查询我的课程列表"));
+        assertTrue(subscribed.await(6, TimeUnit.SECONDS));
+        var cancelled = assistant.cancel(session, "revoke-trace");
+        assertFalse(((List<?>) cancelled.get("events")).isEmpty());
+        assertNull(cancelled.get("message"));
+        db.update("UPDATE t_course SET teacher_id=1 WHERE id=?", course);
+        assertEquals(List.of(), assistant.request(session, "revoke-trace").get("events"));
+        assertEquals(List.of(), assistant.messages(session).getLast().get("events"));
+    }
+
     @Test void courseAndLessonConversationWorksWithoutAnyUploadedMaterials() throws Exception {
         login(3,"student");
         int session=create();

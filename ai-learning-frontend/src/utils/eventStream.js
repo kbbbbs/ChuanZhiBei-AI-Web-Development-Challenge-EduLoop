@@ -59,7 +59,8 @@ export function streamEventResponse(endpoint, data, callbacks = {}) {
         }
         if (event === 'error')
           throw new Error(payload.message || payload.error || '问答生成失败')
-        if (event === 'progress') callbacks.onProgress?.(payload)
+        if (event === 'state') callbacks.onState?.(payload)
+        else if (event === 'progress') callbacks.onProgress?.(payload)
         else if (event === 'delta') callbacks.onDelta?.(payload)
         else if (event === 'complete') {
           complete = true

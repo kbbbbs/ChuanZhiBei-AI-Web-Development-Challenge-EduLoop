@@ -44,6 +44,8 @@ public class UnifiedAssistantSchema {
                     + " NULL,input_json MEDIUMTEXT,result_json MEDIUMTEXT,error_text"
                     + " VARCHAR(500),created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,updated_at"
                     + " TIMESTAMP DEFAULT CURRENT_TIMESTAMP,PRIMARY KEY(session_id,request_id))");
+        addColumn("assistant_request", "events_json", "MEDIUMTEXT");
+        addColumn("assistant_request", "events_scope_json", "MEDIUMTEXT");
         db.execute(
                 "CREATE TABLE IF NOT EXISTS assistant_legacy_session(legacy_id VARCHAR(100) PRIMARY"
                         + " KEY,session_id INT NOT NULL,snapshot_json MEDIUMTEXT,classification"

@@ -1,6 +1,7 @@
 import { computed, reactive } from 'vue'
 import { useUserStore } from '@/store/user'
 import * as api from '@/api/assistant'
+import { appendKernelEvent } from '@/utils/kernelStream'
 
 const workspaces = new Map()
 const ownerPollers = new Map()
@@ -63,6 +64,7 @@ export function useAssistant() {
         sessionId: saved.sessionId || null,
         requestId: saved.requestId || null,
         messages: [],
+        events: [],
         loading: false,
         generating: false,
         error: '',
@@ -114,8 +116,29 @@ export function useAssistant() {
     state.messages = state.messages.filter((message) => !message.streaming)
   }
 
+  function updateEvents(state, events) {
+    if (!Array.isArray(events)) return
+    const validated = []
+    for (const event of events) appendKernelEvent(validated, event)
+    if (validated.length >= state.events.length) state.events = validated
+  }
+
+  function appendEvent(state, event) {
+    // Reconnecting replays the same sequence from 1. Never duplicate a run step.
+    if (event?.sequence <= state.events.length) return
+    appendKernelEvent(state.events, event)
+  }
+
+  function restrictPreview(state, result) {
+    if (!result.eventsRestricted && !result.message?.eventsRestricted && result.status !== 'RESTRICTED' && result.message?.status !== 'RESTRICTED') return false
+    state.events = []
+    clearPreview(state)
+    return true
+  }
+
   function updatePreview(state, result) {
     if (state.stoppedRequestId === state.requestId) return
+    if (!restrictPreview(state, result)) updateEvents(state, result.events)
     if (!result.message || !isRunning(result.status)) return
     const id = `stream-${state.requestId}`
     const preview = {
@@ -152,10 +175,12 @@ export function useAssistant() {
         String(session.id) !== String(state.sessionId)
       )
         throw new Error('请先停止当前回答，再切换历史对话')
+      if (String(state.sessionId) !== String(session?.id)) state.events = []
       state.sessionId = session?.id || null
       state.readOnly = Boolean(session?.readOnly)
       if (!session) {
         state.messages = []
+        state.events = []
         state.requestId = null
       } else {
         await refreshMessages(state)
@@ -167,6 +192,7 @@ export function useAssistant() {
       return state
     } catch (error) {
       state.messages = []
+      state.events = []
       state.ready = false
       state.error = assistantError(error)
       state.canRetry = !isForbidden(error)
@@ -185,6 +211,7 @@ export function useAssistant() {
     })
     state.sessionId = session.id
     state.messages = []
+    state.events = []
     state.requestId = null
     state.readOnly = false
     state.error = ''
@@ -204,6 +231,7 @@ export function useAssistant() {
       const result = await api.getAssistantRequest(state.sessionId, requestId)
       if (state.requestId !== requestId) return
       state.error = ''
+      if (!restrictPreview(state, result)) updateEvents(state, result.events)
       if (isRunning(result.status)) {
         state.generating = state.stoppedRequestId !== requestId
         updatePreview(state, result)
@@ -230,6 +258,7 @@ export function useAssistant() {
         result.message
       )
         state.messages.push(result.message)
+      if (result.message || state.messages.some((message) => message.requestId === requestId && message.events?.length)) state.events = []
       const status = String(result.status || '').toUpperCase()
       if (status === 'FAILED' || status === 'INTERRUPTED') {
         state.error = result.error || '回答已中断，请重新提问'
@@ -246,6 +275,7 @@ export function useAssistant() {
       state.canRetry = !isForbidden(error)
       if (!state.canRetry) {
         state.messages = []
+        state.events = []
         state.ready = false
         state.requestId = null
         state.retryPayload = null
@@ -266,15 +296,21 @@ export function useAssistant() {
     const requestId = state.requestId
     const current = () => state.requestId === requestId
     const handle = api.streamAssistantRequest(state.sessionId, requestId, {
+      onState: (event) => {
+        if (current() && state.stoppedRequestId !== requestId) appendEvent(state, event)
+      },
       onDelta: (result) => {
         if (current()) updatePreview(state, result)
       },
       onProgress: (result) => {
         if (current()) updatePreview(state, result)
       },
-      onComplete: () => {
+      onComplete: (result) => {
         streams.delete(key)
-        if (current()) poll(state)
+        if (current()) {
+          if (!restrictPreview(state, result)) updateEvents(state, result.events)
+          poll(state)
+        }
       },
       onError: () => {
         streams.delete(key)
@@ -299,6 +335,7 @@ export function useAssistant() {
     }
     state.terminalPayload = null
     state.stoppedRequestId = null
+    state.events = []
     state.canRetry = true
     state.retryPayload = payload
     state.requestId = payload.requestId
@@ -311,7 +348,8 @@ export function useAssistant() {
       content,
     })
     try {
-      await api.sendAssistantMessage(state.sessionId, payload)
+      const result = await api.sendAssistantMessage(state.sessionId, payload)
+      updateEvents(state, result.events)
       state.draft = ''
       resume(state)
     } catch (error) {
@@ -320,6 +358,7 @@ export function useAssistant() {
       state.canRetry = !isForbidden(error)
       if (!state.canRetry) {
         state.messages = []
+        state.events = []
         state.ready = false
         state.requestId = null
         state.retryPayload = null
@@ -381,6 +420,7 @@ export function useAssistant() {
     state.sessionId = null
     state.requestId = null
     state.messages = []
+    state.events = []
     save(state)
     await loadSessions()
   }
