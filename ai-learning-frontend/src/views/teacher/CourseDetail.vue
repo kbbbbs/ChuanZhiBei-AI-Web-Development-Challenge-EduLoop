@@ -155,11 +155,14 @@
     <!-- Chapter Dialog -->
     <el-dialog v-model="chapterDialogVisible" :title="chapterForm.id ? '编辑章节' : '新增章节'" width="500px">
       <el-form :model="chapterForm" :rules="chapterRules" ref="chapterFormRef" label-position="top">
-        <el-form-item label="章节标题">
-          <el-input v-model="chapterForm.title" />
+        <el-form-item label="章节标题" prop="title">
+          <el-input v-model="chapterForm.title" maxlength="100" />
         </el-form-item>
         <el-form-item label="章节简介">
           <el-input v-model="chapterForm.description" type="textarea" :rows="3" />
+        </el-form-item>
+        <el-form-item label="排序">
+          <el-input-number v-model="chapterForm.sortOrder" :min="1" placeholder="留空排在最后" />
         </el-form-item>
       </el-form>
       <template #footer>
@@ -171,7 +174,7 @@
     <!-- Lesson Dialog -->
     <el-dialog v-model="lessonDialogVisible" :title="lessonForm.id ? '编辑课时' : '新增课时'" width="760px">
       <el-form :model="lessonForm" :rules="lessonRules" ref="lessonFormRef" label-position="top">
-        <el-form-item label="课时标题">
+        <el-form-item label="课时标题" prop="title">
           <el-input v-model="lessonForm.title" />
         </el-form-item>
         <el-form-item label="资源类型">
@@ -309,7 +312,7 @@
           <el-input-number v-model="lessonForm.duration" :min="0" />
         </el-form-item>
         <el-form-item label="排序">
-          <el-input-number v-model="lessonForm.sortOrder" :min="1" />
+          <el-input-number v-model="lessonForm.sortOrder" :min="1" placeholder="留空排在最后" />
         </el-form-item>
       </el-form>
       <template #footer>
@@ -633,23 +636,25 @@ const handleAddChapter = () => {
     courseId: courseId.value,
     title: '',
     description: '',
-    sortOrder: 1
+    sortOrder: null
   })
   chapterDialogVisible.value = true
+  chapterFormRef.value?.clearValidate?.()
 }
 
 const handleEditChapter = (chapter) => {
-  Object.assign(chapterForm, chapter)
+  const { id, courseId: chapterCourseId, title, description, sortOrder } = chapter
+  Object.assign(chapterForm, { id, courseId: chapterCourseId, title, description, sortOrder })
   chapterDialogVisible.value = true
 }
 
 const handleSaveChapter = async () => {
-  await chapterFormRef.value.validate()
+  try { await chapterFormRef.value.validate() } catch { return }
   submitLoading.value = true
   try {
     const url = chapterForm.id ? `/chapters/${chapterForm.id}` : '/chapters'
     const method = chapterForm.id ? 'put' : 'post'
-    const res = await request[method](url, chapterForm)
+    const res = await request[method](url, { ...chapterForm })
     if (res.code === '200') {
       ElMessage.success('保存成功')
       chapterDialogVisible.value = false
@@ -683,10 +688,11 @@ const handleAddLesson = (chapter) => {
     videoUrl: '',
     videoResourceId: null,
     duration: 0,
-    sortOrder: 1
+    sortOrder: null
   })
   resetLessonContentState()
   lessonDialogVisible.value = true
+  lessonFormRef.value?.clearValidate?.()
 }
 
 const handleEditLesson = (lesson) => {
@@ -702,8 +708,10 @@ const handleEditLesson = (lesson) => {
   lessonDialogVisible.value = true
 }
 
+// Requests here are silent, so each failure is reported exactly once below.
+const failureText = (error, fallback) => error?.response?.data?.msg || error?.message || fallback
 const handleSaveLesson = async () => {
-  await lessonFormRef.value.validate()
+  try { await lessonFormRef.value.validate() } catch { return }
   const validationMessage = validateLessonResource()
   if (validationMessage) {
     ElMessage.error(validationMessage)
@@ -714,26 +722,31 @@ const handleSaveLesson = async () => {
     const url = lessonForm.id ? `/lessons/${lessonForm.id}` : '/lessons'
     const method = lessonForm.id ? 'put' : 'post'
     const payload = buildLessonPayload()
-    const res = await request[method](url, payload)
-    if (res.code === '200') {
-      const savedLesson = res.data || lessonForm
-      if (lessonForm.resourceType === 'video_url') {
-        const videoRes = await submitVideoUrl(savedLesson.id, lessonForm.resourceUrl)
-        if (videoRes.code === '200' && videoRes.data) {
-          lessonForm.videoResourceId = videoRes.data.id
-          videoResources.value = new Map(videoResources.value).set(Number(videoRes.data.id), videoRes.data)
-          syncVideoResourcePolling()
-        }
-      }
-      ElMessage.success(lessonForm.resourceType === 'video_url' ? '保存成功，视频已进入下载队列，可在列表查看处理状态' : '保存成功')
-      lessonDialogVisible.value = false
-      loadChapters()
-    } else {
+    const res = await request[method](url, payload, { silent: true })
+    if (res.code !== '200') {
       ElMessage.error(res.msg || '保存失败')
+      return
     }
+    const savedLesson = res.data || lessonForm
+    // From here the lesson exists: a later retry must update it, never create a second one.
+    if (savedLesson.id) lessonForm.id = savedLesson.id
+    loadChapters()
+    if (lessonForm.resourceType === 'video_url') {
+      try {
+        const videoRes = await submitVideoUrl(savedLesson.id, lessonForm.resourceUrl, { silent: true })
+        if (videoRes.code !== '200' || !videoRes.data) throw new Error(videoRes.msg || '视频地址未提交')
+        lessonForm.videoResourceId = videoRes.data.id
+        videoResources.value = new Map(videoResources.value).set(Number(videoRes.data.id), videoRes.data)
+        syncVideoResourcePolling()
+      } catch (error) {
+        ElMessage.warning(`课时已保存，但视频没有进入下载队列：${failureText(error, '请检查视频地址')}。修改地址后再次保存即可。`)
+        return
+      }
+    }
+    ElMessage.success(lessonForm.resourceType === 'video_url' ? '保存成功，视频已进入下载队列，可在列表查看处理状态' : '保存成功')
+    lessonDialogVisible.value = false
   } catch (error) {
-    console.error('Save lesson error:', error)
-    ElMessage.error(error.response?.data?.msg || error.message || '保存失败')
+    ElMessage.error(failureText(error, '保存失败'))
   } finally {
     submitLoading.value = false
   }
@@ -902,6 +915,9 @@ const validateLessonResource = () => {
   }
   if (lessonForm.resourceType === 'video_url' && !lessonForm.resourceUrl?.trim()) {
     return '请输入视频 URL'
+  }
+  if (lessonForm.resourceType === 'video_url' && !/^https?:\/\//i.test(lessonForm.resourceUrl.trim())) {
+    return '视频 URL 需以 http:// 或 https:// 开头'
   }
   if (['video_file', 'ppt', 'file_link'].includes(lessonForm.resourceType) && !lessonForm.resourceUrl?.trim()) {
     return '请上传或填写资源地址'

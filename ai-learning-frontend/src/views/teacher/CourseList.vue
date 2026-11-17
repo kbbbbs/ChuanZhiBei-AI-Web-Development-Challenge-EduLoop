@@ -29,6 +29,10 @@
       </el-form>
     </section>
 
+    <el-alert v-if="isDraftBox && localDraft" type="info" show-icon :closable="false" class="local-draft" data-testid="local-course-draft">
+      <template #title>还有一门没填完的新课程「{{ localDraft }}」只暂存在本浏览器中，填写课程名称和分类后才会保存为草稿。</template>
+      <el-button size="small" type="primary" @click="router.push('/courses/create')">继续填写</el-button>
+    </el-alert>
     <ErrorNotice
       v-if="loadFailed"
       title="课程列表未加载"
@@ -63,8 +67,8 @@
               <el-button v-else-if="!isAdmin" size="small" @click="router.push(`/courses/${row.id}`)">课程详情</el-button>
               <el-button size="small" type="primary" @click="handleEdit(row)">编辑信息</el-button>
               <el-button v-if="isAdmin" size="small" @click="openPublication(row)">调整教学班</el-button>
-              <el-button v-else-if="!isDraftBox" size="small" type="success" :disabled="row.status === 1" @click="openPublication(row)">
-                {{ row.status === 1 ? '已发布' : '发布' }}
+              <el-button v-else-if="!isDraftBox" size="small" :type="row.status === 1 ? 'default' : 'success'" @click="openPublication(row)">
+                {{ row.status === 1 ? '发布范围' : '发布' }}
               </el-button>
               <el-button size="small" type="danger" :loading="deletingId === row.id" @click="handleDelete(row)">删除</el-button>
             </RowActions>
@@ -87,6 +91,7 @@
       :course-id="publicationCourse?.id"
       :course-title="publicationCourse?.title"
       :administrative="isAdmin"
+      :published="publicationCourse?.status === 1"
       @saved="loadCourses"
     />
   </div>
@@ -124,6 +129,14 @@ const { loading, loadFailed, guarded } = useGuardedLoad(() => {
   pagination.total = 0
 })
 
+// CourseForm keeps an unfinished new course in this browser only; the server list cannot show it.
+const localDraft = computed(() => {
+  if (!isDraftBox.value) return ''
+  try {
+    const saved = JSON.parse(localStorage.getItem(`eduloop:course-create:${userStore.userId}`) || 'null')
+    return saved?.form?.title?.trim() || (saved?.form ? '未命名课程' : '')
+  } catch { return '' }
+})
 const stageLabel = stage => ({ BASIC: '基本信息', MATERIALS: '课程资料', CONTENT: '课程内容' }[stage] || '基本信息')
 
 const loadCourses = () => guarded(async isCurrent => {
@@ -191,3 +204,7 @@ onMounted(async () => {
   try { categories.value = getRecords(requireSuccess(await getCategories()).data) } catch { /* The course list remains available. */ }
 })
 </script>
+
+<style scoped>
+.local-draft { margin-bottom: var(--space-4); }
+</style>

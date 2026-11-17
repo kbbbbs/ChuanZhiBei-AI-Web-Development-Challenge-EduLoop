@@ -171,20 +171,27 @@ test('skipping preparation opens the manual chapter editor without publishing', 
   expect(calls.some(call => /\/(?:publish|apply|generate-all)$/.test(call.path))).toBe(false)
 })
 
-test('a failed completion preserves the course creation page and can be retried', async ({ page }) => {
+test('a version conflict on completion reloads the progress once and completes without a second click', async ({ page }) => {
   const calls = await setup(page, { mode: 'MANUAL' })
   await page.goto('/courses/41')
   await page.route('**/backend/courses/41/complete', async route => {
     await route.fulfill({ status: 409, json: { code: '409', msg: '课程已修改，请重新加载进度' } })
     await page.unroute('**/backend/courses/41/complete')
   })
+  const readsBefore = calls.filter(call => call.path.endsWith('/setup') && call.method === 'GET').length
+  await page.getByRole('button', { name: '完成创建', exact: true }).click()
+  await expect(page).toHaveURL(/\/courses$/)
+  expect(calls.filter(call => call.path.endsWith('/setup') && call.method === 'GET').length).toBeGreaterThan(readsBefore)
+  expect(calls.filter(call => call.path.endsWith('/complete'))).toHaveLength(1)
+})
+
+test('a completion that keeps failing stays on the creation page with the reason', async ({ page }) => {
+  await setup(page, { mode: 'MANUAL' })
+  await page.goto('/courses/41')
+  await page.route('**/backend/courses/41/complete', route => route.fulfill({ status: 409, json: { code: '409', msg: '课程已修改，请重新加载进度' } }))
   await page.getByRole('button', { name: '完成创建', exact: true }).click()
   await expect(page.getByText('课程已修改，请重新加载进度').first()).toBeVisible()
   await expect(page).toHaveURL(/\/courses\/41$/)
-  await page.getByRole('button', { name: '重新加载进度', exact: true }).click()
-  await page.getByRole('button', { name: '完成创建', exact: true }).click()
-  await expect(page).toHaveURL(/\/courses$/)
-  expect(calls.filter(call => call.path.endsWith('/complete'))).toHaveLength(1)
 })
 
 test('a running background preparation can save and exit to the draft box', async ({ page }) => {

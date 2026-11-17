@@ -30,7 +30,7 @@
       </template>
       <template v-else>
         <IntelligentResourceGen
-          v-if="workflow.contentMode === 'AI'"
+          v-if="contentMode === 'AI'"
           ref="preparationRef"
           :course-id="courseId"
           :initial-project-id="workflow.preparationId"
@@ -43,10 +43,10 @@
             <el-button link class="skip-preparation" :disabled="busy" @click="switchToManual(true)">跳过备课</el-button>
           </template>
         </IntelligentResourceGen>
-        <el-result v-else-if="workflow.contentMode === 'IMPORT'" icon="success" title="课件内容已组织完成" sub-title="完成创建后，可在课程详情中维护章节与课时。" />
+        <el-result v-else-if="contentMode === 'IMPORT'" icon="success" title="课件内容已组织完成" sub-title="完成创建后，可在课程详情中维护章节与课时。" />
         <p v-else class="manual-note">完成创建后，可在课程详情中手动添加章节和课时。</p>
         <div class="setup-actions">
-          <el-button v-if="workflow.contentMode === 'AI' && !aiApplied" :disabled="busy" @click="switchToManual(false)">取消生成</el-button>
+          <el-button v-if="contentMode === 'AI' && !aiApplied" :disabled="busy" @click="switchToManual(false)">取消生成</el-button>
           <el-button v-if="canComplete" type="primary" :loading="saving" :disabled="busy" @click="finishSetup">完成创建</el-button>
         </div>
       </template>
@@ -78,33 +78,35 @@ const steps = [
 ]
 const stepIndex = computed(() => steps.findIndex(step => step.stage === workflow.value?.setupStage))
 const busy = computed(() => loading.value || saving.value || navigating.value)
-const canComplete = computed(() => ['MANUAL', 'IMPORT'].includes(workflow.value?.contentMode) || (workflow.value?.contentMode === 'AI' && aiApplied.value))
+// A content step without a recorded mode shows AI preparation; the mode is written when the teacher acts.
+const contentMode = computed(() => workflow.value?.contentMode || 'AI')
+const canComplete = computed(() => ['MANUAL', 'IMPORT'].includes(contentMode.value) || (contentMode.value === 'AI' && aiApplied.value))
 let projectSave = Promise.resolve(true)
 
 async function load() {
   loading.value = true; error.value = ''
   try {
-    let restored = requireSuccess(await request.get(`/courses/${props.courseId}/setup`)).data
-    if (restored.setupStage === 'CONTENT' && !restored.contentMode) {
-      restored = requireSuccess(await request.put(`/courses/${props.courseId}/setup`, {
-        setupStage: 'CONTENT', contentMode: 'AI', preparationId: restored.preparationId,
-        workflowVersion: restored.workflowVersion,
-      })).data
-    }
-    workflow.value = restored
+    // Opening the page only reads; it does not change the course.
+    workflow.value = requireSuccess(await request.get(`/courses/${props.courseId}/setup`)).data
     if (workflow.value.setupStage === 'COMPLETED') return router.replace('/courses')
     if (activeProjectId.value) projectSave = persistProject()
     return true
   } catch (problem) { error.value = problem.message || '创建进度未加载，请重试'; return false }
   finally { loading.value = false }
 }
-async function saveWorkflow(changes) {
+const isConflict = problem => problem?.response?.status === 409 || String(problem?.response?.data?.code || problem?.code) === '409'
+async function saveWorkflow(changes, retried = false) {
   saving.value = true; error.value = ''
   try {
-    const data = { setupStage: workflow.value.setupStage, contentMode: workflow.value.contentMode, preparationId: workflow.value.preparationId, ...changes, workflowVersion: workflow.value.workflowVersion }
-    workflow.value = requireSuccess(await request.put(`/courses/${props.courseId}/setup`, data)).data
+    const mode = workflow.value.setupStage === 'CONTENT' || changes.setupStage === 'CONTENT' ? contentMode.value : workflow.value.contentMode
+    const data = { setupStage: workflow.value.setupStage, contentMode: mode, preparationId: workflow.value.preparationId, ...changes, workflowVersion: workflow.value.workflowVersion }
+    workflow.value = requireSuccess(await request.put(`/courses/${props.courseId}/setup`, data, { silent: true })).data
     return true
-  } catch (problem) { error.value = problem.message || '创建进度未保存，请重试'; return false }
+  } catch (problem) {
+    // Saving basic information elsewhere only moves the version on; reload once and apply the same step.
+    if (!retried && isConflict(problem) && await load()) return saveWorkflow(changes, true)
+    error.value = problem.message || '创建进度未保存，请重试'; return false
+  }
   finally { saving.value = false }
 }
 async function flushPreparation() {
@@ -169,10 +171,16 @@ async function finishSetup() {
     if (canComplete.value && await flushPreparation()) await completeCourse(skippedPreparation.value)
   })
 }
-async function completeCourse(openEditor) {
+async function completeCourse(openEditor, retried = false) {
+  if (!workflow.value.contentMode && !await saveWorkflow({ contentMode: contentMode.value })) return
   saving.value = true; error.value = ''
   try {
-    requireSuccess(await request.post(`/courses/${props.courseId}/complete`, { workflowVersion: workflow.value.workflowVersion }))
+    try {
+      requireSuccess(await request.post(`/courses/${props.courseId}/complete`, { workflowVersion: workflow.value.workflowVersion }, { silent: true }))
+    } catch (problem) {
+      if (!retried && isConflict(problem) && await load()) { saving.value = false; return completeCourse(openEditor, true) }
+      throw problem
+    }
     ElMessage.success('课程创建完成')
     if (openEditor) {
       await router.replace({ path: `/courses/${props.courseId}`, query: { tab: 'content' } })
