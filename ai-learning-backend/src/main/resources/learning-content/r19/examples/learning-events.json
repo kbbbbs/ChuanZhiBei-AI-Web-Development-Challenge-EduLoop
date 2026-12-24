@@ -1,0 +1,79 @@
+[
+  {
+    "eventId": "event-a1",
+    "courseId": "course-a",
+    "classId": "class-a",
+    "lessonReleaseId": "release-predict",
+    "activityVersion": 1,
+    "type": "participate",
+    "trigger": "choose-option",
+    "subjectId": "positive-two",
+    "lessonId": "predict-first-gradient-step",
+    "activityId": "predict-position"
+  },
+  {
+    "eventId": "event-a2",
+    "courseId": "course-a",
+    "classId": "class-a",
+    "lessonReleaseId": "release-predict",
+    "activityVersion": 1,
+    "type": "submit",
+    "answer": {
+      "optionId": "positive-two"
+    },
+    "lessonId": "predict-first-gradient-step",
+    "activityId": "predict-position"
+  },
+  {
+    "eventId": "event-a3",
+    "courseId": "course-a",
+    "classId": "class-a",
+    "lessonReleaseId": "release-parameter",
+    "activityVersion": 1,
+    "type": "complete",
+    "observedIds": [
+      "alpha"
+    ],
+    "lessonId": "example-parameter-experiment",
+    "activityId": "activity"
+  },
+  {
+    "eventId": "event-a4",
+    "courseId": "course-a",
+    "classId": "class-a",
+    "lessonId": "number-relationships",
+    "lessonReleaseId": "release-number-relationships",
+    "activityId": "order-decimals",
+    "activityVersion": 1,
+    "type": "submit",
+    "answer": {
+      "order": [
+        "decimal-02",
+        "decimal-035",
+        "decimal-065"
+      ]
+    }
+  },
+  {
+    "eventId": "event-a5",
+    "courseId": "course-a",
+    "classId": "class-a",
+    "lessonId": "number-relationships",
+    "lessonReleaseId": "release-number-relationships",
+    "activityId": "match-representations",
+    "activityVersion": 1,
+    "type": "submit",
+    "answer": {
+      "pairs": [
+        {
+          "itemId": "fraction-half",
+          "targetId": "decimal-05"
+        },
+        {
+          "itemId": "fraction-quarter",
+          "targetId": "decimal-025"
+        }
+      ]
+    }
+  }
+]

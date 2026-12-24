@@ -1,0 +1,77 @@
+{
+  "schemaVersion": 2,
+  "schemaDraft": "2020-12",
+  "components": [
+    {
+      "id": "parameter-experiment",
+      "version": 1,
+      "title": "参数实验",
+      "configSchema": "components/parameter-experiment.schema.json",
+      "example": "examples/parameter-experiment.json",
+      "participationTrigger": "adjust-variable",
+      "completionMode": "confirm",
+      "graded": false
+    },
+    {
+      "id": "condition-comparison",
+      "version": 1,
+      "title": "条件对比",
+      "configSchema": "components/condition-comparison.schema.json",
+      "example": "examples/condition-comparison.json",
+      "participationTrigger": "select-condition",
+      "completionMode": "confirm",
+      "graded": false
+    },
+    {
+      "id": "step-sequence",
+      "version": 1,
+      "title": "分步流程演示",
+      "configSchema": "components/step-sequence.schema.json",
+      "example": "examples/step-sequence.json",
+      "participationTrigger": "visit-step",
+      "completionMode": "confirm",
+      "graded": false
+    },
+    {
+      "id": "spatial-interaction",
+      "version": 1,
+      "title": "空间交互",
+      "configSchema": "components/spatial-interaction.schema.json",
+      "example": "examples/spatial-interaction.json",
+      "participationTrigger": "move-object",
+      "completionMode": "confirm",
+      "graded": false
+    },
+    {
+      "id": "relationship-structure",
+      "version": 1,
+      "title": "关系结构",
+      "configSchema": "components/relationship-structure.schema.json",
+      "example": "examples/relationship-structure.json",
+      "participationTrigger": "inspect-element",
+      "completionMode": "confirm",
+      "graded": false
+    },
+    {
+      "id": "sort-match",
+      "version": 1,
+      "title": "拖拽排序与匹配",
+      "configSchema": "components/sort-match.schema.json",
+      "example": "examples/sort-match.json",
+      "participationTrigger": "arrange-item",
+      "completionMode": "submit",
+      "graded": true
+    },
+    {
+      "id": "prediction-feedback",
+      "version": 1,
+      "title": "预测与即时反馈",
+      "configSchema": "components/prediction-feedback.schema.json",
+      "example": "examples/prediction-feedback.json",
+      "participationTrigger": "choose-option",
+      "completionMode": "submit",
+      "graded": true
+    }
+  ]
+}
+

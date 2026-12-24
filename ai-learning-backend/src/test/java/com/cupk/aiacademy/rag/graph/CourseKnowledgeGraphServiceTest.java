@@ -44,6 +44,12 @@ class CourseKnowledgeGraphServiceTest {
                                 ""));
         db.execute("CREATE TABLE t_course(id INT PRIMARY KEY,title VARCHAR(100),teacher_id INT)");
         db.execute(
+                "CREATE TABLE t_chapter(id INT PRIMARY KEY,course_id INT,title VARCHAR(100),status"
+                    + " INT)");
+        db.update(
+                "INSERT INTO t_chapter VALUES(101,10,'Chapter one',1),(102,10,'Chapter"
+                    + " two',1),(201,11,'Other chapter',1)");
+        db.execute(
                 "CREATE TABLE course_knowledge_base(course_id INT PRIMARY KEY,kb_id"
                         + " VARCHAR(40),archived BOOLEAN)");
         db.execute("CREATE TABLE native_rag_base(id VARCHAR(40) PRIMARY KEY,owner_id INT)");
@@ -140,6 +146,157 @@ class CourseKnowledgeGraphServiceTest {
     void cleanup() {
         graph.shutdown();
         UserContext.clear();
+    }
+
+    @Test
+    void aFailedFragmentDoesNotDiscardOtherLanesAndConcurrencyStaysBounded() throws Exception {
+        for (int i = 0; i < 6; i++)
+            source("doc" + i, "c" + i, "base", "Alpha supports Beta. Marker" + i);
+        var active = new java.util.concurrent.atomic.AtomicInteger();
+        var maximum = new java.util.concurrent.atomic.AtomicInteger();
+        when(model.call(any(Prompt.class), any(Duration.class)))
+                .thenAnswer(
+                        call -> {
+                            maximum.accumulateAndGet(active.incrementAndGet(), Math::max);
+                            try {
+                                Thread.sleep(50);
+                                if (call.<Prompt>getArgument(0).getContents().contains("Marker2"))
+                                    throw new IllegalStateException("one invalid fragment");
+                                return response(
+                                        "{\"nodes\":[{\"label\":\"Alpha\"}],\"relations\":[]}");
+                            } finally {
+                                active.decrementAndGet();
+                            }
+                        });
+        graph.generate(10, "independent-failure");
+        var result = await(10);
+        assertEquals("FAILED", job(result).get("status"));
+        assertEquals(5, job(result).get("savedChunks"));
+        assertEquals(2, maximum.get());
+    }
+
+    @Test
+    void controlledLatencyBenchmarkMeasuresParallelAndCachedRuns() throws Exception {
+        for (int i = 0; i < 8; i++) source("doc" + i, "c" + i, "base", "Alpha supports Beta.");
+        when(model.call(any(Prompt.class), any(Duration.class)))
+                .thenAnswer(
+                        call -> {
+                            Thread.sleep(200);
+                            return response("{\"nodes\":[{\"label\":\"Alpha\"}],\"relations\":[]}");
+                        });
+        long started = System.nanoTime();
+        for (int i = 0; i < 8; i++) model.call(new Prompt("control"), Duration.ofSeconds(60));
+        long serial = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - started);
+        clearInvocations(model);
+        started = System.nanoTime();
+        graph.generate(10, "parallel-benchmark");
+        assertEquals("COMPLETED", job(await(10)).get("status"));
+        long parallel = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - started);
+        verify(model, times(8)).call(any(Prompt.class), any(Duration.class));
+        clearInvocations(model);
+        started = System.nanoTime();
+        graph.generate(10, "cache-benchmark");
+        var cached = await(10);
+        long cache = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - started);
+        verify(model, never()).call(any(Prompt.class), any(Duration.class));
+        assertEquals(8, job(cached).get("reusedChunks"));
+        System.out.printf(
+                "GRAPH_CONTROLLED_BENCHMARK chunks=8 modelDelayMs=200 serialMs=%d parallelMs=%d"
+                    + " cachedMs=%d%n",
+                serial, parallel, cache);
+    }
+
+    @Test
+    void chapterGraphsPersistTheirOwnSourcesAndReuseCourseEvidence() throws Exception {
+        source("first", "c1", "base", "Alpha supports Beta.");
+        source("second", "c2", "base", "Alpha supports Beta.");
+        graph.generate(10, "chapter-one", 101, List.of("first"));
+        var one = awaitChapter(101);
+        assertEquals("COMPLETED", job(one).get("status"));
+        assertEquals(1, job(one).get("totalChunks"));
+        assertEquals(List.of("first"), one.get("documentIds"));
+        assertTrue(list(graph.read(10, 102), "nodes").isEmpty());
+        assertTrue(list(graph.read(10), "nodes").isEmpty());
+        assertFalse(list(graph.readForRetrieval(10), "nodes").isEmpty());
+        graph.generate(10, "chapter-two", 102, List.of("second"));
+        awaitChapter(102);
+        graph.generate(10, "course-all");
+        await(10);
+        verify(model, times(2)).call(any(Prompt.class), any(Duration.class));
+        assertEquals("COMPLETED", job(graph.read(10, 101)).get("status"));
+        assertThrows(
+                RuntimeException.class,
+                () -> graph.generate(10, "foreign-chapter", 201, List.of("first")));
+        assertThrows(
+                RuntimeException.class,
+                () -> graph.generate(10, "foreign-source", 101, List.of("outside")));
+        login(8, "student");
+        assertTrue(list(graph.read(10, 101), "nodes").isEmpty());
+        assertTrue(list(graph.readForRetrieval(10), "nodes").isEmpty());
+        studentDocuments.add("first");
+        assertFalse(list(graph.read(10, 101), "nodes").isEmpty());
+    }
+
+    private Map<String, Object> awaitChapter(int chapter) throws Exception {
+        long deadline = System.nanoTime() + Duration.ofSeconds(10).toNanos();
+        do {
+            var result = graph.read(10, chapter);
+            if (job(result) != null && !"RUNNING".equals(job(result).get("status"))) return result;
+            Thread.sleep(20);
+        } while (System.nanoTime() < deadline);
+        throw new AssertionError("chapter graph did not finish");
+    }
+
+    @Test
+    void extractionUsesTwoLanesAndShowsSavedProgressBeforeCompletion() throws Exception {
+        source("first", "c1", "base", "Alpha supports Beta. FirstMarker");
+        source("second", "c2", "base", "Alpha supports Beta. SecondMarker");
+        CountDownLatch both = new CountDownLatch(2), release = new CountDownLatch(1);
+        when(model.call(any(Prompt.class), any(Duration.class)))
+                .thenAnswer(
+                        call -> {
+                            both.countDown();
+                            assertTrue(
+                                    both.await(2, TimeUnit.SECONDS),
+                                    "two extractions must overlap");
+                            if (call.<Prompt>getArgument(0).getContents().contains("SecondMarker"))
+                                release.await(5, TimeUnit.SECONDS);
+                            return response("{\"nodes\":[{\"label\":\"Alpha\"}],\"relations\":[]}");
+                        });
+        graph.generate(10, "two-lanes");
+        try {
+            assertTrue(both.await(3, TimeUnit.SECONDS));
+            long deadline = System.nanoTime() + Duration.ofSeconds(2).toNanos();
+            while (job(graph.read(10)).get("savedChunks").equals(0) && System.nanoTime() < deadline)
+                Thread.sleep(10);
+            var partial = graph.read(10);
+            assertEquals("RUNNING", job(partial).get("status"));
+            assertEquals(true, partial.get("partial"));
+            assertEquals(1, list(partial, "nodes").size());
+        } finally {
+            release.countDown();
+        }
+        assertEquals("COMPLETED", job(await(10)).get("status"));
+    }
+
+    @Test
+    void completedExtractionIsReusedUntilSourceContentOrModelChanges() throws Exception {
+        source("doc", "chunk", "base", "Alpha supports Beta.");
+        graph.generate(10, "cached-first");
+        await(10);
+        graph.generate(10, "cached-second");
+        await(10);
+        verify(model, times(1)).call(any(Prompt.class), any(Duration.class));
+        db.update(
+                "UPDATE native_rag_chunk SET content='Alpha supports Beta. Changed' WHERE"
+                    + " id='chunk'");
+        graph.generate(10, "content-changed");
+        await(10);
+        verify(model, times(2)).call(any(Prompt.class), any(Duration.class));
+        when(model.configuredModel()).thenReturn("different-model");
+        graph.generate(10, "model-changed");
+        await(10);
+        verify(model, times(3)).call(any(Prompt.class), any(Duration.class));
     }
 
     @Test
@@ -319,7 +476,8 @@ class CourseKnowledgeGraphServiceTest {
         when(model.call(any(Prompt.class), any(Duration.class)))
                 .thenAnswer(
                         call -> {
-                            if (calls.incrementAndGet() > 1)
+                            calls.incrementAndGet();
+                            if (call.<Prompt>getArgument(0).getContents().contains("SecondMarker"))
                                 throw new ChatModelTimeoutException("timeout", null);
                             return response("{\"nodes\":[{\"label\":\"Alpha\"}],\"relations\":[]}");
                         });
@@ -375,8 +533,12 @@ class CourseKnowledgeGraphServiceTest {
         source("first", "c1", "base", "Alpha supports Beta.");
         source("second", "c2", "base", "Alpha supports Beta.");
         when(model.call(any(Prompt.class), any(Duration.class)))
-                .thenReturn(response("{\"nodes\":[{\"label\":\"Alpha\"}],\"relations\":[]}"))
-                .thenThrow(new IllegalStateException("provider unavailable"));
+                .thenAnswer(
+                        call -> {
+                            if (!call.<Prompt>getArgument(0).getContents().contains("资料：first\n"))
+                                throw new IllegalStateException("provider unavailable");
+                            return response("{\"nodes\":[{\"label\":\"Alpha\"}],\"relations\":[]}");
+                        });
         graph.generate(10, "before-revision-change");
         assertEquals(1, job(await(10)).get("savedChunks"));
         db.update("UPDATE native_rag_document SET parse_revision=2 WHERE id='first'");
@@ -414,13 +576,13 @@ class CourseKnowledgeGraphServiceTest {
         await(10);
         db.update(
                 "INSERT INTO course_graph_job(id,course_id,request_id,owner_id,status)"
-                    + " VALUES('finishing',10,'finishing',7,'RUNNING')");
+                        + " VALUES('finishing',10,'finishing',7,'RUNNING')");
         when(storage.read(anyString(), anyList()))
                 .thenAnswer(
                         call -> {
                             db.update(
                                     "UPDATE course_graph_job SET status='COMPLETED' WHERE"
-                                        + " id='finishing'");
+                                            + " id='finishing'");
                             return List.of();
                         });
         assertEquals("RUNNING", job(graph.read(10)).get("status"));
@@ -431,8 +593,12 @@ class CourseKnowledgeGraphServiceTest {
         source("first", "c1", "base", "Alpha supports Beta.");
         source("second", "c2", "base", "Alpha supports Beta.");
         when(model.call(any(Prompt.class), any(Duration.class)))
-                .thenReturn(response("{\"nodes\":[{\"label\":\"Alpha\"}],\"relations\":[]}"))
-                .thenThrow(new IllegalStateException("provider unavailable"));
+                .thenAnswer(
+                        call -> {
+                            if (!call.<Prompt>getArgument(0).getContents().contains("资料：first\n"))
+                                throw new IllegalStateException("provider unavailable");
+                            return response("{\"nodes\":[{\"label\":\"Alpha\"}],\"relations\":[]}");
+                        });
         graph.generate(10, "first-attempt");
         assertEquals(1, job(await(10)).get("savedChunks"));
         doThrow(new RagAccessException("503", "Neo4j unavailable")).when(storage).verify();
@@ -452,6 +618,7 @@ class CourseKnowledgeGraphServiceTest {
         source("doc", "chunk", "base", "Alpha supports Beta.");
         graph.generate(10, "first");
         await(10);
+        when(model.configuredModel()).thenReturn("uncached-model-for-failure-test");
         when(model.call(any(Prompt.class), any(Duration.class)))
                 .thenThrow(new IllegalStateException("provider down"));
         graph.generate(10, "failure");

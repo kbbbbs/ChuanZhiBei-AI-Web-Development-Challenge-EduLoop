@@ -23,6 +23,18 @@ import java.util.Map;
 /** Optional foundation-model embeddings. No knowledge-service API is used. */
 @Component
 public class RagEmbeddingClient {
+    /** Keep the existing retrieval fallback contract. Only the active admin probe reads the code. */
+    public static final class ProviderFailure extends IllegalStateException {
+        private final String code;
+
+        private ProviderFailure(String code) {
+            super("Embedding provider unavailable or returned incompatible vectors");
+            this.code = code;
+        }
+
+        public String code() { return code; }
+    }
+
     private final boolean enabled;
     private final String baseUrl;
     private final String apiKey;
@@ -92,7 +104,7 @@ public class RagEmbeddingClient {
                 try {response=pending.get(timeout.toMillis(),java.util.concurrent.TimeUnit.MILLISECONDS);}
                 finally {if(!pending.isDone())pending.cancel(true);}
                 if (response.statusCode() < 200 || response.statusCode() >= 300)
-                    throw new IllegalStateException("Embedding provider did not return a valid response");
+                    throw new ProviderFailure("MODEL_HTTP_" + response.statusCode());
                 JsonNode data = mapper.readTree(response.body()).path("data");
                 if (!data.isArray() || data.size() != batch.size()) throw new IllegalStateException("Incomplete embedding response");
                 double[][] vectors = new double[batch.size()][];
@@ -125,6 +137,13 @@ public class RagEmbeddingClient {
                 }
             }
             return List.copyOf(result);
+        } catch (ProviderFailure failure) {
+            throw failure;
+        } catch (java.util.concurrent.TimeoutException e) {
+            throw new ProviderFailure("MODEL_TIMEOUT");
+        } catch (java.util.concurrent.ExecutionException e) {
+            throw new ProviderFailure(e.getCause() instanceof java.net.http.HttpTimeoutException
+                    ? "MODEL_TIMEOUT" : "MODEL_CALL_FAILED");
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
             throw new IllegalStateException("Embedding request interrupted");

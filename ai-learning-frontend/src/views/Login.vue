@@ -1,5 +1,5 @@
 <template>
-  <AuthShell title="登录 EduLoop" description="使用你的账号继续学习或进入教学工作台。">
+  <AuthShell title="登录 EduLoop">
     <ErrorNotice v-if="errorMessage" class="auth-error" title="登录未成功" :message="errorMessage" />
     <el-form ref="formRef" :model="data.form" :rules="rules" label-position="top" @submit.prevent="login">
       <el-form-item label="用户名" prop="username">
@@ -54,6 +54,7 @@ const login = async () => {
   try {
     await formRef.value.validate()
   } catch {
+    formRef.value?.$el.querySelector('.is-error input')?.focus()
     return
   }
 
@@ -67,7 +68,7 @@ const login = async () => {
       const redirect = typeof route.query.redirect === 'string' && /^\/(?!\/)/.test(route.query.redirect)
         ? route.query.redirect
         : '/console'
-      router.push(redirect)
+      await router.replace(redirect)
     } else {
       errorMessage.value = res.msg || '用户名或密码不正确'
     }

@@ -1,10 +1,17 @@
 <template>
-  <div class="work-study-student-manage workspace-page">
-    <PageHeader eyebrow="勤工俭学" title="劳务费名单管理" description="按岗位和月份维护工作时长与时薪。导出内容跟随当前筛选条件。">
+  <div class="work-study-student-manage workspace-page operations-page">
+    <PageHeader title="劳务费名单管理">
       <template #actions>
         <el-button @click="handleImport">导入名单</el-button>
-        <el-button :loading="loading" @click="handleExport('xlsx')">导出Excel</el-button>
-        <el-button :loading="loading" @click="handleExport('csv')">导出CSV</el-button>
+        <el-dropdown trigger="click" :disabled="loading" @command="handleExport">
+          <el-button :loading="loading">导出名单⌄</el-button>
+          <template #dropdown>
+            <el-dropdown-menu>
+              <el-dropdown-item command="xlsx">按当前筛选导出 Excel</el-dropdown-item>
+              <el-dropdown-item command="csv">按当前筛选导出 CSV</el-dropdown-item>
+            </el-dropdown-menu>
+          </template>
+        </el-dropdown>
         <el-button type="primary" @click="handleCreate">新增记录</el-button>
       </template>
     </PageHeader>
@@ -47,26 +54,35 @@
     />
 
     <section v-else class="table-panel" aria-label="劳务费记录">
-      <el-table :data="list" stripe v-loading="loading">
+      <el-table :data="list" v-loading="loading">
         <template #empty><AppEmpty /></template>
-        <el-table-column prop="id" label="ID" width="80" />
-        <el-table-column prop="jobName" label="岗位名称" min-width="160" />
-        <el-table-column prop="studentId" label="学生编号" width="100" />
-        <el-table-column prop="studentName" label="学生姓名" min-width="120" />
-        <el-table-column prop="workMonth" label="工作月份" width="120" />
-        <el-table-column prop="workHours" label="工作时长(小时)" width="130" />
-        <el-table-column prop="hourlyRate" label="时薪(元)" width="100" />
-        <el-table-column prop="totalAmount" label="劳务费(元)" width="120">
+        <el-table-column v-if="narrow" label="劳务费">
           <template #default="{ row }">
-            <el-tag type="success">{{ row.totalAmount }}</el-tag>
+            <span class="row-title">{{ row.studentName || row.studentId }}</span>
+            <small class="row-hint">{{ [row.workMonth, row.jobName, row.status === 1 ? '正常' : '停用'].filter(Boolean).join(' · ') }}</small>
+            <small class="row-hint">{{ `${row.workHours} 小时 × ${row.hourlyRate} 元 · 合计 ${row.totalAmount} 元` }}</small>
           </template>
         </el-table-column>
-        <el-table-column label="状态" width="100">
-          <template #default="{ row }">
-            <el-tag v-if="row.status === 1" type="success">正常</el-tag>
-            <el-tag v-else type="info">停用</el-tag>
-          </template>
-        </el-table-column>
+        <template v-else>
+          <el-table-column prop="id" label="ID" width="80" />
+          <el-table-column prop="jobName" label="岗位名称" min-width="160" />
+          <el-table-column prop="studentId" label="学生编号" width="100" />
+          <el-table-column prop="studentName" label="学生姓名" min-width="120" />
+          <el-table-column prop="workMonth" label="工作月份" width="120" />
+          <el-table-column prop="workHours" label="工作时长(小时)" width="130" />
+          <el-table-column prop="hourlyRate" label="时薪(元)" width="100" />
+          <el-table-column prop="totalAmount" label="劳务费(元)" width="120">
+            <template #default="{ row }">
+              <el-tag type="success">{{ row.totalAmount }}</el-tag>
+            </template>
+          </el-table-column>
+          <el-table-column label="状态" width="100">
+            <template #default="{ row }">
+              <el-tag v-if="row.status === 1" type="success">正常</el-tag>
+              <el-tag v-else type="info">停用</el-tag>
+            </template>
+          </el-table-column>
+        </template>
         <el-table-column label="操作" :width="narrow ? ROW_SHEET_COLUMN_WIDTH : 200" fixed="right">
           <template #default="{ row }">
             <RowActions :label="`${row.studentName || `学生 ${row.studentId}`} · ${row.workMonth || row.jobName || row.id}`">
@@ -78,11 +94,12 @@
       </el-table>
 
       <el-pagination
+        v-if="pagination.pageNum > 1 || pagination.total > pagination.pageSize"
         v-model:current-page="pagination.pageNum"
         v-model:page-size="pagination.pageSize"
         :total="pagination.total"
         :page-sizes="[5, 10, 20, 50]"
-        layout="total, sizes, prev, pager, next, jumper"
+        :layout="narrow ? 'total, prev, pager, next' : 'total, sizes, prev, pager, next, jumper'"
         @current-change="loadData"
         @size-change="handleSizeChange"
       />
@@ -115,8 +132,8 @@
         </el-form-item>
         <el-form-item label="状态">
           <el-radio-group v-model="form.status">
-            <el-radio :label="1">正常</el-radio>
-            <el-radio :label="0">停用</el-radio>
+            <el-radio :value="1">正常</el-radio>
+            <el-radio :value="0">停用</el-radio>
           </el-radio-group>
         </el-form-item>
       </el-form>
@@ -316,7 +333,7 @@ const handleSubmit = async () => {
 }
 
 const handleDelete = async (row) => {
-  const confirmed = await confirmDelete('确认删除此记录？')
+  const confirmed = await confirmDelete(`删除「${row.studentName || row.studentId}」${row.workMonth} 的劳务费记录？该记录将从名单中移除。`, {confirmButtonText:'删除记录'})
   if (!confirmed) return
 
   loading.value = true

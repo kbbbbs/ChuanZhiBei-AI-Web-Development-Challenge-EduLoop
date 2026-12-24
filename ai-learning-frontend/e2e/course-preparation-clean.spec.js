@@ -20,7 +20,7 @@ async function fixture(page, { applied = false, rejectApply = false, includeQues
       if (rejectApply) return route.fulfill({ status: 409, json: { code: '409', msg: '课程版本已变化' } })
       applied = true; return ok({ applicationId: 21, courseId: 41 })
     }
-    if (path === '/api/rag/courses/41/knowledge-base') return ok({ id: 'kb', owner_id: 7 })
+    if (path === '/api/rag/courses/41/knowledge-base/current') return ok({ id: 'kb', owner_id: 7 })
     return ok([])
   })
   await page.goto('/courses/41')

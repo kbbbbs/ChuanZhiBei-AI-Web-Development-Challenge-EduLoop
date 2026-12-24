@@ -1,0 +1,50 @@
+.study-list {
+  min-width: 0;
+  background: var(--surface-base);
+  border-block: 1px solid var(--line-subtle);
+  padding-inline: clamp(12px, 2vw, 24px);
+}
+.study-line {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px 24px;
+  padding-block: 18px;
+  overflow-wrap: anywhere;
+}
+.study-line + .study-line { border-top: 1px solid var(--line-subtle); }
+.study-copy { min-width: 0; flex: 1 1 280px; }
+.study-copy h2, .study-copy h3 {
+  font-size: 17px;
+  line-height: 1.5;
+  color: var(--text-strong);
+  font-weight: 600;
+  margin: 0;
+}
+.study-copy p, .study-line small {
+  color: var(--text-subtle);
+  font-size: 14px;
+  line-height: 1.65;
+  margin: 4px 0 0;
+}
+.study-actions {
+  display:flex;
+  flex-wrap:wrap;
+  align-items:center;
+  gap:8px;
+}
+.study-actions .el-button + .el-button {margin:0}
+.study-line details {font-size:14px; line-height:1.7; margin-top:6px}
+.study-line summary {color:var(--accent); cursor:pointer; width:fit-content}
+.study-totals {display:flex; flex-wrap:wrap; gap:10px 24px; color:var(--text-subtle)}
+.study-totals strong {font-size:18px; color:var(--text-strong); margin-inline:6px}
+.el-pagination {justify-content:center; margin-block:16px; flex-wrap:wrap; gap:4px}
+@media (max-width:650px) {
+  .study-line {gap:10px}
+  .study-actions {flex:1 1 100%}
+  .study-actions .el-button {min-height:44px; flex:1 1 auto}
+  .study-line summary {min-height:40px; display:flex; align-items:center}
+  .el-pagination :deep(.el-pagination__sizes) {width:100%; margin:0; text-align:center}
+  .el-pagination :deep(.el-pagination__total) {display:none}
+  .el-pagination :deep(.el-pager li) {min-width:26px}
+}

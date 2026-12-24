@@ -1,10 +1,6 @@
 <template>
-  <div class="recommendation-manage workspace-page">
-    <PageHeader
-      eyebrow="教学运营"
-      title="首页推荐课程"
-      description="设置首页公共课及展示优先级；学生可先查看课程详情，再自助加入该课程的启用教学班并开始学习。"
-    >
+  <div class="recommendation-manage workspace-page operations-page">
+    <PageHeader title="首页推荐课程">
       <template #actions>
         <el-button @click="openHomepage">查看首页</el-button>
         <el-button type="primary" @click="openCreate">添加推荐课程</el-button>
@@ -29,7 +25,27 @@
           </div>
         </template>
 
-        <el-table v-loading="loading" :data="recommendations" row-key="id" stripe>
+        <div v-if="narrow" v-loading="loading" class="recommendations">
+          <article v-for="row in recommendations" :key="row.id">
+            <header>
+              <strong>{{ row.sortOrder }} · {{ row.courseTitle || `课程 #${row.courseId}` }}</strong>
+              <RowActions :label="row.courseTitle || `课程 #${row.courseId}`">
+                <el-button text type="primary" @click="openEdit(row)">编辑</el-button>
+                <el-button text type="danger" @click="removeItem(row)">删除</el-button>
+              </RowActions>
+            </header>
+            <small>ID {{ row.courseId }} · {{ row.teacher || '暂无教师信息' }} · {{ row.courseStatus === 1 ? '已上架' : '未上架' }}</small>
+            <p v-if="row.reason">{{ row.reason }}</p>
+            <div>首页展示
+              <el-switch :model-value="row.status === 1" :loading="savingId === row.id" :aria-label="`在首页展示 ${row.courseTitle || row.courseId}`" @change="toggleStatus(row, $event)" />
+            </div>
+          </article>
+          <template v-if="!loading && !recommendations.length">
+            <p>暂无手动推荐，首页使用自动推荐。</p>
+            <el-button @click="openCreate">添加第一门课程</el-button>
+          </template>
+        </div>
+        <el-table v-else v-loading="loading" :data="recommendations" row-key="id" stripe>
           <el-table-column label="顺序" width="72" align="center">
             <template #default="{ row }"><span class="sort-pill">{{ row.sortOrder }}</span></template>
           </el-table-column>
@@ -54,7 +70,7 @@
               <el-switch :model-value="row.status === 1" :loading="savingId === row.id" :aria-label="`在首页展示 ${row.courseTitle || row.courseId}`" @change="toggleStatus(row, $event)" />
             </template>
           </el-table-column>
-          <el-table-column label="操作" :width="narrow ? ROW_SHEET_COLUMN_WIDTH : 150" fixed="right">
+          <el-table-column label="操作" width="150" fixed="right">
             <template #default="{ row }">
               <RowActions :label="row.courseTitle || `课程 #${row.courseId}`">
                 <el-button text type="primary" @click="openEdit(row)">编辑</el-button>
@@ -137,7 +153,7 @@ import ErrorNotice from '@/components/ui/ErrorNotice.vue'
 import PageHeader from '@/components/ui/PageHeader.vue'
 import RowActions from '@/components/ui/RowActions.vue'
 import { useGuardedLoad } from '@/composables/useGuardedLoad'
-import { ROW_SHEET_COLUMN_WIDTH, useNarrowScreen } from '@/composables/useNarrowScreen'
+import { useNarrowScreen } from '@/composables/useNarrowScreen'
 import { requireSuccess } from '@/utils/apiHelpers'
 import request from '@/utils/request'
 import {
@@ -265,6 +281,10 @@ onMounted(loadData)
 </script>
 
 <style scoped>
+.recommendations { min-height: 64px; overflow-wrap: anywhere; }
+.recommendations article + article { margin-top: 14px; padding-top: 14px; border-top: 1px solid var(--line-subtle); }
+.recommendations header, .recommendations article > div { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.recommendations small, .recommendations p { display: block; color: var(--text-subtle); margin: 6px 0 12px; line-height: 1.6; }
 .workspace-grid { display: grid; grid-template-columns: minmax(0, 1.7fr) minmax(320px, .8fr); gap: var(--space-5); align-items: start; }
 .manage-card, .preview-card { min-width: 0; }
 .card-title { display: flex; align-items: center; justify-content: space-between; gap: var(--space-3); }

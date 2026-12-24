@@ -13,9 +13,13 @@ import com.cupk.aiacademy.service.QuestionService;
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import jakarta.annotation.PostConstruct;
+import jakarta.validation.Validator;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.TransactionDefinition;
+import org.springframework.transaction.support.TransactionTemplate;
 
 import java.util.*;
 import java.util.concurrent.Executor;
@@ -30,25 +34,27 @@ import java.util.concurrent.Executor;
 @Service
 public class QuestionGenerationTaskService {
     private static final int BATCH = 5;
-    private static final Set<String> DRAFT_ONLY_FIELDS = Set.of("draftId", "saved", "savedId", "saveError");
     private final JdbcTemplate db;
     private final QuestionService questions;
     private final PermissionService permissions;
     private final NativeRagService rag;
     private final ObjectMapper json;
-    private final ObjectMapper lenient;
+    private final GenerationQuestionDrafts codec;
+    private final TransactionTemplate transactions;
     private final Executor executor;
 
     public QuestionGenerationTaskService(JdbcTemplate db, QuestionService questions, PermissionService permissions,
                                          NativeRagService rag, ObjectMapper json,
-                                         @Qualifier("preparationTaskExecutor") Executor executor) {
+                                         @Qualifier("preparationTaskExecutor") Executor executor,
+                                         PlatformTransactionManager manager, Validator validator) {
         this.db = db;
         this.questions = questions;
         this.permissions = permissions;
         this.rag = rag;
         this.json = json;
-        // Drafts come back from the editor and may carry display-only fields.
-        this.lenient = json.copy().configure(com.fasterxml.jackson.databind.DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES, false);
+        this.codec = new GenerationQuestionDrafts(json, validator);
+        this.transactions = new TransactionTemplate(manager);
+        this.transactions.setPropagationBehavior(TransactionDefinition.PROPAGATION_REQUIRES_NEW);
         this.executor = executor;
     }
 
@@ -65,14 +71,8 @@ public class QuestionGenerationTaskService {
         permissions.requireTeacherOrAdmin();
         if (request == null || request.getKnowledgeBaseId() == null || request.getKnowledgeBaseId().isBlank()) throw new BusinessException("知识库不能为空");
         if (request.getCourseId() == null) throw new BusinessException("请选择课程");
-        var course = permissions.getCourse(request.getCourseId().intValue());
         AuthUtils.LoginUser user = permissions.currentUser();
-        long teacherId;
-        if ("teacher".equals(user.getRoleCode())) {
-            permissions.requireCourseTeacher(course);
-            teacherId = user.getUserId();
-        } else teacherId = course.getTeacherId();
-        rag.requireReadableBaseIdsForOwner(List.of(request.getKnowledgeBaseId()), user.getUserId());
+        long teacherId = authorize(request.getCourseId(), request.getKnowledgeBaseId(), user);
         int count = request.getCount() == null || request.getCount() < 1 ? 5 : Math.min(20, request.getCount());
         request.setCount(count);
         String id = UUID.randomUUID().toString();
@@ -86,75 +86,136 @@ public class QuestionGenerationTaskService {
 
     /** The current teacher's recent tasks for one knowledge base, newest first. */
     public List<Map<String, Object>> list(String knowledgeBaseId) {
-        return db.queryForList("SELECT * FROM t_question_generation_task WHERE actor_id=? AND kb_id=? AND status<>'DISCARDED' ORDER BY created_at DESC LIMIT 20",
-                permissions.currentUser().getUserId(), knowledgeBaseId).stream().map(this::view).toList();
+        return list(knowledgeBaseId, null);
+    }
+
+    public List<Map<String, Object>> list(String knowledgeBaseId, Long courseId) {
+        permissions.requireTeacherOrAdmin();
+        var actor = permissions.currentUser();
+        String filter = " WHERE actor_id=? AND kb_id=? AND status<>'DISCARDED'";
+        List<Object> params = new ArrayList<>(List.of(actor.getUserId(), knowledgeBaseId));
+        if (courseId != null) {
+            filter += " AND course_id=?";
+            params.add(courseId);
+        }
+        var rows = db.queryForList("SELECT * FROM t_question_generation_task" + filter
+                + " ORDER BY created_at DESC, id DESC LIMIT 20", params.toArray());
+        var verified = new HashMap<Long, Long>();
+        return rows.stream().filter(task -> {
+            long course = ((Number) task.get("course_id")).longValue();
+            long teacher = verified.computeIfAbsent(course, key -> authorize(key, knowledgeBaseId, actor));
+            return teacher == ((Number) task.get("teacher_id")).longValue();
+        }).map(this::view).toList();
     }
 
     public Map<String, Object> resume(String id) {
         var task = owned(id);
         if (!"INCOMPLETE".equals(task.get("status"))) throw new BusinessException("只有未完成的任务可以继续生成");
-        db.update("UPDATE t_question_generation_task SET status='RUNNING',error_message=NULL,updated_at=CURRENT_TIMESTAMP WHERE id=? AND status='INCOMPLETE'", id);
+        if (db.update("UPDATE t_question_generation_task SET status='RUNNING',error_message=NULL,updated_at=CURRENT_TIMESTAMP WHERE id=? AND status='INCOMPLETE'", id) != 1)
+            throw new BusinessException("任务状态已变化，请刷新后重试");
         submit(id);
         return view(row(id));
     }
 
-    /** Edits replace unsaved drafts; questions already in the bank stay exactly as saved. */
+    /** Every supplied id must still exist in this task. Never trust client-issued receipts. */
     public Map<String, Object> updateDrafts(String id, List<Map<String, Object>> edited) {
-        var task = owned(id);
-        if ("RUNNING".equals(task.get("status"))) throw new BusinessException("题目仍在生成，完成后再编辑");
         if (edited == null) throw new BusinessException("题目列表不能为空");
-        Map<String, Map<String, Object>> stored = new LinkedHashMap<>();
-        for (var draft : drafts(task)) stored.put(String.valueOf(draft.get("draftId")), draft);
-        List<Map<String, Object>> next = new ArrayList<>();
-        Set<String> seen = new HashSet<>();
-        for (var item : edited) {
-            String key = String.valueOf(item.get("draftId"));
-            var before = stored.get(key);
-            if (before != null && Boolean.TRUE.equals(before.get("saved"))) next.add(before);
-            else {
-                var copy = new LinkedHashMap<>(item);
-                copy.remove("saved");
-                copy.remove("savedId");
-                if (before == null) copy.put("draftId", UUID.randomUUID().toString());
-                next.add(copy);
+        return transactions.execute(tx -> {
+            var task = locked(id);
+            var stored = new LinkedHashMap<String, Map<String,Object>>();
+            for (var draft : drafts(task)) stored.put((String) draft.get("draftId"), draft);
+            List<Map<String,Object>> next = new ArrayList<>();
+            for (var item : edited) {
+                var before = item == null ? null : stored.remove(item.get("draftId"));
+                if (before == null) throw new BusinessException("题目标识无效或重复，请重新打开任务");
+                next.add(GenerationQuestionDrafts.edit(before,item));
             }
-            seen.add(key);
-        }
-        // Saved questions cannot be removed from the record of what was written to the bank.
-        for (var entry : stored.entrySet())
-            if (!seen.contains(entry.getKey()) && Boolean.TRUE.equals(entry.getValue().get("saved"))) next.add(entry.getValue());
-        db.update("UPDATE t_question_generation_task SET questions_json=?,updated_at=CURRENT_TIMESTAMP WHERE id=?", write(next), id);
-        return view(row(id));
+            for (var omitted : stored.values())
+                if (Boolean.TRUE.equals(omitted.get("saved"))) next.add(omitted);
+            persist(task, next);
+            return view(row(id));
+        });
     }
 
-    /** Writes every unsaved draft to the bank, one at a time, recording each result before the next. */
     public Map<String, Object> save(String id) {
+        return saveSelected(id, null);
+    }
+
+    public Map<String, Object> save(String id, List<String> draftIds) {
+        if (draftIds == null || draftIds.isEmpty() || draftIds.stream().anyMatch(key -> key == null || key.isBlank()))
+            throw new BusinessException("请选择要入库的题目");
+        return saveSelected(id, new LinkedHashSet<>(draftIds));
+    }
+
+    private Map<String, Object> saveSelected(String id, Set<String> selected) {
         var task = owned(id);
-        if ("RUNNING".equals(task.get("status"))) throw new BusinessException("题目仍在生成，完成后再保存");
-        List<Map<String, Object>> drafts = drafts(task);
+        requireEditable(task);
+        var targets = drafts(task);
+        if (selected != null) {
+            targets.removeIf(q -> !selected.contains(q.get("draftId")));
+            if (targets.size() != selected.size()) throw new BusinessException("所选题目已变化，请重新打开任务");
+        }
         int savedNow = 0, failedNow = 0;
-        for (var draft : drafts) {
-            if (Boolean.TRUE.equals(draft.get("saved"))) continue;
+        for (var initial : targets) {
+            if (Boolean.TRUE.equals(initial.get("saved"))) continue;
             try {
-                Map<String, Object> plain = new LinkedHashMap<>(draft);
-                DRAFT_ONLY_FIELDS.forEach(plain::remove);
-                var created = questions.create(lenient.convertValue(plain, QuestionRequestDTO.class));
-                draft.put("saved", true);
-                draft.put("savedId", created == null ? null : created.getId());
-                draft.remove("saveError");
-                savedNow++;
+                if (Boolean.TRUE.equals(transactions.execute(tx -> saveOne(id, initial)))) savedNow++;
+            } catch (ForbiddenException | RagAccessException denied) {
+                throw denied;
             } catch (RuntimeException error) {
-                draft.put("saveError", error.getMessage() == null ? "保存失败" : error.getMessage());
+                // QuestionService joins this transaction. After rollback, record a failure separately
+                // only if another tab has not already saved or changed this draft.
+                String message = error instanceof BusinessException && error.getMessage() != null
+                        ? error.getMessage() : "本题保存失败，请核对内容后重试";
+                transactions.executeWithoutResult(tx -> recordFailure(id, initial, message));
                 failedNow++;
             }
-            db.update("UPDATE t_question_generation_task SET questions_json=?,updated_at=CURRENT_TIMESTAMP WHERE id=?", write(drafts), id);
         }
-        boolean allSaved = !drafts.isEmpty() && drafts.stream().allMatch(draft -> Boolean.TRUE.equals(draft.get("saved")));
-        if (allSaved) db.update("UPDATE t_question_generation_task SET status='SAVED',updated_at=CURRENT_TIMESTAMP WHERE id=?", id);
-        Map<String, Object> view = view(row(id));
-        view.put("savedNow", savedNow);
-        view.put("failedNow", failedNow);
-        return view;
+        var result = view(owned(id));
+        result.put("savedNow", savedNow);
+        result.put("failedNow", failedNow);
+        return result;
+    }
+
+    private boolean saveOne(String id, Map<String,Object> initial) {
+        var task = locked(id);
+        var drafts = drafts(task);
+        var draft = find(drafts,initial);
+        if (Boolean.TRUE.equals(draft.get("saved"))) return false;
+        if (!draft.equals(initial)) throw new BusinessException("题目已变化，请重新核对后入库");
+        var created = questions.create(codec.forBank(draft,task));
+        if (created == null || created.getId() == null || created.getId() <= 0)
+            throw new BusinessException("未读取到题库编号，请重试");
+        draft.put("saved", true);
+        draft.put("savedId", created.getId());
+        draft.remove("saveError");
+        persist(task, drafts);
+        return true;
+    }
+
+    private void recordFailure(String id, Map<String,Object> initial, String error) {
+        var task = locked(id);
+        var drafts = drafts(task);
+        var draft = find(drafts,initial);
+        if (Boolean.TRUE.equals(draft.get("saved"))) return;
+        if (!draft.equals(initial)) throw new BusinessException("题目已变化，请重新核对后入库");
+        draft.put("saveError", error);
+        persist(task, drafts);
+    }
+
+    private Map<String,Object> find(List<Map<String,Object>> drafts, Map<String,Object> original) {
+        return drafts.stream().filter(q -> Objects.equals(q.get("draftId"),original.get("draftId"))).findFirst()
+                .orElseThrow(() -> new BusinessException("题目已移除，请刷新任务"));
+    }
+
+    private void persist(Map<String,Object> task, List<Map<String,Object>> drafts) {
+        String status = task.get("status").toString();
+        if (!"INCOMPLETE".equals(status)) {
+            if (drafts.isEmpty()) status = "DISCARDED";
+            else if (drafts.stream().allMatch(q -> Boolean.TRUE.equals(q.get("saved")))) status = "SAVED";
+        }
+        if (db.update("UPDATE t_question_generation_task SET questions_json=?,status=?,updated_at=CURRENT_TIMESTAMP WHERE id=?",
+                write(drafts), status, task.get("id")) != 1) throw new BusinessException("草稿状态已变化");
     }
 
     public Map<String, Object> discard(String id) {
@@ -180,7 +241,7 @@ public class QuestionGenerationTaskService {
             long teacherId = ((Number) task.get("teacher_id")).longValue();
             int requested = ((Number) task.get("requested")).intValue();
             while (true) {
-                var current = row(id);
+                var current = owned(id);
                 if (!"RUNNING".equals(current.get("status"))) return;
                 List<Map<String, Object>> drafts = drafts(current);
                 int missing = requested - drafts.size();
@@ -193,6 +254,7 @@ public class QuestionGenerationTaskService {
                 for (QuestionRequestDTO question : generated == null ? List.<QuestionRequestDTO>of() : generated) {
                     if (drafts.size() >= requested || question.getContent() == null || !known.add(question.getContent().trim())) continue;
                     Map<String, Object> draft = json.convertValue(question, new TypeReference<>() {});
+                    GenerationQuestionDrafts.separateReference(draft);
                     draft.put("draftId", UUID.randomUUID().toString());
                     drafts.add(draft);
                     added++;
@@ -214,21 +276,64 @@ public class QuestionGenerationTaskService {
                 status, error == null ? null : error.substring(0, Math.min(error.length(), 1000)), id);
     }
 
-    private Map<String, Object> owned(String id) {
-        var task = row(id);
-        if (!Objects.equals(((Number) task.get("actor_id")).intValue(), permissions.currentUser().getUserId()))
-            throw new ForbiddenException("只能查看自己发起的出题任务");
+    private long authorize(long courseId, String kb, AuthUtils.LoginUser actor) {
+        if (courseId <= 0 || courseId > Integer.MAX_VALUE) throw new BusinessException("课程编号无效");
+        var course = permissions.getCourse((int) courseId);
+        permissions.requireCourseTeacher(course);
+        Integer teacher = course.getTeacherId();
+        if (teacher == null || ("teacher".equals(actor.getRoleCode()) && !teacher.equals(actor.getUserId())))
+            throw new ForbiddenException("课程归属已变化，请重新核对");
+        rag.requireReadableBaseIdsForOwner(List.of(kb), actor.getUserId());
+        // A teacher may have several libraries. A course-bound library must match this course,
+        // while the original standalone private-library workflow remains supported.
+        Integer sources = db.queryForObject("""
+                SELECT COUNT(*)
+                FROM native_rag_base b LEFT JOIN course_knowledge_base k ON k.kb_id=b.id
+                WHERE b.id=? AND b.owner_id=?
+                  AND (k.course_id IS NULL OR (k.course_id=? AND k.archived=FALSE))
+                """, Integer.class, kb, actor.getUserId(), courseId);
+        if (!Integer.valueOf(1).equals(sources))
+            throw new ForbiddenException("资料归属已变化、课程与知识库不匹配或资料已归档");
+        return teacher;
+    }
+
+    private Map<String,Object> owned(String id) { return checked(row(id)); }
+
+    private Map<String,Object> locked(String id) {
+        var task = checked(row(id, true));
+        requireEditable(task);
         return task;
     }
 
-    private Map<String, Object> row(String id) {
-        var rows = db.queryForList("SELECT * FROM t_question_generation_task WHERE id=?", id);
+    private void requireEditable(Map<String,Object> task) {
+        if ("RUNNING".equals(task.get("status"))) throw new BusinessException("题目仍在生成，完成后再编辑或保存");
+    }
+
+    private Map<String,Object> checked(Map<String,Object> task) {
+        permissions.requireTeacherOrAdmin();
+        var actor = permissions.currentUser();
+        if (!Objects.equals(((Number) task.get("actor_id")).intValue(), actor.getUserId()))
+            throw new ForbiddenException("只能查看自己发起的出题任务");
+        if ("DISCARDED".equals(task.get("status"))) throw new BusinessException("出题任务已放弃");
+        long teacher = authorize(((Number)task.get("course_id")).longValue(), task.get("kb_id").toString(), actor);
+        if (teacher != ((Number)task.get("teacher_id")).longValue()) throw new ForbiddenException("课程归属已变化");
+        return task;
+    }
+
+    private Map<String,Object> row(String id) { return row(id, false); }
+
+    private Map<String, Object> row(String id, boolean lock) {
+        var rows = db.queryForList("SELECT * FROM t_question_generation_task WHERE id=?" + (lock ? " FOR UPDATE" : ""), id);
         if (rows.isEmpty()) throw new BusinessException("出题任务不存在");
         return rows.getFirst();
     }
 
     private List<Map<String, Object>> drafts(Map<String, Object> task) {
-        try { return new ArrayList<>(json.readValue(task.get("questions_json").toString(), new TypeReference<List<Map<String, Object>>>() {})); }
+        try {
+            List<Map<String,Object>> drafts = json.readValue(task.get("questions_json").toString(), new TypeReference<>() {});
+            drafts.forEach(GenerationQuestionDrafts::separateReference);
+            return drafts;
+        }
         catch (Exception unreadable) { throw new BusinessException("出题草稿无法读取"); }
     }
 

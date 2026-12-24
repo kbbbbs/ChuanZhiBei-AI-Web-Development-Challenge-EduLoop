@@ -1,6 +1,6 @@
 <template>
   <div class="my-grades workspace-page">
-    <PageHeader eyebrow="学习" title="我的成绩" description="汇总考试与作业成绩。统计只计入已批改且有效的记录。">
+    <PageHeader title="我的成绩">
       <template #actions>
         <el-button :loading="loading" @click="loadGrades">刷新</el-button>
       </template>
@@ -16,20 +16,44 @@
     />
 
     <!-- 成绩统计面板：只有全部成绩读取成功才统计，避免用不完整数据给出总览 -->
-    <section v-if="statsReady" class="metric-grid" aria-label="成绩概览">
-      <div class="metric-tile">
+    <section v-if="statsReady" class="study-totals" aria-label="成绩概览">
+      <div class="grade-stat">
         <span>平均得分率</span>
         <strong :class="percentTone(overallPercent)">{{ formatPercent(overallPercent) }}</strong>
       </div>
-      <div class="metric-tile"><span>已出成绩</span><strong>{{ gradedAll.length }}</strong></div>
-      <div class="metric-tile">
+      <div class="grade-stat"><span>已出成绩</span><strong>{{ gradedAll.length }}</strong></div>
+      <div class="grade-stat">
         <span>最近趋势（百分点）</span>
         <strong v-if="latestTrend === null">—</strong>
         <strong v-else :class="latestTrend >= 0 ? 'tone-positive' : 'tone-critical'">{{ latestTrend >= 0 ? '↑' : '↓' }}{{ Math.abs(latestTrend) }}</strong>
       </div>
-      <div class="metric-tile"><span>及格率</span><strong>{{ formatPercent(overallPassRate) }}</strong></div>
+      <div class="grade-stat"><span>及格率</span><strong>{{ formatPercent(overallPassRate) }}</strong></div>
     </section>
-    <p v-if="statsReady" class="note-strip">得分率与及格率按每次考试或作业的实际满分换算，及格线为满分的 60%，每次记录权重相同。<template v-if="unknownFullCount"> {{ unknownFullCount }} 条成绩满分未知，未计入比例统计。</template></p>
+    <p v-if="statsReady" class="grade-note">得分率与及格率按每次考试或作业的实际满分换算，及格线为满分的 60%，每次记录权重相同。<template v-if="unknownFullCount"> {{ unknownFullCount }} 条成绩满分未知，未计入比例统计。</template></p>
+
+    <section v-if="failedTypes.length < ASSESSMENT_SOURCES.length" class="study-list" v-loading="loading" aria-label="成绩记录">
+      <AppEmpty v-if="!loading && !grades.length" description="暂无成绩记录" />
+      <article v-for="row in grades" :key="row.assessmentType + row.id" class="study-line">
+        <div class="study-copy">
+          <small>{{ row.assessmentType === 'HOMEWORK' ? '作业' : '考试' }}
+            <span v-if="row.submitTime"> · {{ new Date(row.submitTime).toLocaleString() }} 提交</span>
+          </small>
+          <h2>{{ row.examTitle }}</h2>
+          <p v-if="!row.cheated">客观题 {{ row.objectiveScore ?? '—' }} · 主观题 {{ row.subjectiveScore ?? '—' }}</p>
+        </div>
+        <span v-if="row.cheated" class="score-cheated">作弊（-1）</span>
+        <div v-else-if="row.status === 2 && row.totalScore != null">
+          <strong class="score-total">{{ row.totalScore }} / {{ row.fullScore ?? '未知' }}</strong>
+          <small> · 得分率 {{ formatPercent(row.percent) }}</small>
+        </div>
+        <span v-else class="score-pending">批改中</span>
+        <el-button @click="handleView(row)">查看详情</el-button>
+      </article>
+      <el-pagination v-if="allGrades.length > pagination.pageSize" :pager-count="5"
+        v-model:current-page="pagination.pageNum" v-model:page-size="pagination.pageSize"
+        :total="allGrades.length" :page-sizes="[5, 10, 20, 50]"
+        layout="total, sizes, prev, pager, next" @size-change="handleSizeChange" />
+    </section>
 
     <!-- 图表区域 -->
     <div v-if="statsReady && gradedKnown.length" class="charts-row">
@@ -41,8 +65,8 @@
         <div class="section-head">
           <h2 id="distribution-heading">得分率分布</h2>
           <el-radio-group v-model="distType" size="small" aria-label="图表类型">
-            <el-radio-button label="bar">柱状图</el-radio-button>
-            <el-radio-button label="pie">饼图</el-radio-button>
+            <el-radio-button value="bar">柱状图</el-radio-button>
+            <el-radio-button value="pie">饼图</el-radio-button>
           </el-radio-group>
         </div>
         <GradeDistributionChart :data="distData" :type="distType" height="280px" unit="%" />
@@ -57,66 +81,6 @@
       </section>
     </div>
 
-    <section v-if="failedTypes.length < ASSESSMENT_SOURCES.length" class="table-panel" v-loading="loading" aria-label="成绩记录">
-      <el-table :data="grades" stripe>
-        <template #empty><AppEmpty description="暂无成绩记录" /></template>
-        <el-table-column label="类型" width="80">
-          <template #default="{ row }">
-            <el-tag size="small" effect="plain">{{ row.assessmentType === 'HOMEWORK' ? '作业' : '考试' }}</el-tag>
-          </template>
-        </el-table-column>
-        <el-table-column prop="examTitle" label="名称" min-width="200" />
-        <el-table-column prop="courseTitle" label="课程" min-width="120" />
-        <el-table-column label="提交时间" width="180">
-          <template #default="{ row }">
-            {{ row.submitTime ? new Date(row.submitTime).toLocaleString() : '-' }}
-          </template>
-        </el-table-column>
-        <el-table-column label="客观题" width="100">
-          <template #default="{ row }">
-            {{ row.objectiveScore || 0 }}
-          </template>
-        </el-table-column>
-        <el-table-column label="主观题" width="100">
-          <template #default="{ row }">
-            {{ row.subjectiveScore !== null ? row.subjectiveScore : '-' }}
-          </template>
-        </el-table-column>
-        <el-table-column label="总分 / 满分" width="120">
-          <template #default="{ row }">
-            <span v-if="row.cheated" class="score-cheated">作弊（-1）</span>
-            <span v-else-if="row.totalScore !== null" class="score-total">
-              {{ row.totalScore }} / {{ row.fullScore ?? '未知' }}
-            </span>
-            <span v-else class="score-pending">批改中</span>
-          </template>
-        </el-table-column>
-        <el-table-column label="得分率" width="90">
-          <template #default="{ row }">{{ row.status === 2 && !row.cheated ? formatPercent(row.percent) : '-' }}</template>
-        </el-table-column>
-        <el-table-column label="状态" width="100">
-          <template #default="{ row }">
-            <el-tag v-if="row.cheated" type="danger">作弊</el-tag>
-            <el-tag v-else-if="row.status === 2" type="success">已批改</el-tag>
-            <el-tag v-else type="warning">批改中</el-tag>
-          </template>
-        </el-table-column>
-        <el-table-column label="操作" width="110" fixed="right">
-          <template #default="{ row }">
-            <el-button size="small" @click="handleView(row)">查看详情</el-button>
-          </template>
-        </el-table-column>
-      </el-table>
-
-      <el-pagination
-        v-model:current-page="pagination.pageNum"
-        v-model:page-size="pagination.pageSize"
-        :total="allGrades.length"
-        :page-sizes="[5, 10, 20, 50]"
-        layout="total, sizes, prev, pager, next, jumper"
-        @size-change="handleSizeChange"
-      />
-    </section>
   </div>
 </template>
 
@@ -232,7 +196,7 @@ const mapSubmission = (sub, { type, label }) => {
   return {
     ...sub,
     assessmentType: type,
-    examTitle: sub.examName || `${label}${sub.examId}`,
+    examTitle: sub.homeworkName || sub.examName || `${label}${sub.homeworkId ?? sub.examId ?? ''}`,
     courseTitle: '-',
     submitTime: sub.submittedAt,
     fullScore,
@@ -299,7 +263,10 @@ onBeforeUnmount(() => {
 })
 </script>
 
+<style scoped src="./studyList.css"></style>
 <style scoped>
+.charts-row .content-panel {box-shadow:none; border-radius:0; border:0; min-width:0}
+.grade-note {font-size:14px;line-height:1.6;margin:0;color:var(--text-subtle)}
 .tone-positive { color: var(--positive); }
 .tone-accent { color: var(--accent); }
 .tone-critical { color: var(--critical); }

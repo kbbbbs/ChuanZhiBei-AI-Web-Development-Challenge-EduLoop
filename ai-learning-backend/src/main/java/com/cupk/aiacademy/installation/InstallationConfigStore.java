@@ -51,6 +51,10 @@ public final class InstallationConfigStore {
         var state = load();
         var effective = effectiveRoles(roles(state, revision));
         Map<String, String> result = new LinkedHashMap<>();
+        // Attach provenance to the same revision as the running worker. A pending
+        // draft and a provider using the same model name are not evidence.
+        result.put("runtime.models.planning-inherits-generation",
+                String.valueOf("generation".equals(effective.get("planning").get("inheritFrom"))));
         for (String role : ROLES) {
             var values = effective.get(role);
             String prefix = "runtime.models." + role + ".";

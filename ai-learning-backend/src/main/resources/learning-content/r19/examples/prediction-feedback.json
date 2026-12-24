@@ -1,0 +1,74 @@
+{
+  "schemaVersion": 2,
+  "lessonId": "predict-first-gradient-step",
+  "title": "预测梯度下降的第一步",
+  "blocks": [
+    {
+      "type": "markdown",
+      "id": "intro",
+      "title": "问题",
+      "content": "考虑 f(x)=x² 的迭代更新。已知起点和学习率，先预测一步结果，然后核对解释。",
+      "origins": [
+        {
+          "type": "teaching-example"
+        }
+      ]
+    },
+    {
+      "type": "activity",
+      "id": "predict-position",
+      "title": "第一步走到哪里",
+      "objective": "使用 x₁ = x₀ − α×2x₀ 预测第一个迭代点。",
+      "instructions": "选择一个答案并提交，阅读反馈后可以重新作答。",
+      "componentId": "prediction-feedback",
+      "componentVersion": 1,
+      "activityVersion": 1,
+      "config": {
+        "prompt": "起点为 −4，学习率为 0.75。迭代一次后的位置是什么？",
+        "options": [
+          {
+            "id": "negative-two",
+            "label": "−2"
+          },
+          {
+            "id": "positive-two",
+            "label": "2"
+          },
+          {
+            "id": "negative-ten",
+            "label": "−10"
+          }
+        ],
+        "grading": {
+          "correctOptionId": "positive-two",
+          "feedbackByOption": {
+            "negative-two": "净变化为 +6。请区分起点和变化量，将 +6 加到 −4 上。",
+            "positive-two": "正确。此时梯度为 −8，−4 − 0.75×(−8) = 2。",
+            "negative-ten": "检查更新时的符号：减去负数等于加上正数。"
+          }
+        }
+      },
+      "completion": {
+        "mode": "submit"
+      },
+      "origins": [
+        {
+          "type": "teaching-example"
+        }
+      ],
+      "fallback": "可用 x₁ = x₀ − α×2x₀，先求梯度，再计算新的位置。"
+    },
+    {
+      "type": "markdown",
+      "id": "conclusion",
+      "title": "小结",
+      "content": "更新方向由梯度符号和减号共同决定。先求梯度、再求实际移动量，能减少符号错误。",
+      "origins": [
+        {
+          "type": "teaching-example"
+        }
+      ]
+    }
+  ]
+}
+

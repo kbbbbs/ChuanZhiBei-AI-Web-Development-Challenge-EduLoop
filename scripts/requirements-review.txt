@@ -1,0 +1,4 @@
+bcrypt==4.3.0
+# Optional contract checks
+jsonschema>=4.20,<5
+referencing>=0.31,<1

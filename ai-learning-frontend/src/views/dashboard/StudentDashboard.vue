@@ -1,188 +1,158 @@
 <template>
   <div class="role-dashboard student-dashboard" v-loading="loading">
-    <section class="dashboard-hero">
-      <div class="hero-copy">
-        <p class="eyebrow">{{ today }}</p>
-        <h1>学生学习控制台</h1>
-        <p>{{ greeting }}，{{ displayName }}。从班级课程继续学习，并在这里掌握考试、作业与实践进度。</p>
+    <header class="overview-title">
+      <h1>AI 学习工作台</h1>
+      <nav class="hero-actions" aria-label="学习操作">
+        <router-link to="/learning-routes"><el-icon><Reading /></el-icon>课时进度</router-link>
+        <button type="button" :disabled="loading" @click="loadDashboard"><el-icon><Refresh /></el-icon>刷新数据</button>
+      </nav>
+    </header>
+
+    <section v-if="recent" class="resume-strip" aria-label="最近学习">
+      <div v-if="recent.status === 'ready'" class="resume-title">
+        <span>最近学习 · {{ recent.courseTitle || '课程 ' + recent.courseId }} · {{ recent.className || '教学班 ' + recent.classId }}</span>
+        <h2>{{ recent.title }}</h2>
+        <div class="lesson-progress">
+          <progress :value="recent.completed" :max="recent.total" aria-label="课程完成进度" />
+          <span>已完成 {{ recent.completed }} / {{ recent.total }} 课时</span>
+        </div>
       </div>
-      <div class="hero-actions">
-        <el-button type="primary" @click="go('/my-classes')">
-          <el-icon><Reading /></el-icon>
-          继续学习
+      <p v-else-if="recent.status === 'updated'">课程内容已更新或课时已锁定，请在本班目录重新选择。</p>
+      <p v-else-if="recent.status === 'unavailable'">上次学习的班级或课程已不可访问，请重新选择。</p>
+      <p v-else>暂时无法核对学习进度，请刷新重试。</p>
+      <div class="resume-actions">
+        <el-button v-if="recent.status === 'ready'" type="primary" @click="learnCourse(recent)">
+          {{ recent.completed === recent.total && recent.fromProgress ? '复习本课' :
+             recent.completed === 0 && recent.fromProgress && recent.newCourse ? '开始学习' : '继续本课' }}
         </el-button>
-        <el-button @click="openAgentAssistant()">
-          <el-icon><Cpu /></el-icon>
-          Agent 助手
-        </el-button>
-        <el-button :loading="loading" @click="loadDashboard">
-          <el-icon><Refresh /></el-icon>
-          刷新数据
-        </el-button>
+        <el-button v-if="recent.classId" @click="go(learningTarget('LearningMap', {
+          ...recent, lessonId: recent.status === 'ready' ? recent.lessonId : null
+        }))">{{ recent.status === 'ready' ? '选择课时' : '重新定位' }}</el-button>
+        <el-button v-else-if="recent.status === 'failed'" @click="loadDashboard">刷新重试</el-button>
+        <el-button v-else @click="go('/my-classes')">重新选课</el-button>
       </div>
     </section>
 
-    <section class="stat-grid" aria-label="学习概览">
-      <button v-for="item in stats" :key="item.label" class="stat-card" type="button" @click="go(item.path)">
-        <span class="stat-icon" :class="item.tone"><el-icon><component :is="item.icon" /></el-icon></span>
-        <span class="stat-content"><strong>{{ item.value }}</strong><small>{{ item.label }}</small></span>
-      </button>
-    </section>
-
-    <section class="dashboard-layout">
-      <div class="dashboard-main">
-        <section class="panel">
-          <div class="panel-header">
+    <div class="study-columns">
+      <div>
+        <section aria-label="学习待办">
+          <header>
+            <h2>学习待办</h2>
+            <nav>
+              <router-link to="/my-homeworks">我的作业</router-link>
+              <router-link to="/my-exams">我的考试</router-link>
+            </nav>
+          </header>
+          <p v-if="!loading && pendingHomework === null" role="alert">作业数据暂时不可用</p>
+          <p v-if="!loading && upcomingExams === null" role="alert">考试数据暂时不可用</p>
+          <p v-if="pendingHomework?.length===0 && upcomingExams?.length===0" class="quiet">暂无待完成的作业或考试</p>
+          <article v-for="item of tasks" :key="item.kind+'-'+item.id" class="study-row">
             <div>
-              <p class="section-kicker">课程学习</p>
-              <h2>继续学习</h2>
-              <p>从已加入的教学班进入课程内容与互动实验。</p>
+              <h3>{{ item.title }}</h3>
+              <p>{{ item.kind==='HOMEWORK' ? '作业' : '考试' }} · {{ taskTime(item) }}</p>
             </div>
-            <el-button link type="primary" @click="go('/my-classes')">全部班级</el-button>
-          </div>
+            <button type="button" @click="go(assessmentTarget(item))">查看安排</button>
+          </article>
+          <p v-if="taskCount > tasks.length" class="quiet">另有 {{ taskCount - tasks.length }} 项，请在作业或考试列表查看。</p>
+        </section>
 
-          <div v-if="classPreview?.length" class="learning-list">
-            <article v-for="item in classPreview" :key="item.classStudentId || item.classId" class="learning-item">
-              <span class="course-mark"><el-icon><Reading /></el-icon></span>
-              <div class="item-copy">
+        <section class="study-courses" aria-label="我的课程">
+          <header>
+            <h2>我的课程</h2>
+            <router-link to="/my-classes">全部课程 <el-icon><ArrowRight /></el-icon></router-link>
+          </header>
+          <div v-if="classPreview?.length">
+            <article v-for="item in classPreview" :key="item.classId" class="study-row">
+              <CourseArtwork :course-id="item.courseId" />
+              <div>
                 <h3>{{ item.courseName }}</h3>
                 <p>{{ item.className }} · {{ item.semester || '当前学期' }}</p>
               </div>
-              <el-button size="small" type="primary" :disabled="!canOpenCourse(item)" @click="learnCourse(item)">
-                进入学习
-              </el-button>
+              <button type="button" :disabled="!canOpenCourse(item)" @click="learnCourse(item)">进入学习</button>
             </article>
           </div>
-          <div v-else-if="classPreview === null" class="data-unavailable">班级数据暂时不可用，请稍后刷新。</div>
-          <el-empty v-else description="暂未加入教学班" :image-size="76" />
-        </section>
-
-        <section class="panel">
-          <div class="panel-header">
-            <div>
-              <p class="section-kicker">近期任务</p>
-              <h2>学习待办</h2>
-              <p>作业统一读取新版考核数据，和“我的作业”页面保持一致。</p>
-            </div>
-          </div>
-
-          <div class="todo-columns">
-            <div class="todo-block">
-              <div class="todo-title"><el-icon><Tickets /></el-icon><span>待完成作业</span></div>
-              <template v-if="pendingHomework !== null">
-                <article v-for="item in pendingHomework.slice(0, 3)" :key="item.id" class="todo-item">
-                  <div><h3>{{ item.title }}</h3><p>截止：{{ formatDateTime(item.endTime) }}</p></div>
-                  <el-button size="small" @click="go('/my-homeworks')">查看</el-button>
-                </article>
-                <div v-if="!pendingHomework.length" class="mini-empty">暂无待完成作业</div>
-              </template>
-              <div v-else class="data-unavailable compact">作业数据暂时不可用</div>
-            </div>
-
-            <div class="todo-block">
-              <div class="todo-title"><el-icon><Checked /></el-icon><span>待参加考试</span></div>
-              <template v-if="upcomingExams !== null">
-                <article v-for="item in upcomingExams.slice(0, 3)" :key="item.id" class="todo-item">
-                  <div><h3>{{ item.title }}</h3><p>{{ formatDateTime(item.startTime) }} 开始</p></div>
-                  <el-button size="small" @click="go('/my-exams')">查看</el-button>
-                </article>
-                <div v-if="!upcomingExams.length" class="mini-empty">暂无待参加考试</div>
-              </template>
-              <div v-else class="data-unavailable compact">考试数据暂时不可用</div>
-            </div>
-          </div>
+          <p v-else-if="!loading && classPreview === null" role="alert">班级数据暂时不可用，请稍后刷新。</p>
+          <p v-else-if="!loading" class="quiet">暂无开放的教学班</p>
         </section>
       </div>
-
-      <aside class="dashboard-side">
-        <section class="panel feature-panel">
-          <span class="feature-icon"><el-icon><Cpu /></el-icon></span>
-          <p class="section-kicker">AI 学习</p>
-          <h2>智能学伴与推荐</h2>
-          <p>使用知识库问答梳理知识点，再根据学习情况查看个性化内容。</p>
-          <div class="stack-actions">
-            <el-button type="primary" @click="go('/knowledge-base')">打开智能学伴</el-button>
-            <el-button @click="go('/recommendation')">查看智能推荐</el-button>
-          </div>
+      <aside>
+        <section class="stat-grid" aria-label="学习概览">
+          <header><h2>学习概览</h2><router-link to="/my-grades">查看成绩</router-link></header>
+          <p v-if="completedExamCount" class="score">
+            <strong v-if="averagePercentText!=='—'">{{ averagePercentText }}</strong>
+            <span v-if="averagePercentText!=='—'">已评分考试平均得分率</span>
+            <span>已提交 {{ countText(completedExamCount) }} 场考试<span v-if="gradingCount">，{{ countText(gradingCount) }} 场待批改</span></span>
+          </p>
+          <p v-else-if="!loading" class="quiet">{{ completedExamCount===null ? '考试成绩暂时不可用' : '还没有提交过考试' }}</p>
+          <p v-if="classTotal" class="quiet">已加入 {{ countText(classTotal) }} 个教学班</p>
         </section>
-
-        <section class="panel compact-panel">
-          <div class="panel-header compact">
-            <div><p class="section-kicker">学习成果</p><h2>成绩概览</h2></div>
-            <el-button link type="primary" @click="go('/my-grades')">详情</el-button>
-          </div>
-          <div class="primary-metric"><strong>{{ averagePercentText }}</strong><span>已评分考试平均得分率</span></div>
-          <p class="muted">已提交考试 {{ countText(completedExamCount) }} 场，待教师批改 {{ countText(gradingCount) }} 场。</p>
+        <nav aria-label="学习工具">
+          <router-link to="/knowledge-base"><el-icon><ChatDotRound /></el-icon>智能学伴</router-link>
+          <router-link to="/recommendation"><el-icon><Star /></el-icon>智能推荐</router-link>
+          <router-link to="/paper-search"><el-icon><Search /></el-icon>论文检索</router-link>
+        </nav>
+        <section aria-label="勤工俭学">
+          <header><h2>勤工俭学</h2></header>
+          <nav>
+            <router-link to="/work-study-jobs">岗位大厅</router-link>
+            <router-link to="/my-work-study">我的申请</router-link>
+          </nav>
+          <p v-if="availableJobTotal || applicationTotal || pendingApplicationTotal" class="quiet">
+            {{ availableJobTotal ? '招聘中 '+countText(availableJobTotal)+' 个岗位' : '' }}
+            {{ applicationTotal ? '已申请 '+countText(applicationTotal)+' 个' : '' }}
+            {{ pendingApplicationTotal ? '待审核 '+countText(pendingApplicationTotal)+' 个' : '' }}
+          </p>
+          <p v-if="!loading && [availableJobTotal, applicationTotal, pendingApplicationTotal].includes(null)" class="quiet">部分岗位信息暂时不可用</p>
         </section>
-
-        <section class="panel compact-panel">
-          <div class="panel-header compact">
-            <div><p class="section-kicker">校园实践</p><h2>勤工俭学</h2></div>
-            <el-button link type="primary" @click="go('/work-study-jobs')">岗位大厅</el-button>
-          </div>
-          <div class="metric-pair">
-            <span><b>{{ countText(availableJobTotal) }}</b><small>招聘中岗位</small></span>
-            <span><b>{{ countText(pendingApplicationTotal) }}</b><small>待审核申请</small></span>
-          </div>
-          <p class="muted">我的全部申请：{{ countText(applicationTotal) }} 条</p>
-          <el-button class="wide-button" @click="go('/my-work-study')">查看我的申请</el-button>
-        </section>
-
-        <button type="button" class="panel compact-panel research-panel" @click="go('/paper-search')">
-          <span class="inline-icon"><el-icon><Search /></el-icon></span>
-          <span><strong>论文检索</strong><small>检索研究资料与原文链接</small></span>
-          <el-icon><ArrowRight /></el-icon>
-        </button>
       </aside>
-    </section>
+    </div>
   </div>
 </template>
 
 <script setup>
-import { computed, onMounted, ref } from 'vue'
+import CourseArtwork from '@/components/ui/CourseArtwork.vue'
+import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
-import {
-  ArrowRight,
-  Checked,
-  Cpu,
-  DataLine,
-  Reading,
-  Refresh,
-  School,
-  Search,
-  Tickets,
-  Wallet,
-} from '@element-plus/icons-vue'
+import { ArrowRight, ChatDotRound, Reading, Refresh, Search, Star } from '@element-plus/icons-vue'
 import request from '@/utils/request'
-import { getRecords, normalizeStatus } from '@/utils/apiHelpers'
+import { getRecords } from '@/utils/apiHelpers'
+import { activeClassIds, assessmentTarget, studentAssessments } from '../student/studentAssessments'
 import { formatPercent, meanPercent, scorePercent, submissionFullScore } from '@/utils/scoreMetrics'
 import { useUserStore } from '@/store/user'
-import { openAgentAssistant } from '@/utils/agentAssistant'
-import { countText, exactTotal, formatDateTime, safeResponse, todayText } from './dashboardUtils'
+import { checkRecent, learningTarget, readRecent, readStudentClasses } from '../student/studentLearningContext'
+import { countText, exactTotal, formatDateTime, safeResponse } from './dashboardUtils'
 
 const router = useRouter()
 const userStore = useUserStore()
 const loading = ref(false)
 
 const classPreview = ref(null)
+const classNames = ref(new Map())
 const classTotal = ref(null)
-const pendingHomework = ref(null)
-const upcomingExams = ref(null)
+const recent = ref(null)
+const ownerId = userStore.userId
+let mounted = true
+onBeforeUnmount(() => { mounted = false })
+const isCurrent = () => mounted && userStore.isStudent && userStore.userId === ownerId
+const homework = ref(null)
+const exams = ref(null)
+const now = ref(Date.now())
+let clock
+onMounted(() => { clock = window.setInterval(() => { now.value = Date.now() }, 1000) })
+onBeforeUnmount(() => { window.clearInterval(clock) })
+const pendingHomework = computed(() => homework.value?.filter(row => row.deadline > now.value) ?? null)
+const upcomingExams = computed(() => exams.value?.filter(row => row.deadline > now.value) ?? null)
+
+function taskTime(item) {
+  const label = classNames.value.get(item.classId) || '教学班 ' + item.classId
+  if (item.openAt > now.value) return label + ' · ' + formatDateTime(item.startTime) + ' 开放'
+  return label + (item.inProgress ? ' · 作答中 · ' : ' · ') + formatDateTime(item.deadline) + ' 截止'
+}
 const completedExams = ref(null)
 const availableJobTotal = ref(null)
 const applicationTotal = ref(null)
 const pendingApplicationTotal = ref(null)
-
-const today = todayText('学生端')
-const displayName = computed(() => userStore.nickname || userStore.username || '同学')
-const greeting = computed(() => {
-  const hour = new Date().getHours()
-  if (hour < 6) return '夜深了'
-  if (hour < 12) return '早上好'
-  if (hour < 18) return '下午好'
-  return '晚上好'
-})
 
 const completedExamCount = computed(() => completedExams.value === null ? null : completedExams.value.length)
 const gradingCount = computed(() => completedExams.value === null
@@ -198,21 +168,12 @@ const averagePercentText = computed(() => {
   return formatPercent(meanPercent(percents))
 })
 
-const stats = computed(() => [
-  { label: '已加入班级', value: countText(classTotal.value), icon: School, path: '/my-classes', tone: 'tone-blue' },
-  { label: '待完成作业', value: countText(pendingHomework.value?.length), icon: Tickets, path: '/my-homeworks', tone: 'tone-amber' },
-  { label: '待参加考试', value: countText(upcomingExams.value?.length), icon: Checked, path: '/my-exams', tone: 'tone-red' },
-  { label: '已提交考试', value: countText(completedExamCount.value), icon: DataLine, path: '/my-grades', tone: 'tone-green' },
-  { label: '招聘中岗位', value: countText(availableJobTotal.value), icon: Wallet, path: '/work-study-jobs', tone: 'tone-cyan' },
-  { label: '我的岗位申请', value: countText(applicationTotal.value), icon: Wallet, path: '/my-work-study', tone: 'tone-slate' },
-])
+const tasks = computed(() => [...(pendingHomework.value || []), ...(upcomingExams.value || [])]
+  .sort((a,b) => a.deadline - b.deadline).slice(0,6))
+const taskCount = computed(() => (pendingHomework.value?.length || 0) + (upcomingExams.value?.length || 0))
 
 function go(path) {
   router.push(path)
-}
-
-function isActiveMembership(item) {
-  return Number(item?.status ?? 1) === 1
 }
 
 function canOpenCourse(item) {
@@ -224,75 +185,50 @@ function learnCourse(item) {
     ElMessage.warning('课程信息不完整，暂不能进入学习')
     return
   }
-  router.push({ name: 'CourseLearn', params: { courseId: item.courseId }, query: { classId: item.classId } })
+  router.push(learningTarget('CourseLearn', item))
 }
 
-async function enrichMembership(item) {
-  const fallback = {
-    ...item,
-    classStudentId: item.id,
-    classId: item.classId,
-    className: `教学班 ${item.classId}`,
-    courseName: '课程信息加载中',
-  }
+async function loadCoursePreview() {
+  recent.value = null
+  classNames.value = new Map()
   try {
-    const classResponse = await request.get(`/teaching-classes/${item.classId}`, { silentError: true })
-    if (classResponse?.code !== '200' || !classResponse.data) return fallback
-    const teachingClass = classResponse.data
-    const courseResponse = teachingClass.courseId
-      ? await request.get(`/courses/${teachingClass.courseId}`, { silentError: true })
-      : null
-    const course = courseResponse?.code === '200' ? courseResponse.data : null
-    return {
-      ...fallback,
-      ...teachingClass,
-      classStudentId: item.id,
-      classId: item.classId,
-      courseId: teachingClass.courseId,
-      className: teachingClass.className || fallback.className,
-      courseName: course?.title || `课程 ${teachingClass.courseId || ''}`.trim(),
-    }
+    const get = (path, options) => request.get(path, { ...options, silentError: true })
+    const classes = await readStudentClasses(get, isCurrent)
+    if (!isCurrent()) return
+    classNames.value = new Map(classes.map(row => [row.id, row.className]))
+    const preview = classes.slice(0, 4)
+    const names = new Map()
+    const courses = [...new Set(preview.map(item => item.courseId))]
+    const [resume] = await Promise.all([
+      checkRecent(get, classes, readRecent(ownerId)),
+      ...courses.map(async id => {
+        const result = await get('/courses/' + id).catch(() => null)
+        if (result?.code === '200' && Number(result.data?.id) === id) names.set(id, result.data.title)
+      }),
+    ])
+    if (!isCurrent()) return
+    recent.value = resume
+    classPreview.value = preview.map(item => ({
+      ...item, classId: item.id, courseName: names.get(item.courseId) || '课程 ' + item.courseId,
+    }))
   } catch {
-    return fallback
+    if (isCurrent()) classPreview.value = null
   }
 }
 
 async function loadMemberships() {
   const response = await safeResponse(`/class-students/student/${userStore.userId}`)
   if (!response) {
-    classPreview.value = null
     classTotal.value = null
     return null
   }
-  const memberships = getRecords(response.data).filter(isActiveMembership)
-  classTotal.value = memberships.length
-  classPreview.value = await Promise.all(memberships.slice(0, 4).map(enrichMembership))
-  return memberships.map(item => Number(item.classId)).filter(id => Number.isFinite(id) && id > 0)
-}
-
-function mapAssessment(item) {
-  return {
-    ...item,
-    title: item.name || item.title || `考核 ${item.id}`,
-    status: normalizeStatus(item.status, { DRAFT: 0, PUBLISHED: 1, CLOSED: 2 }, 0),
-  }
-}
-
-function mapSubmission(item, assessmentType) {
-  return {
-    ...item,
-    assessmentId: Number(assessmentType === 'homework' ? (item.homeworkId ?? item.examId) : item.examId),
-    status: normalizeStatus(item.status, {
-      IN_PROGRESS: 0,
-      SUBMITTED: 1,
-      PENDING_MANUAL_REVIEW: 1,
-      GRADED: 2,
-    }, 0),
-  }
+  const classes = activeClassIds(getRecords(response.data))
+  classTotal.value = classes.size
+  return [...classes]
 }
 
 async function loadAssessments(classIds, type) {
-  const target = type === 'homework' ? pendingHomework : upcomingExams
+  const target = type === 'homework' ? homework : exams
   const completedTarget = type === 'exam' ? completedExams : null
   if (!Array.isArray(classIds)) {
     target.value = null
@@ -317,21 +253,11 @@ async function loadAssessments(classIds, type) {
     return
   }
 
-  const classSet = new Set(classIds)
-  const assessments = getRecords(assessmentResponse.data)
-    .map(mapAssessment)
-    .filter(item => classSet.has(Number(item.classId)))
-  const assessmentIds = new Set(assessments.map(item => Number(item.id)))
-  const submissions = getRecords(submissionResponse.data)
-    .map(item => mapSubmission(item, type))
-    .filter(item => assessmentIds.has(item.assessmentId))
-  const finishedIds = new Set(submissions.filter(item => item.status >= 1).map(item => item.assessmentId))
-  const now = Date.now()
-  target.value = assessments
-    .filter(item => item.status === 1 && !finishedIds.has(Number(item.id)))
-    .filter(item => !item.endTime || new Date(item.endTime).getTime() >= now)
-    .sort((a, b) => new Date(a.startTime || a.endTime || 0) - new Date(b.startTime || b.endTime || 0))
-  if (completedTarget) completedTarget.value = submissions.filter(item => item.status >= 1)
+  if (!isCurrent()) return
+  const {pending, completed} = studentAssessments(type.toUpperCase(), ownerId, classIds,
+    getRecords(assessmentResponse.data), getRecords(submissionResponse.data))
+  target.value = pending
+  if (completedTarget) completedTarget.value = completed
 }
 
 async function loadWorkStudy() {
@@ -350,11 +276,14 @@ async function loadDashboard() {
   loading.value = true
   try {
     const workStudyPromise = loadWorkStudy()
+    const preview = loadCoursePreview()
     const classIds = await loadMemberships()
+    if (!isCurrent()) return
     await Promise.allSettled([
       loadAssessments(classIds, 'homework'),
       loadAssessments(classIds, 'exam'),
       workStudyPromise,
+      preview,
     ])
   } finally {
     loading.value = false
@@ -364,4 +293,46 @@ async function loadDashboard() {
 onMounted(loadDashboard)
 </script>
 
-<style scoped src="./dashboard.css"></style>
+<style scoped src="./overview.css"></style>
+<style scoped>
+.resume-strip {
+  display:flex; align-items:center; flex-wrap:wrap; gap:20px; justify-content:space-between;
+  background:var(--surface-sunken); border-radius:7px; padding:clamp(16px,2vw,28px)
+}
+.resume-strip h2 { font-size:clamp(21px,1.7vw,26px); margin:6px 0 14px }
+.resume-title { min-width:0; flex:1 1 300px }
+.resume-actions,.lesson-progress { display:flex; align-items:center; gap:10px; flex-wrap:wrap }
+.resume-actions .el-button { margin:0; min-height:36px }
+.lesson-progress progress { width:min(200px,40%); height:7px; border:0; appearance:none; background:var(--line-default); border-radius:8px; overflow:hidden }
+progress::-webkit-progress-bar {background:var(--line-default)}
+progress::-webkit-progress-value {background:var(--accent)}
+progress::-moz-progress-bar {background:var(--accent)}
+.study-columns { display:grid; grid-template-columns:minmax(0,1.9fr) minmax(270px,1fr); gap:clamp(22px,3vw,48px) }
+.study-columns header { margin-bottom:10px }
+.study-courses { margin-top:30px }
+.study-row {
+  display:flex; align-items:center; gap:14px; padding:15px 0; min-width:0;
+  border-top:1px solid var(--line-subtle);
+}
+.study-row h3,.study-row p { overflow-wrap:anywhere; margin:0; line-height:1.65 }
+.study-row>div { flex:1; min-width:0 }
+.study-row button { flex:none }
+.study-row :deep(.course-art) { width:62px; height:46px; border-radius:5px; flex:none }
+.study-columns aside { border-left:1px solid var(--line-subtle); padding-left:clamp(20px,2.2vw,34px) }
+.study-columns aside>*+* { margin-top:20px; padding-top:20px; border-top:1px solid var(--line-subtle) }
+.score { display:flex; align-items:baseline; gap:4px 9px; flex-wrap:wrap; margin:0 }
+.score strong { font-size:24px; color:var(--text-strong) }
+.quiet { margin:6px 0 }
+@media(max-width:940px) {
+  .study-columns { grid-template-columns:minmax(0,1fr) }
+  .study-columns aside { padding:20px 0 0; border-left:none; border-top:1px solid var(--line-subtle) }
+}
+@media(max-width:600px) {
+  .resume-strip { gap:15px }
+  .resume-actions .el-button, .study-row button {min-height:44px}
+  .study-row { gap:9px }
+  .study-row :deep(.course-art) { display:none }
+  .study-row p, .resume-title span { font-size:13px }
+  .study-courses { margin-top:22px }
+}
+</style>

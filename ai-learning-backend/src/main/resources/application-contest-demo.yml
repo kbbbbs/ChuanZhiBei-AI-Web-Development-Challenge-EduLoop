@@ -11,7 +11,7 @@ spring:
     init:
       mode: always
       schema-locations: classpath:contest-demo-schema.sql
-      data-locations: classpath:contest-demo-seed.sql
+      data-locations: classpath:contest-demo-seed.sql,classpath:learning-analysis-demo-seed.sql
 jwt:
   secret: ${JWT_SECRET:local-contest-demo-only-change-before-sharing-2026}
 rag:

@@ -6,6 +6,7 @@ import com.cupk.aiacademy.dto.ExamResponseDTO;
 import com.cupk.aiacademy.dto.StudentSubmissionResponseDTO;
 import com.cupk.aiacademy.dto.SubmissionRequestsDTO;
 import com.cupk.aiacademy.dto.SubmissionResponseDTO;
+import com.cupk.aiacademy.service.AdminTeacherNames;
 import com.cupk.aiacademy.service.HomeworkAssessmentService;
 import com.cupk.aiacademy.service.HomeworkSubmissionService;
 import jakarta.validation.Valid;
@@ -24,10 +25,13 @@ import java.util.List;
 @RestController
 public class HomeworkAssessmentController {
     private final HomeworkAssessmentService homeworkAssessmentService;
+    private final AdminTeacherNames teacherNames;
     private final HomeworkSubmissionService homeworkSubmissionService;
 
     public HomeworkAssessmentController(HomeworkAssessmentService homeworkAssessmentService,
-                                        HomeworkSubmissionService homeworkSubmissionService) {
+                                        HomeworkSubmissionService homeworkSubmissionService,
+                              AdminTeacherNames teacherNames) {
+        this.teacherNames = teacherNames;
         this.homeworkAssessmentService = homeworkAssessmentService;
         this.homeworkSubmissionService = homeworkSubmissionService;
     }
@@ -51,7 +55,9 @@ public class HomeworkAssessmentController {
     public ApiResponse<List<ExamResponseDTO>> list(@RequestParam(required = false) Long teacherId,
                                                     @RequestParam(required = false) String keyword,
                                                     @RequestParam(required = false) Long classId) {
-        return ApiResponse.success(homeworkAssessmentService.list(teacherId, keyword, classId));
+        var rows = homeworkAssessmentService.list(teacherId, keyword, classId);
+        teacherNames.attach(rows, ExamResponseDTO::getTeacherId, ExamResponseDTO::setTeacherName);
+        return ApiResponse.success(rows);
     }
 
     @PostMapping("/api/homeworks/{id}/publish")

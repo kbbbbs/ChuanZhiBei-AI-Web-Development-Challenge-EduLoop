@@ -2,7 +2,8 @@
   <section class="document-page-review" data-testid="document-page-review">
     <div class="review-heading"><h3>原页与提取结果</h3><el-button size="small" :loading="loading" @click="loadPages">刷新处理结果</el-button></div>
     <p v-if="sourceVersion !== activeVersion" class="review-note">正在处理第 {{ sourceVersion }} 版原件；检索仍使用第 {{ activeVersion }} 版。新版处理完成后才能修改文字。</p>
-    <p class="review-note">识别出的文字已自动用于检索。发现识别错误时可以直接修改并保存，需要时再更新检索内容。</p>
+    <p v-if="sourcePreview" class="review-note">当前显示备课引用的文档版本。可切换页面核对原文与提取文字。</p>
+    <p v-else class="review-note">识别出的文字已自动用于检索。发现识别错误时可以直接修改并保存，需要时再更新检索内容。</p>
     <div v-if="editable && (dirtyPages.length || savedPages.length || updatingPages.length)" class="edit-bar" data-testid="page-edit-bar" aria-live="polite">
       <template v-if="dirtyPages.length">
         <span>{{ dirtyPages.length }} {{ paged ? '页' : '处' }}有未保存的修改（已在本机暂存）</span>
@@ -26,7 +27,7 @@
       </nav>
       <div v-if="selected" class="review-content">
         <div class="review-position"><strong>{{ locationLabel(selected) }}</strong><span>{{ methodLabel(selected.method) }}</span></div>
-        <el-alert v-if="selected.pageStatus === 'FAILED'" :title="processingError(selected.errorCode) || '该位置没有取得文字，可以重试。'" type="warning" :closable="false" show-icon />
+        <el-alert v-if="selected.pageStatus === 'FAILED'" :title="processingError(selected.errorCode, { editable }) || '该位置没有取得文字，可以重试。'" type="warning" :closable="false" show-icon />
         <p v-for="issue in pageNotices(selected)" :key="issue" class="review-warning">{{ issue }}</p>
         <div class="review-columns" :class="{ 'text-only': !canPreview }">
           <div v-if="canPreview" class="original-panel" v-loading="previewLoading">
@@ -97,7 +98,7 @@ import { renderFormula } from '@/utils/math'
 import { renderMarkdown } from '@/utils/markdown'
 import VisualEvidence from './VisualEvidence.vue'
 import { documentIdOf, isPagedDocument, processingError, processingVersionOf } from '@/utils/documentProcessing'
-const props = defineProps({ document: { type: Object, required: true }, job: { type: Object, default: null }, canRetry: Boolean, busy: Boolean })
+const props = defineProps({ document: { type: Object, required: true }, job: { type: Object, default: null }, canRetry: Boolean, busy: Boolean, initialPage: Number, sourcePreview: Boolean })
 const emit = defineEmits(['retry', 'apply', 'saved'])
 const pages = ref([]), selectedNo = ref(null), loading = ref(false), error = ref('')
 const previewUrl = ref(''), previewLoading = ref(false), previewError = ref('')
@@ -148,7 +149,10 @@ async function loadPages() {
     pages.value = rag.ragList(data).map(normalizedPage).filter(page => Number.isInteger(page.pageNo) && page.pageNo > 0)
     edits.value = history ? rag.ragList(history) : []
     restoreDrafts()
-    if (pages.value.length) await selectPage(pages.value.some(page => page.pageNo === keep) ? keep : pages.value[0].pageNo)
+    const wanted = keep ?? props.initialPage
+    if (wanted && !pages.value.some(page => page.pageNo === wanted)) {
+      error.value = '指定页不可用，请核对当前文档版本并选择其他页。'
+    } else if (pages.value.length) await selectPage(wanted || pages.value[0].pageNo)
   } catch (problem) {
     if (version === loadVersion && !controller.signal.aborted) { pages.value = []; error.value = failure(problem, '无法读取逐页处理结果') }
   } finally { if (version === loadVersion) loading.value = false }
@@ -227,7 +231,7 @@ function locationLabel(page) {
   if (Number.isFinite(start) && Number.isFinite(end)) return `字符 ${start}–${end}`
   return pageLabel(page)
 }
-function methodLabel(method) { return { TEXT_LAYER: '文字层提取', TEXT: '文字层提取', OCR: '图中文字识别', MERGED: '文字层与识别文本合并', BLANK: '空白页', VISUAL_REFERENCE: '原页图像参考', MANUAL: '人工修改' }[method] || '处理方式待确认' }
+function methodLabel(method) { return { TEXT_LAYER: '文字层提取', TEXT: '文字层提取', OCR: '图中文字识别', OCR_OR_PARSE: '原文提取或识别', MERGED: '文字层与识别文本合并', BLANK: '空白页', VISUAL_REFERENCE: '原页图像参考', MANUAL: '人工修改' }[method] || '处理方式待确认' }
 function confidenceLabel(value) {
   return typeof value === 'number' && Number.isFinite(value) ? `模型返回置信度：${Math.round(value <= 1 ? value * 100 : value)}%（不代表文字正确率）` : '服务未提供置信度'
 }

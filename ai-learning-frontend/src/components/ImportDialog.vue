@@ -10,7 +10,7 @@
       <div class="import-steps">
         <el-steps :active="currentStep" simple finish-status="success">
           <el-step title="下载模板" />
-          <el-step :title="type === 'papers' ? '填写试卷与题目' : '填写题目'" />
+          <el-step :title="isPaper ? '填写试卷与题目' : '填写题目'" />
           <el-step title="上传预览" />
           <el-step title="确认导入" />
         </el-steps>
@@ -24,7 +24,7 @@
         </template>
       </el-alert>
 
-      <el-form v-if="type === 'papers'" :model="paperForm" label-position="top" class="paper-form">
+      <el-form v-if="isPaper" :model="paperForm" label-position="top" class="paper-form">
         <el-form-item label="所属课程" required>
           <el-select v-model="paperForm.courseId" placeholder="请选择课程" clearable>
             <el-option v-for="course in courses" :key="course.id" :label="course.title" :value="course.id" />
@@ -33,14 +33,14 @@
         <el-form-item label="试卷名称" required>
           <el-input v-model.trim="paperForm.name" maxlength="200" show-word-limit />
         </el-form-item>
-        <el-form-item label="考试时长" required>
+        <el-form-item :label="type==='homework-papers'?'建议时长':'考试时长'" required>
           <el-input-number v-model="paperForm.durationMinutes" :min="1" :max="600" />
           <span class="field-suffix">分钟</span>
         </el-form-item>
         <el-form-item label="试卷状态" required>
           <el-radio-group v-model="paperForm.status">
             <el-radio value="DRAFT">草稿</el-radio>
-            <el-radio value="PUBLISHED">已发布</el-radio>
+            <el-radio value="PUBLISHED">启用</el-radio>
           </el-radio-group>
         </el-form-item>
       </el-form>
@@ -80,7 +80,7 @@
         <el-table-column label="题干" min-width="220" show-overflow-tooltip>
           <template #default="{ row }">{{ previewQuestion(row).content || '-' }}</template>
         </el-table-column>
-        <el-table-column v-if="type === 'papers'" label="分值" width="90">
+        <el-table-column v-if="isPaper" label="分值" width="90">
           <template #default="{ row }">{{ row.normalizedData?.score ?? '-' }}</template>
         </el-table-column>
         <el-table-column label="错误原因" min-width="260">
@@ -138,7 +138,8 @@ const visible = computed({
   set: value => emit('update:modelValue', value)
 })
 
-const isPaperMetadataComplete = computed(() => props.type !== 'papers' || (
+const isPaper = computed(() => ['papers','homework-papers'].includes(props.type))
+const isPaperMetadataComplete = computed(() => !isPaper.value || (
   Boolean(paperForm.courseId) && Boolean(paperForm.name.trim()) && Number(paperForm.durationMinutes) > 0 && Boolean(paperForm.status)
 ))
 
@@ -146,10 +147,11 @@ const canPreview = computed(() => Boolean(selectedFile.value) && isPaperMetadata
 const canConfirm = computed(() => previewData.value?.totalRows > 0 && previewData.value.invalidRows === 0 && !confirmResult.value)
 const currentStep = computed(() => confirmResult.value ? 4 : previewData.value ? 3 : selectedFile.value ? 2 : 0)
 const summaryText = computed(() => `共 ${previewData.value.totalRows} 行，可导入 ${previewData.value.validRows} 行，错误 ${previewData.value.invalidRows} 行`)
-const guide = computed(() => props.type === 'papers'
+const guide = computed(() => isPaper.value
   ? {
       title: '一个 Excel 文件只创建一张试卷',
       rules: [
+        '导回已导出的题卷时，按来源卷 ID 分文件导入，并选择原课程与卷种。',
         '先填写试卷课程、名称、时长和状态，再上传题目模板。',
         '题目列表每行是一道新题，题号和分值必填。',
         '单选填一个答案键，多选填至少两个答案键，判断填“正确”或“错误”。',
@@ -188,7 +190,7 @@ const handlePreview = async () => {
   if (!canPreview.value) return
   previewing.value = true
   try {
-    const res = await previewImport(props.type, selectedFile.value, props.type === 'papers' ? { courseId: paperForm.courseId } : {})
+    const res = await previewImport(props.type, selectedFile.value, isPaper.value ? { courseId: paperForm.courseId } : {})
     if (res.code === '200') {
       previewData.value = res.data
       confirmResult.value = null
@@ -206,7 +208,7 @@ const handleConfirm = async () => {
   if (!canConfirm.value) return
   confirming.value = true
   try {
-    const payload = props.type === 'papers'
+    const payload = isPaper.value
       ? { ...paperForm, items: previewData.value.items }
       : { items: previewData.value.items }
     const res = await confirmImport(props.type, payload)
@@ -235,7 +237,7 @@ const handleTemplateDownload = async () => {
     const url = URL.createObjectURL(blob)
     const link = document.createElement('a')
     link.href = url
-    link.download = props.type === 'papers' ? '试卷导入模板.xlsx' : '题库导入模板.xlsx'
+    link.download = props.type==='homework-papers' ? '作业卷导入模板.xlsx' : isPaper.value ? '考试卷导入模板.xlsx' : '题库导入模板.xlsx'
     document.body.appendChild(link)
     link.click()
     document.body.removeChild(link)

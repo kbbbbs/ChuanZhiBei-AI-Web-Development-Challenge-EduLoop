@@ -41,6 +41,29 @@ public class CourseKnowledgeService {
         catch (RagAccessException denied) { return false; }
     }
 
+    /** Opening materials or reading preparation inputs must not provision a library. */
+    @Transactional(readOnly = true)
+    public Map<String,Object> currentCourseBase(Integer courseId) {
+        requireCourseManager(courseId);
+        var rows = jdbc.queryForList("""
+                SELECT kb.archived, b.id, b.name, b.description, b.owner_id
+                FROM course_knowledge_base kb
+                LEFT JOIN native_rag_base b ON b.id=kb.kb_id
+                WHERE kb.course_id=?
+                """, courseId);
+        if (rows.isEmpty()) return Map.of();
+        var row = rows.getFirst();
+        if (Boolean.TRUE.equals(row.get("archived"))) throw new RagAccessException("409", "课程资料已归档");
+        if (!(row.get("owner_id") instanceof Number owner) || owner.intValue() != UserContext.get().getUserId()) {
+            throw new RagAccessException("403", "课程资料归属已变化，请重新核对");
+        }
+        var result = new LinkedHashMap<String,Object>();
+        row.forEach((key, value) -> result.put(key.toLowerCase(Locale.ROOT), value));
+        result.put("course_id", courseId);
+        result.put("read_only", false);
+        return result;
+    }
+
     @Transactional public Map<String,Object> ensureCourseBase(Integer courseId) {
         requireCourseManager(courseId);
         return ensureBase(courseId);

@@ -1,0 +1,90 @@
+{
+  "schemaVersion": 2,
+  "lessonId": "travel-time-comparison",
+  "title": "固定路程下比较用时",
+  "blocks": [
+    {
+      "type": "markdown",
+      "id": "intro",
+      "title": "问题",
+      "content": "假设两辆车匀速行驶相同的 120 公里。通过切换预设车速，观察用时怎样变化。",
+      "origins": [
+        {
+          "type": "teaching-example"
+        }
+      ]
+    },
+    {
+      "type": "activity",
+      "id": "compare-speed",
+      "title": "比较两种车速",
+      "objective": "解释固定路程下速度与用时的关系。",
+      "instructions": "分别选择两个车速，比较速度与用时，再确认完成。",
+      "componentId": "condition-comparison",
+      "componentVersion": 1,
+      "activityVersion": 1,
+      "config": {
+        "metrics": [
+          {
+            "id": "distance",
+            "label": "行驶距离",
+            "unit": "公里"
+          },
+          {
+            "id": "speed",
+            "label": "平均车速",
+            "unit": "公里/小时"
+          },
+          {
+            "id": "hours",
+            "label": "用时",
+            "unit": "小时"
+          }
+        ],
+        "cases": [
+          {
+            "id": "speed-60",
+            "label": "方案 A",
+            "values": {
+              "distance": 120,
+              "speed": 60,
+              "hours": 2
+            },
+            "explanation": "120 ÷ 60 = 2 小时。"
+          },
+          {
+            "id": "speed-80",
+            "label": "方案 B",
+            "values": {
+              "distance": 120,
+              "speed": 80,
+              "hours": 1.5
+            },
+            "explanation": "120 ÷ 80 = 1.5 小时。"
+          }
+        ]
+      },
+      "completion": {
+        "mode": "confirm"
+      },
+      "origins": [
+        {
+          "type": "teaching-example"
+        }
+      ],
+      "fallback": "对照同一路程的两个方案：60 公里/小时用 2 小时，80 公里/小时用 1.5 小时。"
+    },
+    {
+      "type": "markdown",
+      "id": "conclusion",
+      "title": "小结",
+      "content": "路程固定时，用时等于路程除以速度。比较两个条件时要明确保持不变的量。",
+      "origins": [
+        {
+          "type": "teaching-example"
+        }
+      ]
+    }
+  ]
+}
+

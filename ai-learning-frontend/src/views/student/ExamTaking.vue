@@ -1,7 +1,7 @@
 <template>
   <div class="exam-taking" v-loading="loading">
     <div class="exam-layout">
-      <div class="exam-paper">
+      <div class="exam-paper" :inert="expired || submitting">
         <header class="exam-heading">
           <p class="exam-kicker">{{ isHomework ? '作业作答' : '考试答题' }}</p>
           <h1>{{ exam.title || (isHomework ? '作业' : '考试') }}</h1>
@@ -13,9 +13,10 @@
           message="试题没有读取成功，这不代表没有题目。请返回列表后重新进入。"
         />
 
+        <router-link v-if="loadFailed || (!loading && !questions.length)" :to="isHomework ? '/my-homeworks' : '/my-exams'">返回我的{{ isHomework ? '作业' : '考试' }}</router-link>
         <el-alert v-if="exam.description" :title="exam.description" type="info" :closable="false" />
         <el-alert
-          v-if="!isHomework"
+          v-if="!isHomework && submission"
           :title="antiCheatNotice"
           type="warning"
           :closable="false"
@@ -37,22 +38,22 @@
 
           <!-- Single Choice -->
           <el-radio-group v-if="question.questionType === 'single_choice'" v-model="answers[question.id]" class="option-group">
-            <el-radio v-for="(opt, optIdx) in question.options" :key="optIdx" :label="optIdx">
+            <el-radio v-for="(opt, optIdx) in question.options" :key="optIdx" :value="optIdx">
               <span class="option-text">{{ String.fromCharCode(65 + optIdx) }}. <span v-html="renderMarkdown(opt.text)"></span></span>
             </el-radio>
           </el-radio-group>
 
           <!-- Multiple Choice -->
           <el-checkbox-group v-if="question.questionType === 'multiple_choice'" v-model="answers[question.id]" class="option-group">
-            <el-checkbox v-for="(opt, optIdx) in question.options" :key="optIdx" :label="optIdx">
+            <el-checkbox v-for="(opt, optIdx) in question.options" :key="optIdx" :value="optIdx">
               <span class="option-text">{{ String.fromCharCode(65 + optIdx) }}. <span v-html="renderMarkdown(opt.text)"></span></span>
             </el-checkbox>
           </el-checkbox-group>
 
           <!-- True/False -->
           <el-radio-group v-if="question.questionType === 'true_false'" v-model="answers[question.id]">
-            <el-radio :label="0">正确</el-radio>
-            <el-radio :label="1">错误</el-radio>
+            <el-radio :value="0">正确</el-radio>
+            <el-radio :value="1">错误</el-radio>
           </el-radio-group>
 
           <!-- Fill Blank / Short Answer -->
@@ -82,15 +83,15 @@
         <AppEmpty v-if="!questions.length && !loading && !loadFailed" :description="isHomework ? '暂无作业题目' : '暂无试题'" />
       </div>
 
-      <aside class="exam-side" aria-label="答题状态">
+      <aside v-if="submission" class="exam-side" aria-label="答题状态">
         <div class="exam-status-panel" :class="{ urgent: remainingTime <= 300 }">
           <el-icon :size="20" aria-hidden="true"><Clock /></el-icon>
           <div>
-            <span class="timer-label">剩余时间</span>
-            <strong class="timer-text" role="timer">{{ formatTime(remainingTime) }}</strong>
+            <span class="timer-label">{{ deadlineOnly && remainingTime > 300 ? '截止时间' : '剩余时间' }}<span v-if="!isHomework && submission?.id"> · 到时自动交卷</span></span>
+            <strong class="timer-text" :class="{ date: deadlineOnly && remainingTime > 300 }" role="timer">{{ deadlineOnly && remainingTime > 300 ? dueDate : formatTime(remainingTime) }}</strong>
           </div>
           <div v-if="!isHomework" class="screen-switch-status">
-            切屏 {{ screenSwitchCount }} / {{ maxScreenSwitches }}
+            切屏 {{ screenSwitchCount }} / {{ maxScreenSwitches }}<small>超限记 -1 分</small>
           </div>
         </div>
 
@@ -118,12 +119,15 @@
           </div>
         </div>
 
-        <p class="autosave-status" :class="`is-${autosave.state.value}`" data-testid="answer-save-status" aria-live="polite">
-          {{ autosave.label.value || '作答会自动暂存，交卷前不会提交' }}
+        <p v-if="!submitFailed" class="autosave-status" :class="`is-${autosave.state.value}`" data-testid="answer-save-status" aria-live="polite">
+          {{ autosave.label.value || '作答自动暂存' }}
         </p>
+        <p v-else role="alert" class="submit-error">提交失败，答案已保留。请检查网络后重试。</p>
         <div class="submit-action">
-          <el-button :loading="saveLoading" :disabled="loading" @click="handleSaveDraft">暂存答案</el-button>
-          <el-button type="primary" :loading="loading" :disabled="saveLoading" @click="handleSubmit()">{{ isHomework ? '提交作业' : '提交试卷' }}</el-button>
+          <el-button :loading="saveLoading" :disabled="loading || submitting || expired || !questions.length" @click="handleSaveDraft">暂存答案</el-button>
+          <el-button type="primary" :loading="submitting"
+            :disabled="loading || confirming || saveLoading || !!uploadingQuestionId || !questions.length"
+            @click="handleSubmit(expired)">{{ expired && submitFailed ? '重试提交' : isHomework ? '提交作业' : '提交试卷' }}</el-button>
         </div>
       </aside>
     </div>
@@ -133,7 +137,8 @@
 <script setup>
 import { computed, nextTick, ref, reactive, watch, onUnmounted } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { ElMessage } from 'element-plus'
+import { assessmentDeadline, hasPersonalLimit } from './studentAssessments'
+import { ElMessage, ElMessageBox } from 'element-plus'
 import { Clock } from '@element-plus/icons-vue'
 import { useUserStore } from '@/store/user'
 import { useConfirm } from '@/composables/useConfirm'
@@ -152,7 +157,8 @@ const userStore = useUserStore()
 const { confirmSubmit } = useConfirm()
 
 const examId = computed(() => Number(route.params.examId))
-const isHomework = computed(() => route.query.assessmentType === 'HOMEWORK')
+// Keep the API pair attached to the active attempt until its pending saves settle.
+const isHomework = ref(false)
 const assessmentApi = computed(() => isHomework.value ? '/api/homeworks' : '/api/exams')
 const submissionApi = computed(() => isHomework.value ? '/api/homework-submissions' : '/api/submissions')
 
@@ -169,8 +175,15 @@ const uploadingQuestionId = ref(null)
 let timer = null
 let examDeadline = 0
 let screenSwitchReporting = false
-let autoSubmitTriggered = false
-let submitInFlight = false
+const expired = ref(false)
+const confirming = ref(false)
+const submitting = ref(false)
+const submitFailed = ref(false)
+const deadlineOnly = computed(() => isHomework.value && !hasPersonalLimit(exam.value))
+const dueDate = computed(() => new Date(exam.value.endTime).toLocaleString('zh-CN', {
+  year:'numeric', month:'2-digit', day:'2-digit', hour:'2-digit', minute:'2-digit'
+}))
+let pageRun = 0
 let answersReady = false
 
 // Autosave uses the same draft endpoint as 「暂存答案」; only the submit buttons hand in the paper.
@@ -184,7 +197,11 @@ const autosave = useAutosave({
   },
   delay: 2000
 })
-watch(answers, () => { if (answersReady) autosave.touch() }, { deep: true })
+watch(answers, () => {
+  if (!answersReady) return
+  autosave.touch()
+  if (isHomework.value && remainingTime.value <= 5 && !expired.value) autosave.flush()
+}, { deep: true })
 
 const isAnswered = (question) => {
   const value = answers[question.id]
@@ -266,24 +283,23 @@ const initializeAnswers = () => {
 
 const startTimer = () => {
   if (timer) clearInterval(timer)
-  const durationMinutes = exam.value.durationMinutes || exam.value.duration || 0
-  const startedAt = submission.value?.startedAt ? new Date(submission.value.startedAt) : new Date()
-  const durationCutoff = startedAt.getTime() + durationMinutes * 60 * 1000
-  const examCutoff = exam.value.endTime ? new Date(exam.value.endTime).getTime() : durationCutoff
-  examDeadline = Math.min(durationCutoff, examCutoff)
+  const start = submission.value.startedAt || submission.value.startTime || new Date().toISOString()
+  examDeadline = assessmentDeadline(exam.value, start)
+  if (!Number.isFinite(examDeadline)) throw new Error('无法读取作答截止时间')
   const updateRemainingTime = () => {
     remainingTime.value = Math.max(Math.ceil((examDeadline - Date.now()) / 1000), 0)
-    if (remainingTime.value === 0 && !autoSubmitTriggered) {
-      autoSubmitTriggered = true
-      clearInterval(timer)
-      ElMessage.warning(`${isHomework.value ? '作业' : '考试'}时间到，自动提交`)
-      handleSubmit(true)
+    if (!questions.value.length) return
+    if (remainingTime.value > 0 || expired.value) return
+    expired.value = true
+    clearInterval(timer)
+    if (confirming.value) {
+      confirming.value = false
+      ElMessageBox.close()
     }
+    if (!submitting.value) handleSubmit(true)
   }
+  if (questions.value.length) timer = setInterval(updateRemainingTime, 1000)
   updateRemainingTime()
-  timer = setInterval(() => {
-    updateRemainingTime()
-  }, 1000)
 }
 
 const handleCheated = () => {
@@ -293,10 +309,12 @@ const handleCheated = () => {
 }
 
 const reportVisibilityViolation = async () => {
-  if (isHomework.value || !submission.value?.id || screenSwitchReporting) return
+  if (isHomework.value || !submission.value?.id || screenSwitchReporting || expired.value) return
   screenSwitchReporting = true
+  const run = pageRun
   try {
     const res = await request.post(`${submissionApi.value}/${submission.value.id}/screen-switch`)
+    if (run !== pageRun) return
     if (res.code === '200' && res.data) {
       screenSwitchCount.value = Math.max(screenSwitchCount.value, Number(res.data.screenSwitchCount || 0))
       if (res.data.cheated) {
@@ -308,7 +326,7 @@ const reportVisibilityViolation = async () => {
   } catch (e) {
     // 全局异常已由 request.js 提示
   } finally {
-    screenSwitchReporting = false
+    if (run === pageRun) screenSwitchReporting = false
   }
 }
 
@@ -342,11 +360,12 @@ const unbindAntiCheatEvents = () => {
   document.removeEventListener('paste', preventClipboard)
 }
 
-const loadExam = async () => {
+const loadExam = async run => {
   loading.value = true
   loadFailed.value = false
   try {
     const res = requireSuccess(await request.get(`${assessmentApi.value}/${examId.value}`))
+    if (run !== pageRun) return
     exam.value = {
       ...res.data,
       title: res.data.name || res.data.title || '',
@@ -355,10 +374,13 @@ const loadExam = async () => {
     const startRes = requireSuccess(await request.post(`${assessmentApi.value}/${examId.value}/submissions/start`, null, {
       params: { candidateId: String(userStore.userId) }
     }))
+    if (run !== pageRun) return
     if (!startRes.data?.id) throw new Error('答卷未创建')
 
     const detailRes = requireSuccess(await request.get(`${submissionApi.value}/${startRes.data.id}/student`))
 
+    if (run !== pageRun) return
+    if (Number(detailRes.data?.id) !== Number(startRes.data.id)) throw new Error('答卷不匹配')
     submission.value = detailRes.data
     screenSwitchCount.value = Number(detailRes.data.screenSwitchCount || 0)
     if (detailRes.data.cheated) {
@@ -372,29 +394,35 @@ const loadExam = async () => {
     const restored = local && questions.value.some(q => q.id in local)
     if (restored) questions.value.forEach(q => { if (q.id in local) answers[q.id] = local[q.id] })
     await nextTick()
+    if (run !== pageRun) return
     answersReady = true
     if (restored) { autosave.touch(); ElMessage.info('已恢复上次未保存的作答') }
     startTimer()
-    bindAntiCheatEvents()
+    if (questions.value.length) bindAntiCheatEvents()
   } catch (e) {
     // 全局异常已由 request.js 提示；这里只保留页面状态，不自动重试 start
+    if (run !== pageRun) return
+    submission.value = null
+    questions.value = []
     loadFailed.value = true
   } finally {
-    loading.value = false
+    if (run === pageRun) loading.value = false
   }
 }
 
 const handleExamFileChange = async (question, file) => {
   if (!file?.raw) return
+  const run = pageRun
   uploadingQuestionId.value = question.id
   try {
     const res = await uploadExamAnswerAttachment(file.raw)
+    if (run !== pageRun || expired.value) return
     if (res.code === '200' && res.data?.url) {
       answers[question.id] = res.data.url
       ElMessage.success('文件上传成功')
     }
   } finally {
-    uploadingQuestionId.value = null
+    if (run === pageRun) uploadingQuestionId.value = null
   }
 }
 
@@ -425,59 +453,60 @@ const buildAnswerPayload = () => ({
   })
 })
 
-const handleSaveDraft = async ({ notify = true } = {}) => {
-  if (!submission.value?.id) {
-    ElMessage.error('答卷尚未初始化，请刷新后重试')
-    return false
-  }
-
+const handleSaveDraft = async () => {
+  if (saveLoading.value || !submission.value?.id || expired.value || submitting.value) return
   saveLoading.value = true
+  const run = pageRun
   try {
-    const res = await request.post(`${submissionApi.value}/${submission.value.id}/answers`, buildAnswerPayload())
-    if (res.code === '200') autosave.clearLocal()
-    if (res.code === '200' && notify) {
+    autosave.touch()
+    if (await autosave.flush() && run === pageRun && autosave.state.value === 'saved') {
       ElMessage.success('答案已暂存')
     }
-    return res.code === '200'
-  } catch (e) {
-    // 全局异常已由 request.js 提示
-    return false
   } finally {
-    saveLoading.value = false
+    if (run === pageRun) saveLoading.value = false
   }
 }
 
-const handleSubmit = async (skipConfirm = false) => {
-  if (submitInFlight) return
-  if (skipConfirm !== true) {
-    const confirmed = await confirmSubmit(`确认提交${isHomework.value ? '作业' : '试卷'}？提交后不可修改`)
-    if (!confirmed || submitInFlight) return
+const handleSubmit = async (automatic = false) => {
+  if (!submission.value?.id || !questions.value.length || submitting.value || (!automatic && confirming.value)) return
+  const run = pageRun
+  if (!automatic) {
+    confirming.value = true
+    const action = isHomework.value ? '提交作业' : '提交试卷'
+    const confirmed = await confirmSubmit(`确认${action}「${exam.value.title}」？提交后不可修改。`, {
+      confirmButtonText: action, closeOnClickModal: false
+    })
+    if (run !== pageRun) return
+    confirming.value = false
+    // The deadline owns submission once it has closed the confirmation.
+    if (!confirmed || expired.value || submitting.value) return
   }
 
-  submitInFlight = true
-  loading.value = true
-  answersReady = false
+  submitting.value = true
+  submitFailed.value = false
+  const endpoint = `${submissionApi.value}/${submission.value.id}`
   try {
-    let res
     if (isHomework.value) {
-      if (!await handleSaveDraft({ notify: false })) return
-      res = await request.post(`${submissionApi.value}/${submission.value.id}/submit`)
+      // Homework has no atomic submit-with-answers API. Wait for the latest revision first.
+      // After the deadline /answers rejects writes. Never rewrite an accepted draft at that point.
+      if (!await autosave.flush() || !['idle','saved'].includes(autosave.state.value)) throw new Error('暂存失败')
+      if (run !== pageRun) return
+      requireSuccess(await request.post(endpoint + '/submit'))
     } else {
-      const action = skipConfirm === true ? 'auto-submit' : 'submit'
-      res = await request.post(`${submissionApi.value}/${submission.value.id}/${action}`, buildAnswerPayload())
+      const action = automatic || Date.now() >= examDeadline ? 'auto-submit' : 'submit'
+      requireSuccess(await request.post(`${endpoint}/${action}`, buildAnswerPayload()))
     }
-    if (res.code === '200') {
-      autosave.finish()
-      ElMessage.success('提交成功')
-      clearInterval(timer)
-      router.push({ name: isHomework.value ? 'MyHomeworkList' : 'MyExamList' })
-    }
-  } catch (e) {
-    // 全局异常已由 request.js 提示
-  } finally {
-    submitInFlight = false
-    loading.value = false
-    answersReady = true
+    if (run !== pageRun) return
+    answersReady = false
+    autosave.finish()
+    clearInterval(timer)
+    unbindAntiCheatEvents()
+    ElMessage.success('提交成功')
+    await router.replace({ name: isHomework.value ? 'MyHomeworkList' : 'MyExamList' })
+  } catch {
+    if (run !== pageRun) return
+    submitFailed.value = true
+    submitting.value = false
   }
 }
 
@@ -487,8 +516,19 @@ const resetAnswers = () => {
   })
 }
 
-const loadPage = () => {
+const loadPage = async () => {
+  const run = ++pageRun
+  if (confirming.value) ElMessageBox.close()
+  confirming.value = false
+  if (!route.params.examId) return
   if (timer) clearInterval(timer)
+  if (submission.value && answersReady) {
+    loading.value = true
+    await autosave.flush()
+  }
+  if (run !== pageRun) return
+  isHomework.value = route.query.assessmentType === 'HOMEWORK'
+  uploadingQuestionId.value = null
   exam.value = { title: '' }
   submission.value = null
   questions.value = []
@@ -497,21 +537,26 @@ const loadPage = () => {
   screenSwitchCount.value = 0
   examDeadline = 0
   screenSwitchReporting = false
-  autoSubmitTriggered = false
+  expired.value = false
+  submitting.value = false
+  submitFailed.value = false
+  saveLoading.value = false
   answersReady = false
   autosave.reset()
   unbindAntiCheatEvents()
   // Leaving the page also clears the param; that must not start a submission.
-  if (route.params.examId) loadExam()
+  loadExam(run)
 }
 
 watch(
-  () => route.params.examId,
+  [() => route.params.examId, () => route.query.assessmentType],
   loadPage,
   { immediate: true }
 )
 
 onUnmounted(() => {
+  pageRun++
+  if (confirming.value) ElMessageBox.close()
   if (timer) clearInterval(timer)
   unbindAntiCheatEvents()
 })
@@ -532,10 +577,12 @@ onUnmounted(() => {
 
 .exam-paper {
   display: grid;
-  gap: var(--space-4);
+  gap: 1px;
+  background: var(--line-subtle);
   min-width: 0;
 }
 
+.exam-heading { background: var(--surface-base); padding: 16px; }
 .exam-kicker {
   margin: 0 0 var(--space-1);
   color: var(--accent);
@@ -552,6 +599,12 @@ onUnmounted(() => {
 .exam-side {
   position: sticky;
   top: 0;
+  max-height: calc(100dvh - 96px);
+  overflow: auto;
+  background: var(--surface-base);
+  border-block: 1px solid var(--line-subtle);
+  padding: 12px;
+  z-index: 3;
   display: grid;
   gap: var(--space-3);
   min-width: 0;
@@ -564,9 +617,9 @@ onUnmounted(() => {
   padding: var(--space-3) var(--space-4);
   color: var(--accent);
   background: var(--surface-base);
-  border: 1px solid var(--line-subtle);
-  border-radius: var(--radius-lg);
-  box-shadow: var(--shadow-1);
+  border: 0;
+  border-radius: 0;
+  box-shadow: none;
 }
 
 .exam-status-panel.urgent {
@@ -600,9 +653,9 @@ onUnmounted(() => {
 .answer-sheet {
   padding: var(--space-4);
   background: var(--surface-base);
-  border: 1px solid var(--line-subtle);
-  border-radius: var(--radius-lg);
-  box-shadow: var(--shadow-1);
+  border: 0;
+  border-radius: 0;
+  box-shadow: none;
 }
 
 .sheet-head {
@@ -702,12 +755,12 @@ onUnmounted(() => {
 
 .question-block {
   min-width: 0;
-  padding: var(--space-5);
+  padding: var(--space-5) clamp(12px, 2vw, 30px);
   scroll-margin-top: var(--space-4);
   background: var(--surface-base);
-  border: 1px solid var(--line-subtle);
-  border-radius: var(--radius-lg);
-  box-shadow: var(--shadow-1);
+  border: 0;
+  border-radius: 0;
+  box-shadow: none;
 }
 
 .question-title {
@@ -786,18 +839,24 @@ onUnmounted(() => {
   gap: var(--space-2);
 }
 
+.screen-switch-status small { display:block; font-size:13px; }
+.timer-text.date {font-size:16px}
+.submit-error {color:var(--critical); margin:0; font-size:14px}
+.exam-status-panel, .answer-sheet {padding:8px}
+.sheet-grid {max-height:min(260px,32dvh)}
+.autosave-status {margin:0}
 @media (max-width: 960px) {
-  .exam-layout {
-    grid-template-columns: minmax(0, 1fr);
-  }
-
-  .exam-side {
-    order: -1;
-    position: static;
-  }
-
-  .sheet-grid {
-    max-height: 132px;
-  }
+  .exam-layout { grid-template-columns: minmax(0, 1fr); gap:8px }
+  .exam-side { grid-template-columns:minmax(0,1fr); order:-1; gap:6px; padding:8px; max-height:48dvh; }
+  .exam-status-panel, .answer-sheet {padding:0; gap:8px}
+  .exam-status-panel > div:first-of-type {display:flex; align-items:center; flex-wrap:wrap; gap:4px 10px}
+  .timer-text {font-size:21px}
+  .answer-sheet {min-width:0}
+  .sheet-grid {display:flex; overflow-x:auto; padding-bottom:3px}
+  .sheet-cell {flex:0 0 44px; height:44px}
+  .sheet-head {margin:0}
+  .sheet-legend, .exam-status-panel > .el-icon {display:none}
+  .question-block {scroll-margin-top:min(48dvh,260px)}
+  .submit-action .el-button {min-height:44px}
 }
 </style>

@@ -1,6 +1,6 @@
 <template>
   <div class="work-study-list workspace-page">
-    <PageHeader eyebrow="校园事务" title="勤工俭学" description="浏览招聘中的校内岗位。申请提交后，可在“我的岗位”查看审核进度。">
+    <PageHeader title="勤工俭学">
       <template #actions>
         <el-button @click="$router.push('/my-work-study')">我的岗位</el-button>
       </template>
@@ -23,6 +23,7 @@
       title="申请状态未加载"
       message="无法确认哪些岗位已申请，申请入口已暂停，请重试。"
       retry-label="重新加载"
+      :busy="checking"
       @retry="loadAppliedIds"
     />
 
@@ -35,40 +36,30 @@
       @retry="loadData"
     />
 
-    <section v-else class="table-panel" aria-label="岗位列表">
-      <el-table :data="list" stripe v-loading="loading">
-        <template #empty><AppEmpty description="暂无招聘中的岗位" /></template>
-        <el-table-column prop="jobName" label="岗位名称" min-width="140">
-          <template #default="{ row }"><span class="row-title">{{ row.jobName }}</span></template>
-        </el-table-column>
-        <el-table-column prop="jobDesc" label="岗位描述" show-overflow-tooltip min-width="200" />
-        <el-table-column prop="workLocation" label="工作地点" width="130" />
-        <el-table-column prop="workHours" label="工作时间" width="170" />
-        <el-table-column prop="hourlyRate" label="时薪" width="120">
-          <template #default="{ row }">{{ row.hourlyRate }} 元/小时</template>
-        </el-table-column>
-        <el-table-column prop="maxRecruit" label="招聘人数" width="100" />
-        <el-table-column label="操作" width="120" fixed="right">
-          <template #default="{ row }">
-            <el-button
-              size="small"
-              type="primary"
-              :loading="applyingId === row.id"
-              :disabled="appliedFailed || appliedIds.includes(row.id)"
-              @click="handleApply(row)"
-            >
-              {{ appliedIds.includes(row.id) ? '已申请' : '申请岗位' }}
-            </el-button>
-          </template>
-        </el-table-column>
-      </el-table>
-
-      <el-pagination
+    <section v-else class="study-list" aria-label="岗位列表" v-loading="loading">
+      <AppEmpty v-if="!list.length && !loading" :description="searchForm.jobName ? '未找到匹配岗位' : '暂无招聘中的岗位'" />
+      <article v-for="row in list" :key="row.id" class="study-line">
+        <div class="study-copy">
+          <h2>{{ row.jobName }}</h2>
+          <p>{{ row.workLocation || '地点待定' }} · {{ row.workHours || '时间待定' }}
+            <span v-if="row.maxRecruit != null"> · 招聘 {{ row.maxRecruit }} 人</span></p>
+          <p v-if="row.jobDesc">{{ row.jobDesc }}</p>
+        </div>
+        <strong>{{ row.hourlyRate != null ? row.hourlyRate + ' 元/小时' : '时薪待定' }}</strong>
+        <div class="study-actions">
+          <el-button :type="hasApplied(row) ? 'default' : 'primary'"
+            :loading="applyingId === row.id" :disabled="!canApply(row)" @click="handleApply(row)">
+            {{ hasApplied(row) ? '已申请' : '申请岗位' }}
+          </el-button>
+        </div>
+      </article>
+      <p v-if="checking" role="status">正在核对申请状态…</p>
+      <el-pagination v-if="pagination.total > pagination.pageSize" :pager-count="5"
         v-model:current-page="pagination.pageNum"
         v-model:page-size="pagination.pageSize"
         :total="pagination.total"
         :page-sizes="[5, 10, 20, 50]"
-        layout="total, sizes, prev, pager, next, jumper"
+        layout="total, sizes, prev, pager, next"
         @current-change="loadData"
         @size-change="handleSizeChange"
       />
@@ -97,6 +88,9 @@ const { loading, loadFailed, guarded } = useGuardedLoad(() => {
 const applyingId = ref(null)
 const appliedIds = ref([])
 const appliedFailed = ref(false)
+const checking = ref(true)
+const hasApplied = row => appliedIds.value.includes(String(row.id))
+const canApply = row => !checking.value && !appliedFailed.value && applyingId.value === null && !hasApplied(row)
 
 const searchForm = reactive({
   jobName: ''
@@ -109,16 +103,27 @@ const pagination = reactive({
 })
 
 const loadAppliedIds = async () => {
+  checking.value = true
   appliedFailed.value = false
   try {
-    const res = requireSuccess(await getMyApplications({
-      pageNum: 1,
-      pageSize: 999,
-      studentId: Number(userStore.userId)
-    }))
-    appliedIds.value = getRecords(res.data).map(r => r.workStudyId)
-  } catch (err) {
+    const ids = new Set()
+    let loaded = 0
+    for (let pageNum = 1; ; pageNum++) {
+      const res = requireSuccess(await getMyApplications({ pageNum, pageSize: 100, studentId: Number(userStore.userId) }))
+      const data = res.data
+      if (![data, data?.records, data?.content, data?.data].some(Array.isArray)) throw new Error('申请状态不完整')
+      const rows = getRecords(data)
+      const previous = ids.size
+      for (const row of rows) ids.add(String(row.workStudyId))
+      loaded += rows.length
+      if (loaded >= getTotal(data)) break
+      if (ids.size === previous) throw new Error('申请状态不完整')
+    }
+    appliedIds.value = [...ids]
+  } catch {
     appliedFailed.value = true
+  } finally {
+    checking.value = false
   }
 }
 
@@ -146,6 +151,7 @@ const handleSearch = () => {
 }
 
 const handleApply = async (row) => {
+  if (!canApply(row)) return
   applyingId.value = row.id
   try {
     const res = await applyForPosition({
@@ -154,7 +160,7 @@ const handleApply = async (row) => {
     })
     if (res.code === '200') {
       ElMessage.success('申请成功，请等待审核')
-      appliedIds.value.push(row.id)
+      appliedIds.value.push(String(row.id))
     }
   } catch (err) {
     // 全局已提示
@@ -174,3 +180,5 @@ onMounted(() => {
   loadData()
 })
 </script>
+
+<style scoped src="./studyList.css"></style>

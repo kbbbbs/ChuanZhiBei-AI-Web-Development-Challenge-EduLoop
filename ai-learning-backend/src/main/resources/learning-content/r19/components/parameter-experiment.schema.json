@@ -1,0 +1,313 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://schemas.eduloop.invalid/interactive/v2/components/parameter-experiment.schema.json",
+  "title": "参数实验组件配置",
+  "description": "依据滑杆的当前值重新计算数值或二维序列。表达式引用、数值范围、复杂度和总点数采用语义校验。",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "controls": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/control"
+      },
+      "minItems": 1,
+      "maxItems": 8
+    },
+    "constants": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/constant"
+      },
+      "minItems": 0,
+      "maxItems": 32
+    },
+    "iteration": {
+      "$ref": "#/$defs/iteration"
+    },
+    "sampling": {
+      "$ref": "#/$defs/sampling"
+    },
+    "outputs": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/output"
+      },
+      "minItems": 1,
+      "maxItems": 8
+    }
+  },
+  "required": [
+    "controls",
+    "outputs"
+  ],
+  "not": {
+    "required": [
+      "iteration",
+      "sampling"
+    ]
+  },
+  "allOf": [
+    {
+      "if": {
+        "properties": {
+          "outputs": {
+            "contains": {
+              "properties": {
+                "view": {
+                  "const": "series"
+                }
+              },
+              "required": [
+                "view"
+              ]
+            }
+          }
+        },
+        "required": [
+          "outputs"
+        ]
+      },
+      "then": {
+        "anyOf": [
+          {
+            "required": [
+              "iteration"
+            ]
+          },
+          {
+            "required": [
+              "sampling"
+            ]
+          }
+        ]
+      }
+    }
+  ],
+  "$defs": {
+    "identifier": {
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9_-]{0,63}$"
+    },
+    "control": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/identifier"
+        },
+        "label": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "min": {
+          "type": "number"
+        },
+        "max": {
+          "type": "number"
+        },
+        "step": {
+          "type": "number",
+          "exclusiveMinimum": 0
+        },
+        "initial": {
+          "type": "number"
+        }
+      },
+      "required": [
+        "id",
+        "label",
+        "min",
+        "max",
+        "step",
+        "initial"
+      ]
+    },
+    "constant": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/identifier"
+        },
+        "value": {
+          "type": "number"
+        }
+      },
+      "required": [
+        "id",
+        "value"
+      ]
+    },
+    "expression": {
+      "oneOf": [
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "op": {
+              "const": "literal"
+            },
+            "value": {
+              "type": "number"
+            }
+          },
+          "required": [
+            "op",
+            "value"
+          ]
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "op": {
+              "const": "var"
+            },
+            "name": {
+              "$ref": "#/$defs/identifier"
+            }
+          },
+          "required": [
+            "op",
+            "name"
+          ]
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "op": {
+              "enum": [
+                "neg",
+                "abs",
+                "sqrt"
+              ]
+            },
+            "args": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/expression"
+              },
+              "minItems": 1,
+              "maxItems": 1
+            }
+          },
+          "required": [
+            "op",
+            "args"
+          ]
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "op": {
+              "enum": [
+                "add",
+                "sub",
+                "mul",
+                "div",
+                "pow",
+                "min",
+                "max"
+              ]
+            },
+            "args": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/expression"
+              },
+              "minItems": 2,
+              "maxItems": 2
+            }
+          },
+          "required": [
+            "op",
+            "args"
+          ]
+        }
+      ]
+    },
+    "iteration": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "stateId": {
+          "$ref": "#/$defs/identifier"
+        },
+        "initial": {
+          "$ref": "#/$defs/expression"
+        },
+        "update": {
+          "$ref": "#/$defs/expression"
+        },
+        "steps": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 100
+        }
+      },
+      "required": [
+        "stateId",
+        "initial",
+        "update",
+        "steps"
+      ],
+      "description": "从 initial 开始，执行 steps 次更新。显示序列时包含起点。"
+    },
+    "sampling": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "sampleId": {
+          "$ref": "#/$defs/identifier"
+        },
+        "from": {
+          "type": "number"
+        },
+        "to": {
+          "type": "number"
+        },
+        "points": {
+          "type": "integer",
+          "minimum": 2,
+          "maximum": 200
+        }
+      },
+      "required": [
+        "sampleId",
+        "from",
+        "to",
+        "points"
+      ],
+      "description": "沿 sampleId 在闭区间均匀取样，包含两个端点。"
+    },
+    "output": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "label": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "expression": {
+          "$ref": "#/$defs/expression"
+        },
+        "view": {
+          "enum": [
+            "value",
+            "series"
+          ]
+        }
+      },
+      "required": [
+        "label",
+        "expression",
+        "view"
+      ]
+    }
+  }
+}

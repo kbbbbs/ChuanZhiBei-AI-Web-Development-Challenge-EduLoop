@@ -71,7 +71,7 @@ public class TeacherApplicationReviewActionExecutor implements AgentActionExecut
 
         Map<String, Object> parameters = context.parameters();
         TeacherApplication application = resolveApplication(parameters);
-        if (application.getStatus() != null && application.getStatus() != 0) {
+        if (!Integer.valueOf(0).equals(application.getStatus())) {
             throw new BusinessException("该申请已处理");
         }
         Integer status = requiredStatus(parameters);
@@ -81,9 +81,8 @@ public class TeacherApplicationReviewActionExecutor implements AgentActionExecut
         application.setReviewerId(user.getUserId());
         application.setReviewComment(reviewComment);
         application.setReviewTime(LocalDateTime.now());
-        int row = applicationMapper.updateById(application);
-        if (row <= 0) {
-            throw new BusinessException("审核教师申请失败");
+        if (applicationMapper.decidePending(application) != 1) {
+            throw new BusinessException("该申请已处理，请查看最新结果");
         }
 
         Integer teacherUserId = null;

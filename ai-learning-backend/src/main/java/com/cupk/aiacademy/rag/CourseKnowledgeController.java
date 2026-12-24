@@ -9,6 +9,8 @@ import java.util.List;
 public class CourseKnowledgeController {
     private final CourseKnowledgeService service;
     public CourseKnowledgeController(CourseKnowledgeService service) { this.service = service; }
+    @GetMapping("/knowledge-base/current") public Result current(@PathVariable Integer courseId) { return Result.success(service.currentCourseBase(courseId)); }
+    @PostMapping("/knowledge-base") public Result create(@PathVariable Integer courseId) { return Result.success(service.ensureCourseBase(courseId)); }
     @GetMapping("/knowledge-base") public Result base(@PathVariable Integer courseId) { return Result.success(service.ensureCourseBase(courseId)); }
     @GetMapping("/document-access") public Result access(@PathVariable Integer courseId) { return Result.success(service.documentAccess(courseId)); }
     public record AccessForm(List<String> documentIds, boolean readExcerpt, boolean downloadAllowed) { }

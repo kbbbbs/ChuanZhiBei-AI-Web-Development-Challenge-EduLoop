@@ -1,6 +1,6 @@
 <template>
-  <div class="profile-page workspace-page" v-loading="loading">
-    <PageHeader eyebrow="账户" title="个人设置" description="维护个人资料和登录密码。密码只在保存时发送，不会显示或保留在页面上。">
+  <div class="profile-page workspace-page operations-page" v-loading="loading">
+    <PageHeader title="个人设置">
       <template #actions>
         <el-button v-if="!loadFailed" :icon="Refresh" :loading="loading" :disabled="saving" @click="handleReload">重新加载</el-button>
       </template>
@@ -106,7 +106,7 @@
 </template>
 
 <script setup>
-import { computed, nextTick, onMounted, reactive, ref } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import { Check, Delete, Refresh } from '@element-plus/icons-vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
@@ -298,6 +298,11 @@ async function deactivateAccount() {
 }
 
 onMounted(loadProfile)
+onBeforeUnmount(() => {
+  form.currentPassword = ''
+  form.newPassword = ''
+  form.confirmPassword = ''
+})
 </script>
 
 <style scoped>

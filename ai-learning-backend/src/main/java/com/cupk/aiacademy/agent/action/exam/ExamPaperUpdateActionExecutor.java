@@ -20,6 +20,10 @@ import java.util.Map;
 
 @Component
 public class ExamPaperUpdateActionExecutor implements AgentActionExecutor {
+    @org.springframework.beans.factory.annotation.Autowired
+    @org.springframework.context.annotation.Lazy
+    private com.cupk.aiacademy.service.PaperVersions versions;
+
     private static final String ACTION_CODE = "exam.paper.update";
     private static final int STATUS_DRAFT = 0;
     private static final int STATUS_PUBLISHED = 1;
@@ -48,12 +52,14 @@ public class ExamPaperUpdateActionExecutor implements AgentActionExecutor {
     }
 
     @Override
+    @org.springframework.transaction.annotation.Transactional
     public AgentActionExecutionResult execute(AgentActionExecutionContext context) {
         AuthUtils.LoginUser user = context.user();
         requireTeacherOrAdmin(user);
 
         Map<String, Object> parameters = context.parameters();
         Integer paperId = requiredInteger(parameters, "paperId", "paper_id", "id");
+        versions.requireEditable(com.cupk.aiacademy.service.PaperVersions.Kind.EXAM,paperId);
         requireAtLeastOneUpdateField(parameters);
 
         ExamPaper oldPaper = examPaperMapper.selectById(paperId);
@@ -69,6 +75,9 @@ public class ExamPaperUpdateActionExecutor implements AgentActionExecutor {
                 ? requiredInteger(parameters, "teacherId", "teacher_id")
                 : oldPaper.getTeacherId();
         validatePermission(user, oldPaper, targetCourse, targetTeacherId);
+        if (!java.util.Objects.equals(targetCourseId,oldPaper.getCourseId())
+                || !java.util.Objects.equals(targetTeacherId,oldPaper.getTeacherId()))
+            throw new BusinessException("请在目标课程重新组卷，不能直接变更试卷所属课程或教师");
         if (userMapper.selectById(targetTeacherId) == null) {
             throw new BusinessException("教师用户不存在");
         }
@@ -90,6 +99,8 @@ public class ExamPaperUpdateActionExecutor implements AgentActionExecutor {
                 ? requiredDurationMinutes(parameters)
                 : oldPaper.getDurationMinutes());
         update.setStatus(hasAnyKey(parameters, "status") ? requiredStatus(parameters) : oldPaper.getStatus());
+        if (update.getStatus()!=STATUS_DRAFT)
+            throw new BusinessException("请在试卷库核对完整题面后再启用");
         update.setCreateTime(oldPaper.getCreateTime());
         update.setUpdateTime(LocalDateTime.now());
 

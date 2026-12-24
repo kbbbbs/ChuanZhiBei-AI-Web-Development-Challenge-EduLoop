@@ -125,6 +125,7 @@ public class ExamService {
         if (status != ExamStatus.DRAFT) {
             throw new BusinessException("只有草稿状态的考试才能发布，当前状态：" + status);
         }
+        paperService.requirePublished(exam.getPaperId());
         exam.setStatus(ExamStatus.PUBLISHED.getCode());
         exam.setUpdateTime(LocalDateTime.now());
         examSessionMapper.updateById(exam);
@@ -139,6 +140,7 @@ public class ExamService {
         if (status == ExamStatus.PUBLISHED) {
             throw new BusinessException("进行中的考试不允许删除，请先关闭");
         }
+        if (status != ExamStatus.DRAFT) throw new BusinessException("已使用的场次必须保留历史记录");
         examSessionMapper.deleteById(exam.getId());
     }
 
@@ -281,6 +283,7 @@ public class ExamService {
         if (status != PaperStatus.PUBLISHED) {
             throw new BusinessException(messagePrefix + status);
         }
+        paperService.requirePublished(paper.getId());
     }
 
     private void fillExam(ExamSession exam, ExamRequestDTO request) {

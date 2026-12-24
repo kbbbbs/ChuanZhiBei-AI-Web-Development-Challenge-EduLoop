@@ -12,6 +12,28 @@ export const assistantPageContext = reactive({
   courseTitle: '',
   lessonTitle: '',
 })
+// The same account may sign back in without a full page reload. Discard transient
+// text and detach listeners, but leave server-owned conversations intact.
+export function resetAssistantWorkspaces() {
+  for (const [owner, workspace] of workspaces) {
+    for (const [key, state] of Object.entries(workspace.scopes)) {
+      state.pageActionHandler = null
+      state.requestId = null
+      state.draft = ''
+      try { localStorage.removeItem(`assistant:${owner}:${key}`) } catch { /* storage disabled */ }
+    }
+  }
+  workspaces.clear()
+  for (const timers of ownerPollers.values()) {
+    for (const timer of timers.values()) if (timer !== 'busy') clearTimeout(timer)
+  }
+  for (const streams of ownerStreams.values()) {
+    for (const stream of streams.values()) stream?.abort()
+  }
+  ownerPollers.clear()
+  ownerStreams.clear()
+  Object.assign(assistantPageContext, {courseId:null,lessonId:null,courseTitle:'',lessonTitle:''})
+}
 export const assistantError = (error) =>
   error?.response?.data?.msg || error?.message || '请求失败，请重试'
 export const scopeKey = (scope) =>
@@ -41,6 +63,7 @@ export function useAssistant() {
       reactive({ sessions: [], scopes: {}, loaded: false }),
     )
   const workspace = workspaces.get(ownerKey)
+  const attached = () => workspaces.get(ownerKey) === workspace
   if (!ownerPollers.has(ownerKey)) ownerPollers.set(ownerKey, new Map())
   const pollers = ownerPollers.get(ownerKey)
   if (!ownerStreams.has(ownerKey)) ownerStreams.set(ownerKey, new Map())
@@ -75,12 +98,14 @@ export function useAssistant() {
         terminalPayload: null,
         stoppedRequestId: null,
         canRetry: true,
+        pageActionHandler: null,
       }
     }
     return workspace.scopes[key]
   }
 
   function save(state) {
+    if (!attached()) return
     localStorage.setItem(
       storageKey(scopeKey(state.scope)),
       JSON.stringify({
@@ -159,6 +184,7 @@ export function useAssistant() {
     state.canRetry = true
     try {
       await loadSessions()
+      if (!attached()) return
       const session = requestedId
         ? workspace.sessions.find(
             (item) => String(item.id) === String(requestedId),
@@ -222,6 +248,7 @@ export function useAssistant() {
   }
 
   async function poll(state) {
+    if (!attached()) return
     const key = scopeKey(state.scope)
     if (!state.requestId || !state.sessionId || pollers.get(key) === 'busy')
       return
@@ -229,7 +256,7 @@ export function useAssistant() {
     const requestId = state.requestId
     try {
       const result = await api.getAssistantRequest(state.sessionId, requestId)
-      if (state.requestId !== requestId) return
+      if (!attached() || state.requestId !== requestId) return
       state.error = ''
       if (!restrictPreview(state, result)) updateEvents(state, result.events)
       if (isRunning(result.status)) {
@@ -245,11 +272,17 @@ export function useAssistant() {
         return
       }
       const previousPayload = state.retryPayload
+      const pageActionHandler = state.pageActionHandler
+      state.pageActionHandler = null
       clearPreview(state)
       state.generating = false
       state.requestId = null
       state.retryPayload = null
       save(state)
+      const status = String(result.status || '').toUpperCase()
+      if (status === 'COMPLETED' && state.stoppedRequestId !== requestId && result.message?.pageAction) {
+        await pageActionHandler?.(result.message.pageAction, requestId)
+      }
       await refreshMessages(state)
       if (
         !state.messages.some(
@@ -259,7 +292,6 @@ export function useAssistant() {
       )
         state.messages.push(result.message)
       if (result.message || state.messages.some((message) => message.requestId === requestId && message.events?.length)) state.events = []
-      const status = String(result.status || '').toUpperCase()
       if (status === 'FAILED' || status === 'INTERRUPTED') {
         state.error = result.error || '回答已中断，请重新提问'
         state.terminalPayload = previousPayload || {
@@ -290,11 +322,12 @@ export function useAssistant() {
   }
 
   function resume(state) {
+    if (!attached()) return
     const key = scopeKey(state.scope)
     if (pollers.has(key) || streams.has(key)) return
     state.generating = true
     const requestId = state.requestId
-    const current = () => state.requestId === requestId
+    const current = () => attached() && state.requestId === requestId
     const handle = api.streamAssistantRequest(state.sessionId, requestId, {
       onState: (event) => {
         if (current() && state.stoppedRequestId !== requestId) appendEvent(state, event)
@@ -320,11 +353,12 @@ export function useAssistant() {
     streams.set(key, handle)
   }
 
-  async function send(scope, content, taskType, context = {}) {
+  async function send(scope, content, taskType, context = {}, onPageAction) {
     const state = stateFor(scope)
     if (state.readOnly) throw new Error('历史对话仅供查看，请开始新对话')
     if (state.requestId) throw new Error('请先恢复查询或停止当前回答')
     if (!state.sessionId) await newSession(scope)
+    if (!attached()) return
     const payload = {
       requestId:
         globalThis.crypto?.randomUUID?.() ||
@@ -338,6 +372,7 @@ export function useAssistant() {
     state.events = []
     state.canRetry = true
     state.retryPayload = payload
+    state.pageActionHandler = context.pageHandoff === true ? onPageAction : null
     state.requestId = payload.requestId
     state.generating = true
     state.error = ''
@@ -368,7 +403,7 @@ export function useAssistant() {
     }
   }
 
-  async function retry(state) {
+  async function retry(state, onPageAction) {
     state.error = ''
     if (state.terminalPayload?.content) {
       const payload = state.terminalPayload
@@ -377,10 +412,12 @@ export function useAssistant() {
         payload.content,
         payload.taskType,
         payload.context,
+        onPageAction,
       )
       return
     }
     if (state.retryPayload) {
+      if (state.retryPayload.context?.pageHandoff === true && onPageAction) state.pageActionHandler = onPageAction
       state.generating = true
       try {
         await api.sendAssistantMessage(state.sessionId, state.retryPayload)

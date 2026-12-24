@@ -10,9 +10,13 @@ import com.cupk.aiacademy.pojo.Course;
 import com.cupk.aiacademy.pojo.LearningProgress;
 import com.cupk.aiacademy.pojo.Lesson;
 import com.cupk.aiacademy.service.PermissionService;
+import com.cupk.aiacademy.learning.r19.R19ReleaseStore;
+import com.cupk.aiacademy.learning.r19.R19StudentLearning;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 
 import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.stream.Collectors;
@@ -25,6 +29,7 @@ public class LearningExperienceService {
     private final LearningProgressMapper progressMapper;
     private final PermissionService permissionService;
     private final LearningContentRepository contentRepository;
+    @Autowired private R19StudentLearning released;
 
     public LearningExperienceService(CourseMapper courseMapper,
                                      ChapterMapper chapterMapper,
@@ -47,9 +52,14 @@ public class LearningExperienceService {
             permissionService.requireStudentLearningClass(classId, courseId, user.getUserId());
         }
         Course course = courseMapper.selectById(courseId);
+        var pointer = released == null ? null : released.studentPointer(courseId, classId);
+        if (pointer != null) classId = pointer.classId();
         LearningContentRepository.LearningProfile profile = contentRepository.profileFor(course);
         Map<Integer, LearningProgress> progress = progressByLesson(classId, user.getUserId());
-        List<Chapter> courseChapters = chapters(courseId);
+        Map<Integer, List<R19ReleaseStore.VersionedLesson>> grouped = pointer == null ? Map.of() : released.index(pointer).stream()
+                .collect(Collectors.groupingBy(item -> item.snapshot().chapterId(), LinkedHashMap::new, Collectors.toList()));
+        List<Chapter> courseChapters = pointer == null ? chapters(courseId) :
+                grouped.values().stream().map(items -> chapterFrom(items.getFirst().snapshot())).toList();
         List<LearningExperienceDTO.PathNode> path = new ArrayList<>();
         List<LearningExperienceDTO.TextbookChapter> textbook = new ArrayList<>();
         List<LearningExperienceDTO.Experiment> experiments = new ArrayList<>();
@@ -59,6 +69,31 @@ public class LearningExperienceService {
         int totalMinutes = 0;
 
         for (Chapter chapter : courseChapters) {
+            if (pointer != null) {
+                var textChapter = textbookChapter(chapter, profile);
+                var textLessons = new ArrayList<LearningExperienceDTO.TextbookLesson>();
+                for (var version : grouped.get(chapter.getId())) {
+                    var saved = version.snapshot();
+                    var item = progress.get(saved.lessonId());
+                    int percent = item == null || item.getProgress() == null ? 0 : item.getProgress();
+                    boolean unlocked = previousDone || percent > 0;
+                    var packet = unlocked && saved.canonical() != null ? released.published(pointer, version) : null;
+                    var lesson = released.legacyView(version, packet == null ? null : packet.content());
+                    totalMinutes += safeDurationMinutes(lesson.getDuration());
+                    path.add(pathNode(chapter, lesson, percent, unlocked));
+                    var textLesson = versionLesson(chapter, lesson, percent, unlocked, saved, packet);
+                    if (saved.canonical() == null && unlocked) {
+                        experiments.addAll(contentRepository.experimentsFromPage(textLesson.getPage(), lesson.getId()));
+                        challenges.addAll(contentRepository.challengesFromPage(textLesson.getPage(), lesson.getId()));
+                        codeLabs.addAll(contentRepository.codeLabsFromPage(textLesson.getPage(), lesson.getId()));
+                    }
+                    textLessons.add(textLesson);
+                    previousDone = percent >= 100;
+                }
+                textChapter.setLessons(textLessons);
+                textbook.add(textChapter);
+                continue;
+            }
             List<Lesson> chapterLessons = lessons(chapter.getId());
             LearningExperienceDTO.TextbookChapter textChapter = textbookChapter(chapter, profile);
             List<LearningExperienceDTO.TextbookLesson> textLessons = new ArrayList<>();
@@ -83,6 +118,12 @@ public class LearningExperienceService {
         }
 
         LearningExperienceDTO dto = new LearningExperienceDTO();
+        dto.setCourseId(courseId);
+        if (permissionService.isStudent(user)) dto.setClassId(classId);
+        if (pointer != null) {
+            dto.setCourseReleaseId(pointer.releaseId());
+            dto.setClassId(pointer.classId());
+        }
         dto.setOverview(overview(course, profile, path.size(), totalMinutes));
         dto.setPath(path);
         dto.setTextbook(textbook);
@@ -91,6 +132,53 @@ public class LearningExperienceService {
         dto.setCodeLabs(codeLabs);
         dto.setCodeLab(dto.getCodeLabs().isEmpty() ? null : dto.getCodeLabs().getFirst());
         return dto;
+    }
+
+    private static Chapter chapterFrom(R19ReleaseStore.LessonSnapshot snapshot) {
+        var chapter = new Chapter();
+        chapter.setId(snapshot.chapterId());
+        chapter.setTitle(snapshot.chapterTitle());
+        chapter.setDescription(snapshot.chapterDescription());
+        return chapter;
+    }
+
+    /** Render already-authorized snapshots without fetching a student's progress or enforcing prerequisites. */
+    public List<LearningExperienceDTO.TextbookChapter> previewTextbook(int courseId, int classId, String releaseId,
+            List<R19ReleaseStore.VersionedLesson> versions) {
+        var profile = contentRepository.profileFor(courseMapper.selectById(courseId));
+        var grouped = versions.stream().collect(Collectors.groupingBy(item -> item.snapshot().chapterId(),
+                LinkedHashMap::new, Collectors.toList()));
+        var book = new ArrayList<LearningExperienceDTO.TextbookChapter>();
+        for (var items : grouped.values()) {
+            var chapter = chapterFrom(items.getFirst().snapshot());
+            var text = textbookChapter(chapter, profile);
+            var lessons = new ArrayList<LearningExperienceDTO.TextbookLesson>();
+            for (var version : items) {
+                var saved = version.snapshot();
+                var packet = saved.canonical() == null ? null : released.packet(courseId, classId, releaseId, version);
+                var lesson = released.legacyView(version, packet == null ? null : packet.content());
+                var item = versionLesson(chapter, lesson, 0, true, saved, packet);
+                item.setVideoUrl(saved.videoUrl());
+                item.setVideoResourceId(saved.videoResourceId());
+                lessons.add(item);
+            }
+            text.setLessons(lessons);
+            book.add(text);
+        }
+        return book;
+    }
+
+    private LearningExperienceDTO.TextbookLesson versionLesson(Chapter chapter, Lesson lesson, int percent, boolean unlocked,
+            R19ReleaseStore.LessonSnapshot saved, R19StudentLearning.PublishedLesson packet) {
+        var item = textbookLesson(chapter, lesson, percent, unlocked);
+        if (saved.canonical() != null) {
+            item.setR19(packet);
+            item.setPage(null);
+            item.setBlocks(List.of());
+            item.setContent(unlocked ? lesson.getContent() : "");
+            item.setCheckpoints(List.of());
+        }
+        return item;
     }
 
     private LearningExperienceDTO.CourseOverview overview(Course course, LearningContentRepository.LearningProfile profile,
@@ -133,7 +221,7 @@ public class LearningExperienceService {
         item.setId(lesson.getId());
         item.setTitle(lesson.getTitle());
         item.setResourceType(lesson.getResourceType());
-        item.setResourceUrl(lesson.getResourceUrl());
+        if (unlocked) item.setResourceUrl(lesson.getResourceUrl());
         item.setDuration(lesson.getDuration());
         item.setProgress(percent);
         item.setUnlocked(unlocked);
@@ -155,17 +243,21 @@ public class LearningExperienceService {
     }
 
     private List<Chapter> chapters(Integer courseId) {
-        return chapterMapper.selectList(new QueryWrapper<Chapter>()
+        var query = new QueryWrapper<Chapter>()
                 .eq("course_id", courseId)
                 .eq("status", 1)
-                .orderByAsc("sort_order").orderByAsc("id"));
+                .orderByAsc("sort_order").orderByAsc("id");
+        if (released != null) query.notInSql("id", "SELECT chapter_id FROM r19_preparation_chapter_link");
+        return chapterMapper.selectList(query);
     }
 
     private List<Lesson> lessons(Integer chapterId) {
-        return lessonMapper.selectList(new QueryWrapper<Lesson>()
+        var query = new QueryWrapper<Lesson>()
                 .eq("chapter_id", chapterId)
                 .eq("status", 1)
-                .orderByAsc("sort_order").orderByAsc("id"));
+                .orderByAsc("sort_order").orderByAsc("id");
+        if (released != null) query.notInSql("id", "SELECT lesson_id FROM r19_preparation_lesson_link WHERE new_anchor=TRUE");
+        return lessonMapper.selectList(query);
     }
 
     private int safeDurationMinutes(Integer seconds) {

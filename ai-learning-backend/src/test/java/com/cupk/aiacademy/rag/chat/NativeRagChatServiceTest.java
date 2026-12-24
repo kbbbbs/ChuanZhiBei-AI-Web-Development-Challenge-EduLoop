@@ -93,6 +93,18 @@ class NativeRagChatServiceTest {
         assertEquals("CITATION_CHECK_FAILED",GroundedAnswer.validate("只有公式 $a[1]=b$",List.of(source)).status());
     }
 
+    @Test void invalidCitationKeepsTheVisibleTextAfterOcrTablesWithinTheExcerptBudget() {
+        var original = "实验".repeat(182) + "\n<table>" + "<tr><td>学习率</td><td>0.75</td></tr>".repeat(4)
+                + "</table>\n提交两组损失曲线和一句判断理由。";
+        var hit = new RagSearchHit("syllabus","doc",base,"大纲.pdf",original,2,1,1,"[1]");
+        var result = GroundedAnswer.validate("错误引用[99]", List.of(hit));
+        assertEquals("CITATION_CHECK_FAILED", result.status());
+        assertEquals(original, result.citations().getFirst().content());
+        assertTrue(result.answer().contains("提交两组损失曲线和一句判断理由"));
+        assertTrue(result.answer().contains("学习率") && result.answer().contains("0.75"));
+        assertFalse(result.answer().contains("<td>") || result.answer().contains("错误引用"));
+    }
+
     @Test void citationFailureExcerptDoesNotCutFormula() {
         String formula="$$"+"x+".repeat(400)+"y$$";
         var hit=new RagSearchHit("math","doc",base,"公式.pdf","Definition\n"+formula,1,1,1,"[1]");

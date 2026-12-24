@@ -1,0 +1,86 @@
+[
+  {
+    "lesson": "parameter-experiment.json",
+    "pointer": "/blocks/1/config/iteration/update/op",
+    "value": "call",
+    "expected": "schema-reject",
+    "diagnostic": "INVALID_FORMULA"
+  },
+  {
+    "lesson": "condition-comparison.json",
+    "pointer": "/blocks/1/config/unsupportedField",
+    "value": true,
+    "expected": "schema-reject",
+    "diagnostic": "INVALID_STRUCTURE"
+  },
+  {
+    "lesson": "step-sequence.json",
+    "pointer": "/blocks/1/config/intervalMs",
+    "value": 0,
+    "expected": "schema-reject",
+    "diagnostic": "INVALID_STRUCTURE"
+  },
+  {
+    "lesson": "spatial-interaction.json",
+    "pointer": "/blocks/1/config/viewport/step",
+    "value": 0,
+    "expected": "schema-reject",
+    "diagnostic": "INVALID_STRUCTURE"
+  },
+  {
+    "lesson": "relationship-structure.json",
+    "pointer": "/blocks/1/config/layout",
+    "value": "3d",
+    "expected": "schema-reject",
+    "diagnostic": "INVALID_STRUCTURE"
+  },
+  {
+    "lesson": "sort-match.json",
+    "pointer": "/blocks/1/config/mode",
+    "value": "script",
+    "expected": "schema-reject",
+    "diagnostic": "INVALID_STRUCTURE"
+  },
+  {
+    "lesson": "prediction-feedback.json",
+    "pointer": "/blocks/1/config/options",
+    "value": [],
+    "expected": "schema-reject",
+    "diagnostic": "INVALID_STRUCTURE"
+  },
+  {
+    "lesson": "prediction-feedback.json",
+    "pointer": "/blocks/1/config/grading/correctOptionId",
+    "value": "missing-option",
+    "expected": "semantic-reject",
+    "diagnostic": "INVALID_BINDING"
+  },
+  {
+    "lesson": "spatial-interaction.json",
+    "pointer": "/blocks/1/config/observations/0/pointId",
+    "value": "missing-point",
+    "expected": "semantic-reject",
+    "diagnostic": "INVALID_BINDING"
+  },
+  {
+    "lesson": "prediction-feedback.json",
+    "pointer": "/schemaVersion",
+    "value": 1,
+    "expected": "schema-reject",
+    "diagnostic": "UNSUPPORTED_VERSION"
+  },
+  {
+    "lesson": "condition-comparison.json",
+    "pointer": "/blocks/1/componentId",
+    "value": "unknown-example",
+    "expected": "schema-reject",
+    "diagnostic": "UNSUPPORTED_COMPONENT"
+  },
+  {
+    "lesson": "spatial-interaction.json",
+    "pointer": "/blocks/0/type",
+    "value": "html",
+    "expected": "schema-reject",
+    "diagnostic": "INVALID_STRUCTURE"
+  }
+]

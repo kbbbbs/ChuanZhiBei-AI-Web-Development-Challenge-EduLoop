@@ -58,10 +58,11 @@ public class RagSchemaMigrator {
         boolean mysql = Boolean.TRUE.equals(jdbc.execute((org.springframework.jdbc.core.ConnectionCallback<Boolean>) connection ->
                 "MySQL".equalsIgnoreCase(connection.getMetaData().getDatabaseProductName())));
         if (mysql) {
-            var old = jdbc.queryForList("SHOW INDEX FROM native_rag_document WHERE Key_name='native_rag_document_hash'");
-            if (!old.isEmpty()) jdbc.execute("ALTER TABLE native_rag_document DROP INDEX native_rag_document_hash");
+            // The foreign key on kb_id needs a covering index throughout the migration.
             var replacement = jdbc.queryForList("SHOW INDEX FROM native_rag_document WHERE Key_name='native_rag_document_identity'");
             if (replacement.isEmpty()) jdbc.execute("ALTER TABLE native_rag_document ADD CONSTRAINT native_rag_document_identity UNIQUE(kb_id,sha256,migration_identity)");
+            var old = jdbc.queryForList("SHOW INDEX FROM native_rag_document WHERE Key_name='native_rag_document_hash'");
+            if (!old.isEmpty()) jdbc.execute("ALTER TABLE native_rag_document DROP INDEX native_rag_document_hash");
         } else {
             jdbc.execute("ALTER TABLE native_rag_document DROP CONSTRAINT IF EXISTS native_rag_document_hash");
             jdbc.execute("CREATE UNIQUE INDEX IF NOT EXISTS native_rag_document_identity ON native_rag_document(kb_id,sha256,migration_identity)");

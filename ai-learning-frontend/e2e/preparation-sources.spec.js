@@ -12,6 +12,27 @@ const usable = { name: '教材.pdf', knowledgeId: 'doc-1', availability: 'USABLE
 const partial = { name: '课件.pdf', knowledgeId: 'doc-2', availability: 'PARTIAL', missingPages: [3], parseProgress: 100 }
 const processing = { ...partial, availability: 'PROCESSING', missingPages: [], parseProgress: 40 }
 
+async function openEditor(page) {
+  const source = await (await page.request.get('/src/views/teacher/IntelligentResourceGen.vue')).text()
+  const store = await (await page.request.get('/src/store/user.js')).text()
+  const dependency = name => (source + store).match(new RegExp('/node_modules/[^"\\s]*' + name + '\\.js\\?v=[a-z0-9]+'))?.[0]
+  await page.route('**/__preparation-sources', route => route.fulfill({ contentType: 'text/html', body: `<html><body><div id="app"></div><script type="module">
+import {createApp} from '${dependency('vue')}'
+import {createPinia} from '${dependency('pinia')}'
+import ElementPlus from '${dependency('element-plus')}'
+import {createRouter,createWebHistory} from '${dependency('vue-router')}'
+import Editor from '/src/views/teacher/IntelligentResourceGen.vue'
+const router = createRouter({history:createWebHistory(),routes:[
+  {path:'/__preparation-sources',component:Editor},
+  {path:'/teacher-knowledge-base',component:{render:()=>null}},
+]})
+createApp(Editor).use(createPinia()).use(ElementPlus).use(router).mount('#app')
+</script></body></html>` }))
+  await page.goto('/__preparation-sources')
+  await page.getByRole('combobox', { name: '继续最近的备课草稿' }).click()
+  await page.getByRole('option', { name: /人工智能导论/ }).click()
+}
+
 test('outline generation starts by itself once uploaded materials stop processing, using partially usable ones', async ({ page }) => {
   await page.addInitScript(() => {
     localStorage.setItem('token', 'synthetic-acceptance')
@@ -35,9 +56,7 @@ test('outline generation starts by itself once uploaded materials stop processin
     }
     return route.fulfill({ json: ok([]) })
   })
-  await page.goto('/resource-gen')
-  await page.getByRole('combobox', { name: '继续最近的备课草稿' }).click()
-  await page.getByRole('option', { name: /人工智能导论/ }).click()
+  await openEditor(page)
   const sources = page.getByTestId('source-status-list')
   await expect(sources).toContainText('处理中 40%')
   await page.getByRole('button', { name: /保存并生成/ }).click()
@@ -59,9 +78,7 @@ test('material status names usable, partial and failed files and links to the kn
     if (path === '/api/preparations/1') return route.fulfill({ json: ok(project([usable, partial, failed])) })
     return route.fulfill({ json: ok([]) })
   })
-  await page.goto('/resource-gen')
-  await page.getByRole('combobox', { name: '继续最近的备课草稿' }).click()
-  await page.getByRole('option', { name: /人工智能导论/ }).click()
+  await openEditor(page)
   const sources = page.getByTestId('source-status-list')
   await expect(sources).toContainText('可用')
   await expect(sources).toContainText('部分可用 · 第 3 页未取得文字')

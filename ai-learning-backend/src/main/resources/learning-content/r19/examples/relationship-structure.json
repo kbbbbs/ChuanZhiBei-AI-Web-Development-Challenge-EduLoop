@@ -1,0 +1,83 @@
+{
+  "schemaVersion": 2,
+  "lessonId": "example-relationship-structure",
+  "title": "用树描述课本的层级",
+  "blocks": [
+    {
+      "type": "markdown",
+      "id": "explanation",
+      "title": "读前提示",
+      "content": "课本包含章节，章节可以包含小节。每条边说明上层节点与下层节点之间的关系。",
+      "origins": [
+        {
+          "type": "teaching-example"
+        }
+      ]
+    },
+    {
+      "type": "activity",
+      "id": "activity",
+      "title": "展开树并观察父子关系",
+      "objective": "辨认根节点并解释一条边的两端。",
+      "instructions": "展开课本，再展开第一章。选中第一章与第一节之间的边，读出两端名称和关系后确认。",
+      "componentId": "relationship-structure",
+      "componentVersion": 1,
+      "activityVersion": 1,
+      "config": {
+        "layout": "tree",
+        "nodes": [
+          {
+            "id": "book",
+            "label": "课本",
+            "description": "整本课本的课程纲要"
+          },
+          {
+            "id": "chapter",
+            "label": "第一章",
+            "description": "章归属于课本"
+          },
+          {
+            "id": "section",
+            "label": "第一节",
+            "description": "节归属于第一章"
+          }
+        ],
+        "edges": [
+          {
+            "id": "book-chapter",
+            "source": "book",
+            "target": "chapter",
+            "label": "包含章节"
+          },
+          {
+            "id": "chapter-section",
+            "source": "chapter",
+            "target": "section",
+            "label": "包含小节"
+          }
+        ],
+        "initialExpanded": []
+      },
+      "completion": {
+        "mode": "confirm"
+      },
+      "origins": [
+        {
+          "type": "teaching-example"
+        }
+      ],
+      "fallback": "课本是根节点。展开课本显示第一章，再展开第一章可看到第一节。第一章与第一节之间的边表示包含小节。"
+    },
+    {
+      "type": "markdown",
+      "id": "summary",
+      "title": "学习小结",
+      "content": "树通过每个非根节点的父节点来表达归属。顺着根到叶的路径可以定位内容。",
+      "origins": [
+        {
+          "type": "teaching-example"
+        }
+      ]
+    }
+  ]
+}

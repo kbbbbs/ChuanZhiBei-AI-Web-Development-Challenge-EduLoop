@@ -18,7 +18,9 @@ public class QuestionGenerationTaskController {
     public Result start(@RequestBody GenerateQuestionsFromKbRequest request) { return Result.success(tasks.start(request)); }
 
     @GetMapping
-    public Result list(@RequestParam String knowledgeBaseId) { return Result.success(tasks.list(knowledgeBaseId)); }
+    public Result list(@RequestParam String knowledgeBaseId, @RequestParam(required = false) Long courseId) {
+        return Result.success(tasks.list(knowledgeBaseId, courseId));
+    }
 
     @GetMapping("/{id}")
     public Result get(@PathVariable String id) { return Result.success(tasks.get(id)); }
@@ -31,8 +33,12 @@ public class QuestionGenerationTaskController {
     @PostMapping("/{id}/resume")
     public Result resume(@PathVariable String id) { return Result.success(tasks.resume(id)); }
 
+    public record Selection(List<String> draftIds) {}
+
     @PostMapping("/{id}/save")
-    public Result save(@PathVariable String id) { return Result.success(tasks.save(id)); }
+    public Result save(@PathVariable String id, @RequestBody(required = false) Selection selection) {
+        return Result.success(selection == null ? tasks.save(id) : tasks.save(id, selection.draftIds()));
+    }
 
     @PostMapping("/{id}/discard")
     public Result discard(@PathVariable String id) { return Result.success(tasks.discard(id)); }

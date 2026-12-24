@@ -19,7 +19,7 @@ public class AgentToolExecutor {
     private static final java.util.Set<String> COURSE_SCOPED_READ_TOOLS = java.util.Set.of(
             "course_search", "course_category_search", "course_by_category_search", "chapter_search",
             "lesson_search", "course_structure_search", "course_resource_search", "teaching_class_search",
-            "homework_search", "learning_progress", "learning_plan", "course_stats");
+            "homework_search", "learning_progress", "learning_plan", "course_stats", "learning_analysis_report");
     private final Map<String, AgentTool> toolsByName;
 
     public AgentToolExecutor(List<AgentTool> tools) {

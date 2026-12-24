@@ -12,6 +12,9 @@ public class ExamResponseDTO {
     private Long id;
     private Long classId;
     private Long teacherId;
+
+    @com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL)
+    private String teacherName;
     private String name;
     private Long paperId;
     private String paperName;

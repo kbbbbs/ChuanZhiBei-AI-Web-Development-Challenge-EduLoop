@@ -1,8 +1,8 @@
 <template>
   <div class="exam-result workspace-page workspace-page--narrow" v-loading="loading">
-    <PageHeader class="card-header" eyebrow="学习" :title="`${assessmentLabel}结果`">
+    <PageHeader class="card-header" :title="`${assessmentLabel}结果`">
       <template #actions>
-        <el-button @click="$router.back()">返回</el-button>
+        <el-button @click="backToList">返回</el-button>
       </template>
     </PageHeader>
 
@@ -42,8 +42,8 @@
 
           <div class="answer-content">
             <div><strong>我的答案：</strong>{{ formatAnswer(answer) }}</div>
-            <div v-if="answer.correctAnswer !== undefined"><strong>正确答案：</strong>{{ formatCorrectAnswer(answer) }}</div>
-            <div v-if="answer.earnedScore !== undefined">
+            <div v-if="submission.status === 2 && !submission.cheated && answer.correctAnswer != null && submission.showAnswers !== false && submission.answersVisible !== false"><strong>正确答案：</strong>{{ formatCorrectAnswer(answer) }}</div>
+            <div v-if="answer.earnedScore != null && !submission.cheated && enumName(answer.judgeStatus) !== 'PENDING_MANUAL_REVIEW'">
               <strong>得分：</strong>
               <span :class="answer.earnedScore === answer.score ? 'score-success' : 'score-error'">
                 {{ answer.earnedScore }} / {{ answer.score }}
@@ -62,7 +62,7 @@
 
 <script setup>
 import { computed, ref, watch } from 'vue'
-import { useRoute } from 'vue-router'
+import { useRoute, useRouter } from 'vue-router'
 import request from '@/utils/request'
 import AppEmpty from '@/components/AppEmpty.vue'
 import PageHeader from '@/components/ui/PageHeader.vue'
@@ -74,6 +74,11 @@ import { enumName, normalizeStatus, requireSuccess } from '@/utils/apiHelpers'
 import { renderMarkdown } from '@/utils/markdown'
 
 const route = useRoute()
+const router = useRouter()
+const backToList = () => {
+  if (window.history.state?.back) router.back()
+  else router.replace(isHomework.value ? '/my-homeworks' : '/my-exams')
+}
 const submissionId = computed(() => Number(route.params.submissionId))
 const isHomework = computed(() => route.query.assessmentType === 'HOMEWORK')
 const assessmentLabel = computed(() => isHomework.value ? '作业' : '考试')
@@ -96,7 +101,7 @@ const resultState = computed(() => {
   const value = submission.value
   if (value.cheated) {
     return {
-      label: '作弊', tone: 'critical',
+      label: '已锁定', tone: 'critical',
       headline: `本次${assessmentLabel.value}被判定为作弊`,
       detail: `切屏 ${value.screenSwitchCount || 0} 次，成绩记为 -1`,
     }
@@ -108,7 +113,7 @@ const resultState = computed(() => {
       detail: `客观题：${value.objectiveScore} | 主观题：${value.subjectiveScore}`,
     }
   }
-  return { label: '批改中', tone: 'caution', headline: '批改中', detail: '老师正在批改主观题，请稍后查看' }
+  return { label: '批改中', tone: 'caution', headline: '已提交', detail: '老师正在批改主观题，请稍后查看' }
 })
 
 const TYPE_TO_FRONTEND = {
@@ -228,10 +233,12 @@ watch(
 
 .answer-section {
   display: grid;
-  gap: var(--space-3);
+  gap: 0;
+  background:var(--surface-base);
 }
 
 .answer-section h2 {
+  padding:var(--space-4);
   margin: 0;
   font-size: var(--text-lg);
 }
@@ -239,9 +246,8 @@ watch(
 .answer-block {
   padding: var(--space-4);
   background: var(--surface-base);
-  border: 1px solid var(--line-subtle);
-  border-radius: var(--radius-lg);
-  box-shadow: var(--shadow-1);
+  border-top: 1px solid var(--line-subtle);
+  line-height:1.75;
 }
 
 .answer-title {

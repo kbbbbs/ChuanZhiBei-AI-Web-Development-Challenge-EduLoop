@@ -8,7 +8,13 @@ import com.cupk.aiacademy.rag.RagAccessException;
 import org.junit.jupiter.api.*;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.datasource.DriverManagerDataSource;
+import org.springframework.jdbc.datasource.DataSourceTransactionManager;
+import org.springframework.transaction.support.TransactionTemplate;
 import java.util.*;
+import java.util.concurrent.Callable;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.Mockito.*;
 
@@ -161,5 +167,87 @@ class CourseLifecycleServiceTest {
         service.closeClasses(1);
         assertEquals(0, jdbc.queryForObject("SELECT COUNT(*) FROM t_teaching_class WHERE course_id=1 AND course_open=TRUE", Integer.class));
         assertEquals(0, jdbc.queryForObject("SELECT student_count FROM t_course WHERE id=1", Integer.class));
+    }
+    private void waitingClass() {
+        jdbc.update("INSERT INTO t_teaching_class(id,course_id,teacher_id,class_name,semester,status,course_open) VALUES(13,NULL,7,'人工智能一班','秋',1,FALSE)");
+        jdbc.update("INSERT INTO t_class_student VALUES(5,13,24,1)");
+        jdbc.update("UPDATE t_course SET setup_stage='COMPLETED' WHERE id=1");
+    }
+
+    @Test void candidatesIncludeOwnedWaitingClassWithExistingStudentCount() {
+        waitingClass();
+        jdbc.update("INSERT INTO t_teaching_class(id,course_id,teacher_id,class_name,status,course_open) VALUES(14,NULL,8,'其他教师待关联班',1,FALSE)");
+        var candidates = (List<Map<String,Object>>) service.publication(1).get("classes");
+        assertEquals(List.of(10,11,13), candidates.stream().map(row -> row.get("id")).toList());
+        assertEquals(1L, ((Number)candidates.get(2).get("studentCount")).longValue());
+        assertNull(jdbc.queryForObject("SELECT course_id FROM t_teaching_class WHERE id=13",Integer.class));
+    }
+
+    @Test void publicationBindsWaitingClassAndRetainsMembershipAlongsideExistingClass() {
+        waitingClass();
+        var result = service.publish(1,new CourseLifecycleService.PublishRequest(List.of(10,13),0L));
+        assertEquals(List.of(10,13),result.get("classIds"));
+        assertEquals(1,jdbc.queryForObject("SELECT course_id FROM t_teaching_class WHERE id=13",Integer.class));
+        assertEquals(true,jdbc.queryForObject("SELECT course_open FROM t_teaching_class WHERE id=13",Boolean.class));
+        assertEquals(1,jdbc.queryForObject("SELECT COUNT(*) FROM t_class_student WHERE class_id=13 AND student_id=24 AND status=1",Integer.class));
+        assertEquals(3,jdbc.queryForObject("SELECT student_count FROM t_course WHERE id=1",Integer.class));
+        assertEquals(result.get("workflowVersion"),service.publish(1,new CourseLifecycleService.PublishRequest(List.of(10,13),0L)).get("workflowVersion"));
+    }
+
+    @Test void foreignTeacherAndAlreadyAssignedClassesCannotBeClaimed() {
+        waitingClass();
+        jdbc.update("INSERT INTO t_teaching_class(id,course_id,teacher_id,class_name,status,course_open) VALUES(14,NULL,8,'其他教师待关联班',1,FALSE),(15,2,7,'已关联其他课程',1,FALSE)");
+        assertThrows(RagAccessException.class,()->service.publish(1,new CourseLifecycleService.PublishRequest(List.of(13,14),0L)));
+        assertThrows(RagAccessException.class,()->service.publish(1,new CourseLifecycleService.PublishRequest(List.of(15),0L)));
+        assertNull(jdbc.queryForObject("SELECT course_id FROM t_teaching_class WHERE id=13",Integer.class));
+        assertEquals(2,jdbc.queryForObject("SELECT course_id FROM t_teaching_class WHERE id=15",Integer.class));
+    }
+
+    @Test void stalePreviewDoesNotBindTheWaitingClass() {
+        waitingClass();
+        assertThrows(RagAccessException.class,()->service.publish(1,new CourseLifecycleService.PublishRequest(List.of(13),9L)));
+        assertNull(jdbc.queryForObject("SELECT course_id FROM t_teaching_class WHERE id=13",Integer.class));
+        assertFalse(jdbc.queryForObject("SELECT course_open FROM t_teaching_class WHERE id=13",Boolean.class));
+    }
+
+    @Test void failedPublicationRollsBackCourseAssignmentAndOpening() {
+        waitingClass();
+        jdbc.execute("ALTER TABLE t_course ADD CONSTRAINT failed_waiting_publish CHECK(id<>1 OR status<>1)");
+        var transaction = new TransactionTemplate(new DataSourceTransactionManager(jdbc.getDataSource()));
+        assertThrows(org.springframework.dao.DataIntegrityViolationException.class,()->transaction.execute(status ->
+                service.publish(1,new CourseLifecycleService.PublishRequest(List.of(13),0L))));
+        assertNull(jdbc.queryForObject("SELECT course_id FROM t_teaching_class WHERE id=13",Integer.class));
+        assertFalse(jdbc.queryForObject("SELECT course_open FROM t_teaching_class WHERE id=13",Boolean.class));
+    }
+
+    @Test void competingCoursesCannotBothAcquireOneWaitingClass() throws Exception {
+        waitingClass();
+        jdbc.update("INSERT INTO t_course(id,title,category_id,teacher_id,status,setup_stage,workflow_version) VALUES(3,'另一门本人课程',1,7,2,'COMPLETED',0)");
+        jdbc.update("INSERT INTO t_chapter VALUES(101,3,1)");
+        jdbc.update("INSERT INTO t_lesson VALUES(1001,101,1)");
+        var start = new CountDownLatch(1);
+        try (var executor = Executors.newFixedThreadPool(2)) {
+            Callable<Boolean> first = () -> publishAfter(start,1);
+            Callable<Boolean> second = () -> publishAfter(start,3);
+            var a=executor.submit(first); var b=executor.submit(second);
+            start.countDown();
+            int successful = (a.get(10,TimeUnit.SECONDS) ? 1 : 0) + (b.get(10,TimeUnit.SECONDS) ? 1 : 0);
+            assertEquals(1,successful);
+        }
+        assertTrue(List.of(1,3).contains(jdbc.queryForObject("SELECT course_id FROM t_teaching_class WHERE id=13",Integer.class)));
+        assertEquals(1,jdbc.queryForObject("SELECT COUNT(*) FROM t_course WHERE id IN (1,3) AND status=1",Integer.class));
+        assertEquals(1,jdbc.queryForObject("SELECT COUNT(*) FROM t_class_student WHERE class_id=13 AND student_id=24",Integer.class));
+    }
+
+    private boolean publishAfter(CountDownLatch start,int courseId) throws Exception {
+        var actor=new AuthUtils.LoginUser(); actor.setUserId(7); actor.setRoleCode("teacher"); UserContext.set(actor);
+        try {
+            start.await();
+            var transaction=new TransactionTemplate(new DataSourceTransactionManager(jdbc.getDataSource()));
+            transaction.execute(status -> service.publish(courseId,new CourseLifecycleService.PublishRequest(List.of(13),0L)));
+            return true;
+        } catch (RagAccessException rejected) {
+            return false;
+        } finally { UserContext.clear(); }
     }
 }

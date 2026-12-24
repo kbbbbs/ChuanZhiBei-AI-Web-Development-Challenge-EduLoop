@@ -13,8 +13,7 @@ import com.cupk.aiacademy.dto.GenerateQuestionsFromKbRequest;
 import com.cupk.aiacademy.dto.QuestionRequestDTO;
 import com.cupk.aiacademy.dto.QuestionResponseDTO;
 import com.cupk.aiacademy.mapper.AgentDefinitionMapper;
-import com.cupk.aiacademy.mapper.ExamAnswerMapper;
-import com.cupk.aiacademy.mapper.ExamPaperQuestionMapper;
+import org.springframework.jdbc.core.JdbcTemplate;
 import com.cupk.aiacademy.mapper.QuestionMapper;
 import com.cupk.aiacademy.pojo.AgentDefinition;
 import com.cupk.aiacademy.pojo.Course;
@@ -54,6 +53,7 @@ public class QuestionService {
     private static final TypeReference<List<String>> STRING_LIST_TYPE = new TypeReference<>() {
     };
 
+    private final JdbcTemplate paperReferences;
     private final QuestionMapper questionMapper;
     private final ObjectMapper objectMapper;
     private static final int MAX_GENERATION_CONTEXT_CHARS = 12000;
@@ -61,8 +61,6 @@ public class QuestionService {
     private final PermissionService permissionService;
     private final AgentChatService agentChatService;
     private final AgentDefinitionMapper agentDefinitionMapper;
-    private final ExamPaperQuestionMapper examPaperQuestionMapper;
-    private final ExamAnswerMapper examAnswerMapper;
     private final OpenAiChatModel chatModel;
     private final PreparationModelGateway preparationModelGateway;
 
@@ -71,8 +69,7 @@ public class QuestionService {
                            PermissionService permissionService,
                            AgentChatService agentChatService,
                            AgentDefinitionMapper agentDefinitionMapper,
-                           ExamPaperQuestionMapper examPaperQuestionMapper,
-                           ExamAnswerMapper examAnswerMapper,
+                           JdbcTemplate paperReferences,
                            OpenAiChatModel chatModel,
                            PreparationModelGateway preparationModelGateway) {
         this.questionMapper = questionMapper;
@@ -81,8 +78,7 @@ public class QuestionService {
         this.permissionService = permissionService;
         this.agentChatService = agentChatService;
         this.agentDefinitionMapper = agentDefinitionMapper;
-        this.examPaperQuestionMapper = examPaperQuestionMapper;
-        this.examAnswerMapper = examAnswerMapper;
+        this.paperReferences = paperReferences;
         this.chatModel = chatModel;
         this.preparationModelGateway = preparationModelGateway;
     }
@@ -238,6 +234,8 @@ public class QuestionService {
     public void delete(Long id) {
         Question question = getEntityById(id);
         requireQuestionTeacher(question);
+        // Serialize deletes with paper activation. Both MySQL branches have cascading FKs.
+        paperReferences.queryForList("SELECT id FROM t_question WHERE id=? FOR UPDATE",Integer.class,question.getId());
         ensureQuestionNotInUse(question.getId());
         questionMapper.deleteById(question.getId());
     }
@@ -687,16 +685,14 @@ public class QuestionService {
 
     private void ensureQuestionNotInUse(Integer questionId) {
         if (questionId == null) return;
-        QueryWrapper<com.cupk.aiacademy.pojo.ExamPaperQuestion> paperQuestionQuery = new QueryWrapper<>();
-        paperQuestionQuery.eq("question_id", questionId);
-        if (examPaperQuestionMapper.selectCount(paperQuestionQuery) > 0) {
-            throw new BusinessException("该题目已被试卷使用，请先从试卷中移除或归档试卷后再删除");
+        for (String prefix : List.of("t_homework","t_exam")) {
+            for (String table : List.of(prefix+"_paper_question",prefix+"_answer")) {
+                if (!paperReferences.queryForList("SELECT id FROM "+table+" WHERE question_id=? LIMIT 1 FOR UPDATE",
+                        Integer.class,questionId).isEmpty())
+                    throw new BusinessException("该题已关联作业、考试或答卷，请停用题目以保留历史记录");
+            }
         }
-        QueryWrapper<com.cupk.aiacademy.pojo.ExamAnswer> answerQuery = new QueryWrapper<>();
-        answerQuery.eq("question_id", questionId);
-        if (examAnswerMapper.selectCount(answerQuery) > 0) {
-            throw new BusinessException("该题目已有学生答题记录，不能删除，可将题目停用");
-        }
+
     }
 
     private boolean canReadWithAnswers(Question question) {

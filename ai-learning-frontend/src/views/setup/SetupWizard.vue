@@ -701,7 +701,11 @@ onBeforeUnmount(() => {
 
 .setup-card {
   width: min(100%, 720px);
-  padding: clamp(var(--space-5), 3vw, var(--space-8));
+  padding: clamp(var(--space-5), 3vw, var(--space-8)) 0;
+  border: 0;
+  border-top: 2px solid var(--line-default);
+  box-shadow: none;
+  border-radius: 0;
 }
 
 .setup-card--narrow {
@@ -717,7 +721,7 @@ onBeforeUnmount(() => {
 
 h1 {
   margin: 0;
-  font-size: var(--text-2xl);
+  font-size: var(--list-title);
 }
 
 h1:focus {

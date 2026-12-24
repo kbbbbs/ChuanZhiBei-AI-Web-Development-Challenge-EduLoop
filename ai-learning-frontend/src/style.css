@@ -1,3 +1,5 @@
+/* Local variable WOFF2 subsets, distributed with public/licenses/noto-sans-sc-OFL.txt. */
+@import '@fontsource-variable/noto-sans-sc/index.css';
 @import './styles/tokens.css';
 @import './styles/element.css';
 @import './styles/workspace.css';
@@ -11,12 +13,12 @@ body {
 
 html {
   background: var(--surface-canvas);
+  font-family: var(--font-sans);
   -webkit-text-size-adjust: 100%;
 }
 
 body {
   min-height: 100dvh;
-  font-family: var(--font-sans);
   font-size: var(--text-md);
   line-height: 1.6;
   background: var(--surface-canvas);
@@ -48,8 +50,18 @@ h5 {
 
 code,
 kbd,
-pre {
+pre,
+html .md-editor .cm-editor .cm-scroller {
   font-family: var(--font-mono);
+}
+
+/* The editor and its teleported controls ship their own system font stacks. */
+html .md-editor,
+html .md-editor-modal,
+html .md-editor-modal-container,
+.md-editor .md-editor-preview,
+.md-editor .cm-placeholder {
+  font-family: var(--font-sans);
 }
 
 a {
@@ -100,7 +112,8 @@ a {
 
 .page-header h2 {
   margin: 0;
-  font-size: var(--text-2xl);
+  font-size: var(--list-title);
+  overflow-wrap: anywhere;
   letter-spacing: 0;
 }
 

@@ -77,6 +77,7 @@ public class AgentChatService {
             + "\"grade_record_search\","
             + "\"learning_progress\","
             + "\"learning_plan\","
+            + "\"learning_analysis_report\","
             + "\"paper_local_search\","
             + "\"teacher_application_search\","
             + "\"import_log_search\","
@@ -135,6 +136,9 @@ public class AgentChatService {
     /**
      * 外部依赖：模型调用、配置、数据库 Mapper、JSON 处理、知识库检索和工具调用。
      */
+    @Autowired(required = false)
+    private com.cupk.aiacademy.analysis.LearningAnalysisReportService learningReports;
+
     private final ChatModelClient chatModelClient;
     private final AgentChatProperties chatProperties;
     private final AgentDefinitionMapper agentDefinitionMapper;
@@ -362,6 +366,7 @@ public class AgentChatService {
 
         Optional<AgentDirectActionReply> directReply = Optional.empty();
         String selectedToolContext = "";
+        com.cupk.aiacademy.agent.tool.api.AgentToolResult reportResult = null;
         try {
             if (canUseAgentTools()) {
                 if (activeDraft != null && isClarificationCancellation(content)) {
@@ -372,6 +377,7 @@ public class AgentChatService {
                 if (directReply.isEmpty() && unifiedAgentPlanner != null) {
                     AgentPlanningOutcome outcome = unifiedAgentPlanner.plan(agent, content);
                     directReply = Optional.ofNullable(outcome.getDirectReply());
+                    reportResult = outcome.getReadToolResult();
                     selectedToolContext = outcome.getToolContext() == null ? "" : outcome.getToolContext();
                 } else if (directReply.isEmpty() && unifiedAgentPlanner == null) {
                     directReply = schemaDrivenAgentPlanner == null
@@ -397,6 +403,21 @@ public class AgentChatService {
             AgentMessage userMessage = setMessage(sessionId, "user", content);
             ensureSessionTitle(session, content);
             throw recordModelFailure(sessionId, userMessage.getId(), e);
+        }
+
+        if (reportResult != null && "learning_analysis_report".equals(reportResult.toolName()) && learningReports != null) {
+            var report = learningReports.createFromTool(reportResult, UUID.randomUUID().toString(), agent.getId());
+            AgentMessage userMessage = setMessage(sessionId, "user", content);
+            ensureSessionTitle(session, content);
+            AgentMessage answer = setMessage(sessionId, "assistant", "学情报告任务已创建，正在生成。\n\n[查看报告](/grade-analysis?reportId=" + report.id() + ")");
+            answer.setToolName("learning_analysis_report");
+            answer.setToolResult(report.id());
+            messageMapper.updateById(answer);
+            touchSession(sessionId);
+            var response = toChatResponse(sessionId, userMessage.getId(), answer);
+            response.setReportId(report.id());
+            response.setReportStatus(report.status());
+            return response;
         }
 
         if (directReply.isPresent()) {
@@ -463,7 +484,21 @@ public class AgentChatService {
     }
 
     /** Shared tool step used by the unified assistant without a second chat/model pipeline. */
-    public record AssistantToolStep(AgentDirectActionReply reply, String context) {}
+    public record AssistantToolStep(AgentDirectActionReply reply, String context,
+                                    com.cupk.aiacademy.agent.tool.api.AgentToolResult reportResult,
+                                    Map<String, Object> pageAction) {
+        public AssistantToolStep(AgentDirectActionReply reply, String context) { this(reply, context, null, null); }
+        public AssistantToolStep(AgentDirectActionReply reply, String context,
+                                 com.cupk.aiacademy.agent.tool.api.AgentToolResult reportResult) { this(reply, context, reportResult, null); }
+    }
+
+    public com.cupk.aiacademy.analysis.LearningAnalysisReportService.Report createAssistantLearningReport(
+            Integer sessionId, com.cupk.aiacademy.agent.tool.api.AgentToolResult result, String requestId) {
+        var session = ensureSession(sessionId);
+        if (learningReports == null) throw new BusinessException("学情分析服务不可用");
+        String key = "assistant-" + UUID.nameUUIDFromBytes((sessionId + ":" + requestId).getBytes(java.nio.charset.StandardCharsets.UTF_8));
+        return learningReports.createFromTool(result, key, session.getAgentId());
+    }
 
     public Integer assistantAgentId() {
         String role = UserContext.getCurrentRoleCode();
@@ -478,6 +513,14 @@ public class AgentChatService {
     }
 
     public AssistantToolStep planAssistantTools(Integer sessionId, String content) {
+        return planAssistantTools(sessionId, content, false);
+    }
+
+    public AssistantToolStep planAssistantPageTools(Integer sessionId, String content) {
+        return planAssistantTools(sessionId, content, true);
+    }
+
+    private AssistantToolStep planAssistantTools(Integer sessionId, String content, boolean pageHandoff) {
         AgentSession session = ensureSession(sessionId);
         AgentDefinition agent = ensureAgentDefinition(session.getAgentId());
         // Course evidence is selected by the session scope, independently of Agent bindings.
@@ -486,6 +529,7 @@ public class AgentChatService {
         if (!history.isEmpty() && "user".equals(history.getLast().getRole()))
             history = history.subList(0, history.size() - 1);
         var draft = readActiveClarificationDraft(history);
+        if (pageHandoff && draft != null && "course.create".equals(draft.actionCode())) draft = null;
         if (draft != null && isClarificationCancellation(content))
             return new AssistantToolStep(new AgentDirectActionReply("已取消本次操作。", null), "");
         if (draft != null && schemaDrivenAgentPlanner != null) {
@@ -493,8 +537,8 @@ public class AgentChatService {
             if (continuation.isPresent()) return new AssistantToolStep(continuation.get(), "");
         }
         if (unifiedAgentPlanner == null) return new AssistantToolStep(null, "");
-        var outcome = unifiedAgentPlanner.plan(agent, content);
-        return new AssistantToolStep(outcome.getDirectReply(), outcome.getToolContext());
+        var outcome = pageHandoff ? unifiedAgentPlanner.planForPage(agent, content) : unifiedAgentPlanner.plan(agent, content);
+        return new AssistantToolStep(outcome.getDirectReply(), outcome.getToolContext(), outcome.getReadToolResult(), outcome.getPageAction());
     }
 
     private String guardUnsupportedOperationClaim(String content) {
@@ -691,27 +735,21 @@ public class AgentChatService {
         if (agent == null || !Integer.valueOf(ACTIVE_STATUS).equals(agent.getStatus())) {
             throw new BusinessException("Agent 不存在或已停用");
         }
-        applyDefaultAgentTools(agent);
-        applyRoleCapabilities(agent);
+        agent.setEnabledTools(resolveEnabledTools(agent, UserContext.getCurrentRoleCode(), objectMapper));
         return agent;
     }
 
-    private void applyDefaultAgentTools(AgentDefinition agent) {
-        if (agent == null || !isDefaultAgent(agent)) {
-            return;
-        }
-        if (isBlank(agent.getEnabledTools())) {
-            agent.setEnabledTools(DEFAULT_AGENT_ENABLED_TOOLS);
-        }
-    }
-
-    private void applyRoleCapabilities(AgentDefinition agent) {
-        if (agent == null) {
-            return;
-        }
-        if ("student".equals(UserContext.getCurrentRoleCode())) {
-            agent.setEnabledTools(NO_AGENT_TOOLS);
-        }
+    /** Same policy for a live session and a read-only admin preview. Never mutate the saved definition. */
+    public static String resolveEnabledTools(AgentDefinition agent, String role, ObjectMapper mapper) {
+        if ("student".equals(role)) return NO_AGENT_TOOLS;
+        String configured = agent.getEnabledTools();
+        if (!(isDefaultAgent(agent) || "teacher_assistant".equals(agent.getCode())
+                || "admin_assistant".equals(agent.getCode()))) return configured;
+        if (configured == null || configured.trim().isEmpty()) return DEFAULT_AGENT_ENABLED_TOOLS;
+        var enabled = new ArrayList<>(new AgentConfigurationParser(mapper).parseEnabledTools(configured));
+        if (enabled.contains("learning_analysis_report")) return configured;
+        enabled.add("learning_analysis_report");
+        return mapper.valueToTree(enabled).toString();
     }
 
     private boolean canUseAgentTools() {
@@ -726,7 +764,7 @@ public class AgentChatService {
         return Duration.ofNanos(remainingNanos);
     }
 
-    private boolean isDefaultAgent(AgentDefinition agent) {
+    private static boolean isDefaultAgent(AgentDefinition agent) {
         return Integer.valueOf(DEFAULT_AGENT_ID).equals(agent.getId())
                 || DEFAULT_AGENT_CODE.equals(agent.getCode());
     }
@@ -857,6 +895,7 @@ public class AgentChatService {
         response.setId(message.getId());
         response.setSessionId(message.getSessionId());
         response.setRole(message.getRole());
+        if ("learning_analysis_report".equals(message.getToolName())) response.setReportId(message.getToolResult());
         response.setContent(isPendingActionMessage(message) && pendingAction == null
                 ? "动作已结束"
                 : message.getContent());

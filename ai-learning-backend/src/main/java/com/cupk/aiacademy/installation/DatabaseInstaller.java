@@ -21,7 +21,7 @@ public final class DatabaseInstaller {
     private static final Set<String> CORE =
             Set.of("t_user", "t_role", "t_user_role", "t_course", "t_lesson");
     private static final Pattern TABLE =
-            Pattern.compile("(?i)CREATE TABLE(?: IF NOT EXISTS)? [`\"]?([a-z_]+)");
+            Pattern.compile("(?i)CREATE TABLE(?: IF NOT EXISTS)? [`\"]?([a-z_][a-z0-9_]*)");
 
     public Classification check(DatabaseSettings settings) {
         try (Connection connection = connect(settings)) {
@@ -127,6 +127,12 @@ public final class DatabaseInstaller {
                                     mysql
                                             ? "db/installation-baseline.sql"
                                             : "contest-demo-schema.sql"));
+                    for (String migration : List.of("V010__r19_draft_revision.sql", "V011__r19_draft_change.sql",
+                            "V012__r19_publications.sql", "V013__r19_learning.sql")) {
+                        ScriptUtils.executeSqlScript(connection, new ClassPathResource("db/migration/" + migration));
+                    }
+                    AssessmentDraftMigration.apply(connection);
+                    PaperVersionMigration.apply(connection);
                 } finally {
                     if (mysql)
                         try (Statement sql = connection.createStatement()) {
@@ -363,7 +369,12 @@ public final class DatabaseInstaller {
                         "db/migration/V002__rag_ingestion.sql",
                         "db/migration/V003__rag_formulas.sql",
                         "db/migration/V004__rag_visuals.sql",
-                        "db/migration/V005__rag_parser_revision.sql")) {
+                        "db/migration/V005__rag_parser_revision.sql",
+                        "db/migration/V010__r19_draft_revision.sql",
+                        "db/migration/V011__r19_draft_change.sql",
+                        "db/migration/V012__r19_publications.sql",
+                        "db/migration/V013__r19_learning.sql",
+                        AssessmentDraftMigration.RESOURCE, PaperVersionMigration.RESOURCE)) {
             try (var stream = new ClassPathResource(resource).getInputStream()) {
                 var matcher =
                         TABLE.matcher(

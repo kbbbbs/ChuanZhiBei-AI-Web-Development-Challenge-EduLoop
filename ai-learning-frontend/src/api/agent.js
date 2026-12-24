@@ -11,6 +11,7 @@ const unwrap = (promise) => promise.then(rejectBusinessError)
 
 export const getAgentDefinitions = (params) => unwrap(request.get('/api/agent/definitions', { params }))
 export const getAgentDefinition = (agentId) => unwrap(request.get(`/api/agent/definitions/${agentId}`))
+export const getAgentToolSummary = (agentId) => unwrap(request.get(`/api/agent/definitions/${agentId}/tool-summary`, { silentError: true }))
 export const addAgentDefinition = (data) => unwrap(request.post('/api/agent/definitions', data))
 export const updateAgentDefinition = (agentId, data) => unwrap(request.put(`/api/agent/definitions/${agentId}`, data))
 export const updateAgentDefinitionStatus = (agentId, status) => unwrap(request.put(`/api/agent/definitions/${agentId}/status`, null, { params: { status } }))

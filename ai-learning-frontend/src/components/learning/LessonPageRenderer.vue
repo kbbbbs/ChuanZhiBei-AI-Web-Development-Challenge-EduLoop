@@ -6,18 +6,18 @@
   >
     <section class="page-hero">
       <div>
-        <p class="eyebrow">互动课本</p>
-        <h2>{{ pageTitle }}</h2>
+        <p class="eyebrow">{{ singleReading ? '课时导读' : '互动课本' }}</p>
+        <h2 v-if="pageTitle !== lesson?.title">{{ pageTitle }}</h2>
         <p class="summary">{{ pageSummary }}</p>
       </div>
       <div class="hero-meta">
-        <el-tag :type="progress >= 100 ? 'success' : 'warning'" size="large">{{ progress }}%</el-tag>
+        <el-tag v-if="!preview" :type="progress >= 100 ? 'success' : 'warning'" size="large">{{ progress }}%</el-tag>
         <span>预计 {{ estimatedMinutes }} 分钟</span>
       </div>
     </section>
 
-    <section class="lesson-page-grid">
-      <aside v-if="navigation.length" class="page-nav">
+    <section class="lesson-page-grid" :class="{'single-reading':singleReading}">
+      <aside v-if="navigation.length && !singleReading" class="page-nav">
         <h3>本节导航</h3>
         <a v-for="item in navigation" :key="item.id" :href="`#${item.id}`">{{ item.title }}</a>
       </aside>
@@ -31,8 +31,8 @@
           :class="`block-${block.type || 'markdown'}`"
         >
           <template v-if="block.type === 'markdown' || !block.type">
-            <h3 v-if="block.title">{{ block.title }}</h3>
-            <div class="markdown-body" v-html="markdownHtml(block.content)"></div>
+            <h3 v-if="block.title && !singleReading">{{ block.title }}</h3>
+            <div class="markdown-body" v-html="markdownHtml(readingText(block))"></div>
           </template>
 
           <template v-else-if="block.type === 'experiment'">
@@ -102,6 +102,7 @@ import { renderMarkdown } from '@/utils/markdown'
 
 const props = defineProps({
   page: { type: Object, default: null },
+  preview: Boolean,
   lesson: { type: Object, default: null },
   progress: { type: Number, default: 0 },
   resolveUrl: { type: Function, default: value => value },
@@ -112,6 +113,19 @@ const openChallenges = ref(new Set())
 
 const blocks = computed(() => Array.isArray(props.page?.blocks) ? props.page.blocks : [])
 const pageTitle = computed(() => props.page?.title || props.lesson?.title || '课时学习')
+const singleReading = computed(() => {
+  const [block] = blocks.value
+  return blocks.value.length === 1 && (block?.type || 'markdown') === 'markdown'
+    && (!block.title || block.title === pageTitle.value)
+})
+
+// A generated reading can repeat the lesson name in both metadata and the first Markdown heading.
+function readingText(block) {
+  const text = block.content || ''
+  if (!singleReading.value) return text
+  const heading = text.match(/^\s*#\s+([^\r\n]+)(?:\r?\n|$)/)
+  return heading?.[1].trim() === pageTitle.value ? text.slice(heading[0].length) : text
+}
 const pageSummary = computed(() => props.page?.summary || firstMarkdownLine.value || '按讲解、实验、代码和检查清单完成本节学习。')
 const progress = computed(() => Number(props.progress || props.lesson?.progress || 0))
 const firstMarkdownLine = computed(() => {
@@ -227,6 +241,9 @@ h2 { margin: 0; font-size: var(--text-2xl); }
 .summary { color: var(--text-body); line-height: 1.8; margin-bottom: 0; }
 .hero-meta { display: grid; justify-items: end; gap: 8px; color: var(--text-subtle); font-size: var(--text-xs); white-space: nowrap; }
 .lesson-page-grid { display: grid; grid-template-columns: 190px minmax(0, 1fr); gap: 16px; align-items: flex-start; align-content: start; min-height: 0; }
+.lesson-page-grid.single-reading {grid-template-columns:minmax(0,1fr)}
+.single-reading .page-block {padding:0;border:none}
+.single-reading .markdown-body :deep(> :first-child) {margin-top:0}
 .page-nav { position: sticky; top: 8px; display: grid; gap: 8px; padding: var(--space-4); border: 1px solid var(--line-subtle); border-radius: var(--radius-lg); background: var(--surface-canvas); }
 .page-nav h3 { margin: 0 0 6px; font-size: var(--text-md); }
 .page-nav a { color: var(--accent); text-decoration: none; line-height: 1.5; font-size: var(--text-sm); }

@@ -24,7 +24,6 @@
         <div class="setup-stage setup-stage--materials">
           <header class="stage-heading">
             <h2>准备课程资料</h2>
-            <p>教材、课件与参考资料将共同用于课程问答、检索和智能备课。</p>
           </header>
           <TeacherKnowledgeBase :key="courseId" :course-id="courseId" workspace-tab="documents" embedded />
         </div>
@@ -212,7 +211,7 @@ onMounted(load)
 
 .course-setup > .el-steps {
   width: min(100%, 780px);
-  margin: var(--space-8) auto;
+  margin: 20px auto;
   padding-inline: var(--space-5);
 }
 
@@ -237,24 +236,17 @@ onMounted(load)
 
 .setup-stage {
   min-width: 0;
-  padding: var(--space-4) var(--space-8) var(--space-8);
+  padding: 0 20px 16px;
 }
 
 .stage-heading {
-  margin-bottom: var(--space-6);
+  margin-bottom: 12px;
 }
 
 .stage-heading h2 {
   margin: 0;
   font-size: var(--text-xl);
   font-weight: 650;
-}
-
-.stage-heading p {
-  margin: var(--space-2) 0 0;
-  color: var(--text-subtle);
-  font-size: var(--text-sm);
-  line-height: 1.7;
 }
 
 .course-setup :deep(.el-step[role='button'][aria-disabled='false']) { cursor: pointer; }
@@ -264,7 +256,7 @@ onMounted(load)
   justify-content: flex-end;
   gap: var(--space-3);
   flex-wrap: wrap;
-  padding: var(--space-5) var(--space-8);
+  padding: 14px 20px;
   border-top: 1px solid var(--line-subtle);
 }
 
@@ -289,6 +281,7 @@ onMounted(load)
     padding: var(--space-2) var(--space-4) var(--space-6);
   }
 
+  .setup-actions :deep(.el-button) { min-height: 44px; padding-inline: 8px; }
   .setup-actions {
     padding: var(--space-4);
     gap: var(--space-2);

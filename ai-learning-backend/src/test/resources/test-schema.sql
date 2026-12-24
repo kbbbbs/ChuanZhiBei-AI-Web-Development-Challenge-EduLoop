@@ -1,3 +1,4 @@
+DROP TABLE IF EXISTS assessment_paper_version;
 DROP TABLE IF EXISTS t_homework_answer;
 DROP TABLE IF EXISTS t_homework_record;
 DROP TABLE IF EXISTS t_homework_session;

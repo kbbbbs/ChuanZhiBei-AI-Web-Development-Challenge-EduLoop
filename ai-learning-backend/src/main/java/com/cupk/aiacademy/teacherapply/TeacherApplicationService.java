@@ -86,12 +86,24 @@ public class TeacherApplicationService {
         return page;
     }
 
+    public TeacherApplication detail(Integer id) {
+        permissionService.requireAdmin();
+        TeacherApplication application = applicationMapper.selectById(id);
+        if (application == null) throw new BusinessException("教师申请不存在");
+        application.setPassword(null);
+        return application;
+    }
+
+    static class AlreadyReviewed extends BusinessException {
+        AlreadyReviewed() { super("该申请已处理，请查看最新结果"); }
+    }
+
     @Transactional
     public TeacherApplication review(Integer id, TeacherApplicationReviewRequest request) {
         permissionService.requireAdmin();
         TeacherApplication app = applicationMapper.selectById(id);
         if (app == null) throw new BusinessException("教师申请不存在");
-        if (app.getStatus() != null && app.getStatus() != 0) throw new BusinessException("该申请已处理");
+        if (!Integer.valueOf(0).equals(app.getStatus())) throw new AlreadyReviewed();
         if (request.getStatus() == null || (request.getStatus() != 1 && request.getStatus() != 2)) {
             throw new BusinessException("审核状态必须为通过或拒绝");
         }
@@ -99,7 +111,7 @@ public class TeacherApplicationService {
         app.setReviewerId(permissionService.currentUser().getUserId());
         app.setReviewComment(request.getReviewComment());
         app.setReviewTime(LocalDateTime.now());
-        applicationMapper.updateById(app);
+        if (applicationMapper.decidePending(app) != 1) throw new AlreadyReviewed();
         if (request.getStatus() == 1) createTeacherUser(app);
         app.setPassword(null);
         return app;

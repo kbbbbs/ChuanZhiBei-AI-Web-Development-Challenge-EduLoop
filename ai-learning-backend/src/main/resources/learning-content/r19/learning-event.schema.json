@@ -1,0 +1,220 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://schemas.eduloop.invalid/interactive/v2/learning-event.schema.json",
+  "title": "R19 student learning event",
+  "oneOf": [
+    {
+      "type": "object",
+      "properties": {
+        "eventId": {
+          "$ref": "https://schemas.eduloop.invalid/interactive/v2/common.schema.json#/$defs/identifier"
+        },
+        "courseId": {
+          "$ref": "https://schemas.eduloop.invalid/interactive/v2/common.schema.json#/$defs/identifier"
+        },
+        "classId": {
+          "$ref": "https://schemas.eduloop.invalid/interactive/v2/common.schema.json#/$defs/identifier"
+        },
+        "lessonId": {
+          "$ref": "https://schemas.eduloop.invalid/interactive/v2/common.schema.json#/$defs/identifier"
+        },
+        "lessonReleaseId": {
+          "$ref": "https://schemas.eduloop.invalid/interactive/v2/common.schema.json#/$defs/identifier"
+        },
+        "activityId": {
+          "$ref": "https://schemas.eduloop.invalid/interactive/v2/common.schema.json#/$defs/identifier"
+        },
+        "activityVersion": {
+          "$ref": "https://schemas.eduloop.invalid/interactive/v2/common.schema.json#/$defs/version"
+        },
+        "type": {
+          "const": "participate"
+        },
+        "trigger": {
+          "enum": [
+            "adjust-variable",
+            "select-condition",
+            "visit-step",
+            "move-object",
+            "inspect-element",
+            "arrange-item",
+            "choose-option"
+          ]
+        },
+        "subjectId": {
+          "$ref": "https://schemas.eduloop.invalid/interactive/v2/common.schema.json#/$defs/identifier"
+        }
+      },
+      "required": [
+        "eventId",
+        "courseId",
+        "classId",
+        "lessonId",
+        "lessonReleaseId",
+        "activityId",
+        "activityVersion",
+        "type",
+        "trigger",
+        "subjectId"
+      ],
+      "additionalProperties": false
+    },
+    {
+      "type": "object",
+      "properties": {
+        "eventId": {
+          "$ref": "https://schemas.eduloop.invalid/interactive/v2/common.schema.json#/$defs/identifier"
+        },
+        "courseId": {
+          "$ref": "https://schemas.eduloop.invalid/interactive/v2/common.schema.json#/$defs/identifier"
+        },
+        "classId": {
+          "$ref": "https://schemas.eduloop.invalid/interactive/v2/common.schema.json#/$defs/identifier"
+        },
+        "lessonId": {
+          "$ref": "https://schemas.eduloop.invalid/interactive/v2/common.schema.json#/$defs/identifier"
+        },
+        "lessonReleaseId": {
+          "$ref": "https://schemas.eduloop.invalid/interactive/v2/common.schema.json#/$defs/identifier"
+        },
+        "activityId": {
+          "$ref": "https://schemas.eduloop.invalid/interactive/v2/common.schema.json#/$defs/identifier"
+        },
+        "activityVersion": {
+          "$ref": "https://schemas.eduloop.invalid/interactive/v2/common.schema.json#/$defs/version"
+        },
+        "type": {
+          "const": "complete"
+        },
+        "observedIds": {
+          "type": "array",
+          "items": {
+            "$ref": "https://schemas.eduloop.invalid/interactive/v2/common.schema.json#/$defs/identifier"
+          },
+          "minItems": 1,
+          "maxItems": 100,
+          "uniqueItems": true
+        }
+      },
+      "required": [
+        "eventId",
+        "courseId",
+        "classId",
+        "lessonId",
+        "lessonReleaseId",
+        "activityId",
+        "activityVersion",
+        "type",
+        "observedIds"
+      ],
+      "additionalProperties": false
+    },
+    {
+      "type": "object",
+      "properties": {
+        "eventId": {
+          "$ref": "https://schemas.eduloop.invalid/interactive/v2/common.schema.json#/$defs/identifier"
+        },
+        "courseId": {
+          "$ref": "https://schemas.eduloop.invalid/interactive/v2/common.schema.json#/$defs/identifier"
+        },
+        "classId": {
+          "$ref": "https://schemas.eduloop.invalid/interactive/v2/common.schema.json#/$defs/identifier"
+        },
+        "lessonId": {
+          "$ref": "https://schemas.eduloop.invalid/interactive/v2/common.schema.json#/$defs/identifier"
+        },
+        "lessonReleaseId": {
+          "$ref": "https://schemas.eduloop.invalid/interactive/v2/common.schema.json#/$defs/identifier"
+        },
+        "activityId": {
+          "$ref": "https://schemas.eduloop.invalid/interactive/v2/common.schema.json#/$defs/identifier"
+        },
+        "activityVersion": {
+          "$ref": "https://schemas.eduloop.invalid/interactive/v2/common.schema.json#/$defs/version"
+        },
+        "type": {
+          "const": "submit"
+        },
+        "answer": {
+          "oneOf": [
+            {
+              "type": "object",
+              "properties": {
+                "optionId": {
+                  "$ref": "https://schemas.eduloop.invalid/interactive/v2/common.schema.json#/$defs/identifier"
+                }
+              },
+              "required": [
+                "optionId"
+              ],
+              "additionalProperties": false
+            },
+            {
+              "type": "object",
+              "properties": {
+                "order": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "https://schemas.eduloop.invalid/interactive/v2/common.schema.json#/$defs/identifier"
+                  },
+                  "minItems": 2,
+                  "maxItems": 12,
+                  "uniqueItems": true
+                }
+              },
+              "required": [
+                "order"
+              ],
+              "additionalProperties": false
+            },
+            {
+              "type": "object",
+              "properties": {
+                "pairs": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "properties": {
+                      "itemId": {
+                        "$ref": "https://schemas.eduloop.invalid/interactive/v2/common.schema.json#/$defs/identifier"
+                      },
+                      "targetId": {
+                        "$ref": "https://schemas.eduloop.invalid/interactive/v2/common.schema.json#/$defs/identifier"
+                      }
+                    },
+                    "required": [
+                      "itemId",
+                      "targetId"
+                    ],
+                    "additionalProperties": false
+                  },
+                  "minItems": 2,
+                  "maxItems": 12,
+                  "uniqueItems": true
+                }
+              },
+              "required": [
+                "pairs"
+              ],
+              "additionalProperties": false
+            }
+          ]
+        }
+      },
+      "required": [
+        "eventId",
+        "courseId",
+        "classId",
+        "lessonId",
+        "lessonReleaseId",
+        "activityId",
+        "activityVersion",
+        "type",
+        "answer"
+      ],
+      "additionalProperties": false
+    }
+  ]
+}
+

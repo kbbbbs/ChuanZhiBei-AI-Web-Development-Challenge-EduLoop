@@ -48,6 +48,29 @@ class RuntimeModelCapabilitiesTest {
         verifyNoInteractions(generation,planning,embedding);
     }
 
+    @Test void activeOriginRequiresWorkerMetadataEvenWithIdenticalNames() {
+        properties.getPlanning().setModel(properties.getGeneration().getModel());
+        var mapper = new ObjectMapper();
+        assertFalse(mapper.valueToTree(service.status()).get(1).path("inheritsGeneration").asBoolean());
+        new org.springframework.boot.context.properties.bind.Binder(
+                new org.springframework.boot.context.properties.source.MapConfigurationPropertySource(
+                        java.util.Map.of("runtime.models.planning-inherits-generation", "true")))
+                .bind("runtime.models", org.springframework.boot.context.properties.bind.Bindable.ofInstance(properties));
+        var status = mapper.valueToTree(service.status());
+        assertTrue(status.get(1).path("inheritsGeneration").asBoolean());
+        assertFalse(status.get(2).path("inheritsGeneration").asBoolean());
+        verifyNoInteractions(generation, planning, embedding, ocr);
+    }
+
+    @Test void accidentalAddressOrCredentialInModelFieldIsNotReturned() throws Exception {
+        properties.getPlanning().setModel(properties.getGeneration().getApiKey());
+        properties.getGeneration().setModel("https://provider.example.test/v1");
+        String json = new ObjectMapper().writeValueAsString(service.status());
+        assertFalse(json.contains(properties.getGeneration().getApiKey()));
+        assertFalse(json.contains("provider.example.test"));
+        verifyNoInteractions(generation, planning, embedding, ocr);
+    }
+
     @Test void capabilitiesReportPartialSupportRatherThanClaimingEverythingWorks() {
         when(generation.call(any(Prompt.class))).thenAnswer(invocation->{
             Prompt prompt=invocation.getArgument(0);
@@ -109,6 +132,37 @@ class RuntimeModelCapabilitiesTest {
         when(embedding.embed(anyList())).thenReturn(List.of(new double[]{1,0},new double[]{1,0}));
         assertEquals("FAIL",service.probe("embedding").status());
         verifyNoInteractions(generation,planning,ocr);
+    }
+
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(ints={402,403,429,503})
+    void upstreamStatusIsDiagnosticOnlyAndNeverCarriesAProviderBody(int status) throws Exception {
+        var server=com.sun.net.httpserver.HttpServer.create(new java.net.InetSocketAddress("127.0.0.1",0),0);
+        server.createContext("/v1/embeddings",exchange->{
+            try(exchange) {
+                exchange.getRequestBody().readAllBytes();
+                var body="SYNTHETIC_PRIVATE_UPSTREAM_BODY".getBytes(java.nio.charset.StandardCharsets.UTF_8);
+                exchange.sendResponseHeaders(status,body.length);
+                exchange.getResponseBody().write(body);
+            }
+        });
+        server.start();
+        try {
+            String host="http://127.0.0.1:"+server.getAddress().getPort();
+            properties.setEmbedding(RuntimeModelPolicyTest.endpoint(host,"synthetic-vector"));
+            var mapper=new ObjectMapper();
+            var client=new RagEmbeddingClient(true,host,"test-only","synthetic-vector",mapper,4);
+            var active=new RuntimeModelCapabilityService(properties,generation,planning,client,ocr,mapper);
+            var error=assertThrows(IllegalStateException.class,()->client.embed(List.of("example")));
+            assertNull(error.getCause());
+            assertFalse(error.getMessage().contains("SYNTHETIC_PRIVATE_UPSTREAM_BODY"));
+            var report=active.probe("embedding");
+            assertEquals("FAIL",report.status());
+            assertEquals("MODEL_HTTP_"+status,report.checks().getFirst().detail());
+            var json=mapper.writeValueAsString(report);
+            assertFalse(json.contains(host)||json.contains("SYNTHETIC_PRIVATE_UPSTREAM_BODY"));
+            verifyNoInteractions(generation,planning,ocr);
+        } finally { server.stop(0); }
     }
 
     @Test void onlyAdminMayReadConfigurationOrTriggerProbe() {

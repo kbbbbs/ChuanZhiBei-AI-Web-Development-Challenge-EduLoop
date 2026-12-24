@@ -32,6 +32,7 @@ import java.time.LocalDateTime;
 @RestController
 @RequestMapping("/learning-progress")
 public class LearningProgressController {
+    @Autowired private com.cupk.aiacademy.learning.r19.R19StudentLearning releasedLearning;
     @Autowired
     private LearningProgressMapper progressMapper;
 
@@ -220,6 +221,7 @@ public class LearningProgressController {
             return Result.error("400", "课时不属于教学班课程");
         }
         permissionService.requireStudentLearningClass(progress.getClassId(), chapter.getCourseId(), progress.getStudentId());
+        if (releasedLearning != null) releasedLearning.requireVisibleStudentLesson(chapter.getCourseId(), progress.getLessonId(), progress.getClassId());
         if (progress.getProgress() != null && (progress.getProgress() < 0 || progress.getProgress() > 100)) {
             return Result.error("400", "学习进度应在0到100之间");
         }

@@ -44,7 +44,7 @@ test('course edit blocks updates after a failed read until retry loads the origi
 test('profile blocks updates after a failed read until retry loads the original', async ({ page }) => {
   const state = await setup(page, '/users/me', {
     username: 'teacher', nickname: '原昵称', email: 'teacher@example.test',
-    phone: (process.env.EDULOOP_REVIEW_PASSWORD || ''), avatar: '/avatar.png',
+    phone: '000000', avatar: '/avatar.png',
   })
   await page.goto('/profile')
   await expect.poll(state.reads).toBe(1)

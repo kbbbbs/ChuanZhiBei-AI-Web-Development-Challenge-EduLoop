@@ -48,7 +48,7 @@ async function fixture(page, { state = 'OCR', empty = false, textSource = false,
       auth: request.headers().authorization, url: request.url() })
     const ok = data => route.fulfill({ json: { code: '200', data } })
     if (path === '/courses/41') return ok({ id: 41, title: '课程处理测试', teacherId: 7, status: 2 })
-    if (path === '/api/rag/courses/41/knowledge-base') return ok({ id: kbId, name: 'K02处理测试库', owner_id: 7, course_id: 41, read_only: false, knowledge_count: uploaded ? 1 : 0 })
+    if (path === '/api/rag/courses/41/knowledge-base/current') return ok({ id: kbId, name: 'K02处理测试库', owner_id: 7, course_id: 41, read_only: false, knowledge_count: uploaded ? 1 : 0 })
 
     if (path === '/api/rag/knowledge-bases') return ok([{ id: kbId, name: 'K02处理测试库', description: '合成资料', owner_id: 7, read_only: false, shared: false, knowledge_count: uploaded ? 1 : 0 }])
     if (path === `/api/rag/knowledge-bases/${kbId}/documents`) {

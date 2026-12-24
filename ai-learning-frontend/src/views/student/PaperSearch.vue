@@ -1,8 +1,8 @@
 <template>
-  <div class="paper-search workspace-page">
-    <PageHeader eyebrow="AI 学伴" title="论文查询" description="检索本地库和公开论文源，收藏、记录阅读状态，并写下个人笔记。">
+  <div class="paper-search workspace-page operations-page">
+    <PageHeader title="论文查询">
       <template #actions>
-        <el-button @click="advancedVisible = !advancedVisible">
+        <el-button :aria-expanded="advancedVisible" aria-controls="paper-advanced" @click="advancedVisible = !advancedVisible">
           {{ advancedVisible ? '收起高级筛选' : '展开高级筛选' }}
         </el-button>
       </template>
@@ -20,18 +20,11 @@
           />
         </el-form-item>
         <el-form-item label="来源">
-          <el-select v-model="searchForm.source" @change="resetPage">
+          <el-select v-model="searchForm.source" @change="changeSource">
             <el-option label="本地数据库" value="local" />
             <el-option label="arXiv" value="arxiv" />
             <el-option label="OpenAlex" value="openalex" />
             <el-option label="Semantic Scholar" value="semantic_scholar" />
-          </el-select>
-        </el-form-item>
-        <el-form-item label="排序">
-          <el-select v-model="searchForm.sortBy" @change="resetPage">
-            <el-option label="相关优先" value="relevance" />
-            <el-option label="最新优先" value="latest" />
-            <el-option label="引用优先" value="citations" />
           </el-select>
         </el-form-item>
         <el-form-item>
@@ -44,7 +37,15 @@
         </el-form-item>
       </el-form>
 
-      <el-form v-show="advancedVisible" :inline="true" :model="searchForm" class="advanced-form" @submit.prevent>
+      <el-form v-show="advancedVisible" :inline="true" :model="searchForm" class="advanced-form" id="paper-advanced" @submit.prevent="handleSearch">
+        <el-form-item label="排序">
+          <el-select v-model="searchForm.sortBy" @change="resetPage">
+            <el-option label="相关优先" value="relevance" />
+            <el-option label="最新优先" value="latest" />
+            <el-option label="引用优先" value="citations" />
+          </el-select>
+        </el-form-item>
+
         <el-form-item label="作者">
           <el-input v-model="searchForm.author" placeholder="作者名" @change="resetPage" />
         </el-form-item>
@@ -99,9 +100,9 @@
       <ErrorNotice v-if="searchError && !loading" class="search-error" title="论文检索失败" :message="searchError">
         <template #actions>
           <el-button type="primary" size="small" @click="handleSearch">重新搜索</el-button>
+          <el-button v-if="searchForm.source !== 'local'" size="small" @click="switchToLocal">改用本地检索</el-button>
         </template>
       </ErrorNotice>
-      <p v-if="searchError && !loading" class="search-error-hint">也可以在上方更换论文来源或关键词后搜索。</p>
       <div v-else-if="hasSearched && total === 0 && !loading" class="search-empty">
         <template v-if="searchForm.source !== 'local' && isChinese(searchForm.keyword)">
           「{{ searchForm.keyword }}」是中文关键词，{{ sourceLabel(searchForm.source) }} 为英文论文库，中文检索结果有限。
@@ -325,6 +326,15 @@ const loadRecommend = async () => {
   }
 }
 
+function changeSource() {
+  ++searchSequence
+  resetPage()
+  papers.value = []
+  total.value = 0
+  loading.value = false
+  hasSearched.value = false
+  searchError.value = ''
+}
 function resetPage() {
   searchForm.page = 1
 }
@@ -367,17 +377,20 @@ async function loadVisibleMarks() {
   }
 }
 
+let searchSequence = 0
 const handleSearch = async () => {
   if (!searchForm.keyword.trim()) {
     ElMessage.warning('请输入搜索关键词')
     return
   }
+  const sequence = ++searchSequence
   hasSearched.value = true
   showRecommendations.value = false
   searchError.value = ''
   loading.value = true
   try {
     const res = await searchPapers(buildSearchParams())
+    if (sequence !== searchSequence) return
     if (res.code === '200') {
       const data = res.data
       if (data && data.data) {
@@ -397,13 +410,14 @@ const handleSearch = async () => {
       searchError.value = res.msg || '暂时无法完成检索，请稍后重试。'
     }
   } catch (error) {
+    if (sequence !== searchSequence) return
     papers.value = []
     total.value = 0
     searchError.value = error.code === 'ECONNABORTED'
       ? '检索请求超时，请稍后重试或切换论文来源。'
       : (error.response?.data?.msg || '网络连接失败，请检查网络后重新搜索。')
   } finally {
-    loading.value = false
+    if (sequence === searchSequence) loading.value = false
   }
 }
 
@@ -443,6 +457,7 @@ function sourceLabel(src) {
 }
 
 function switchToLocal() {
+  resetPage()
   searchForm.source = 'local'
   handleSearch()
 }
@@ -618,6 +633,8 @@ async function copyCitation(row) {
 }
 
 const handleReset = () => {
+  ++searchSequence
+  loading.value = false
   searchForm.keyword = ''
   searchForm.source = DEFAULT_SEARCH_SOURCE
   searchForm.sortBy = 'relevance'

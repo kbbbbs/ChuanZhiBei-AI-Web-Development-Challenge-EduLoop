@@ -25,6 +25,10 @@ import java.util.Map;
 
 @Component
 public class ExamPaperQuestionUpdateActionExecutor implements AgentActionExecutor {
+    @org.springframework.beans.factory.annotation.Autowired
+    @org.springframework.context.annotation.Lazy
+    private com.cupk.aiacademy.service.PaperVersions versions;
+
     private static final String ACTION_CODE = "exam.paper.question.update";
 
     private final ExamPaperMapper examPaperMapper;
@@ -53,12 +57,14 @@ public class ExamPaperQuestionUpdateActionExecutor implements AgentActionExecuto
     }
 
     @Override
+    @org.springframework.transaction.annotation.Transactional
     public AgentActionExecutionResult execute(AgentActionExecutionContext context) {
         AuthUtils.LoginUser user = context.user();
         requireTeacherOrAdmin(user);
 
         Map<String, Object> parameters = context.parameters();
         Integer paperId = requiredInteger(parameters, "paperId", "paper_id");
+        versions.requireEditable(com.cupk.aiacademy.service.PaperVersions.Kind.EXAM,paperId);
         requireAtLeastOneUpdateField(parameters);
         ExamPaper paper = requireDraftPaper(paperId);
         Course course = requireCourse(paper.getCourseId());

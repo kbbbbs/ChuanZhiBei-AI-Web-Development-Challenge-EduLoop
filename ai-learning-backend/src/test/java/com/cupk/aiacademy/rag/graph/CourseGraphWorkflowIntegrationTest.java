@@ -166,6 +166,41 @@ class CourseGraphWorkflowIntegrationTest {
     }
 
     @Test
+    void chapterEvidenceEntersCourseRetrievalAndStillUsesRealStudentPermissions() throws Exception {
+        db.update(
+                "INSERT INTO t_chapter(id,course_id,title,status) VALUES(?,?,'章节图谱测试',1)",
+                course,
+                course);
+        var documents =
+                db.queryForList(
+                        "SELECT d.id FROM native_rag_document d JOIN course_knowledge_base k ON"
+                            + " k.kb_id=d.kb_id WHERE k.course_id=?",
+                        String.class,
+                        course);
+        graphs.generate(course, "chapter-evidence", course, documents);
+        long deadline = System.nanoTime() + Duration.ofSeconds(12).toNanos();
+        Map<?, ?> state;
+        do {
+            state = (Map<?, ?>) graphs.read(course, course).get("job");
+            if (state != null && !"RUNNING".equals(state.get("status"))) break;
+            Thread.sleep(30);
+        } while (System.nanoTime() < deadline);
+        assertNotNull(state);
+        assertEquals("COMPLETED", state.get("status"), state.toString());
+        login(3, "student");
+        var result = knowledge.searchForCourse(course, "梯度下降", 3, 5);
+        assertEquals("200", result.getCode(), result.getMsg());
+        assertFalse(json.valueToTree(result.getData()).path("graphPaths").isEmpty());
+        assertFalse(json.writeValueAsString(graphs.read(course, course)).contains("教师私有描述"));
+        login(2, "teacher");
+        knowledge.revokeDocumentGrant(mainDocument, course, 1);
+        login(3, "student");
+        assertFalse(json.writeValueAsString(graphs.readForRetrieval(course)).contains("梯度下降"));
+        db.update("UPDATE t_teaching_class SET course_open=FALSE WHERE id=?", classroom);
+        assertThrows(ForbiddenException.class, () -> graphs.read(course, course));
+    }
+
+    @Test
     void generatedGraphUsesRealSourcesAndStudentOnlySeesGrantedClaims() throws Exception {
         generate();
         assertTrue(json.writeValueAsString(graphs.read(course)).contains("备课策略"));

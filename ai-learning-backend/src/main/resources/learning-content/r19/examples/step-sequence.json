@@ -1,0 +1,120 @@
+{
+  "schemaVersion": 2,
+  "lessonId": "insertion-sort-steps",
+  "title": "看懂插入排序的中间状态",
+  "blocks": [
+    {
+      "type": "markdown",
+      "id": "intro",
+      "title": "问题",
+      "content": "插入排序每轮将一个元素插入已排序前缀。观察数组从 [3, 1, 2] 到升序的中间状态。",
+      "origins": [
+        {
+          "type": "teaching-example"
+        }
+      ]
+    },
+    {
+      "type": "activity",
+      "id": "insertion-snapshots",
+      "title": "逐轮查看数组",
+      "objective": "说明每轮如何扩展已排序前缀。",
+      "instructions": "先播放并尝试暂停，再用上一步和下一步比较中间状态，最后确认完成。",
+      "componentId": "step-sequence",
+      "componentVersion": 1,
+      "activityVersion": 1,
+      "config": {
+        "intervalMs": 1000,
+        "steps": [
+          {
+            "id": "initial",
+            "title": "初始状态",
+            "description": "第一个元素视为已排序前缀。",
+            "state": [
+              {
+                "label": "数组",
+                "values": [
+                  3,
+                  1,
+                  2
+                ]
+              },
+              {
+                "label": "已排序前缀",
+                "values": [
+                  3
+                ]
+              }
+            ]
+          },
+          {
+            "id": "insert-one",
+            "title": "插入 1",
+            "description": "先将 3 后移，再把 1 放入前缀开头。",
+            "state": [
+              {
+                "label": "数组",
+                "values": [
+                  1,
+                  3,
+                  2
+                ]
+              },
+              {
+                "label": "已排序前缀",
+                "values": [
+                  1,
+                  3
+                ]
+              }
+            ]
+          },
+          {
+            "id": "insert-two",
+            "title": "插入 2",
+            "description": "将 2 放入 1 和 3 之间，扩展已排序前缀。",
+            "state": [
+              {
+                "label": "数组",
+                "values": [
+                  1,
+                  2,
+                  3
+                ]
+              },
+              {
+                "label": "已排序前缀",
+                "values": [
+                  1,
+                  2,
+                  3
+                ]
+              }
+            ]
+          }
+        ]
+      },
+      "completion": {
+        "mode": "confirm"
+      },
+      "origins": [
+        {
+          "type": "teaching-example"
+        }
+      ],
+      "fallback": "数组依次为 [3, 1, 2]、[1, 3, 2]、[1, 2, 3]。每一轮扩展已排序前缀。"
+    },
+    {
+      "type": "markdown",
+      "id": "conclusion",
+      "title": "小结",
+      "content": "每轮完成时，当前前缀已排序，剩余元素将在后续轮次加入。",
+      "origins": [
+        {
+          "type": "teaching-example"
+        }
+      ]
+    }
+  ]
+}
+

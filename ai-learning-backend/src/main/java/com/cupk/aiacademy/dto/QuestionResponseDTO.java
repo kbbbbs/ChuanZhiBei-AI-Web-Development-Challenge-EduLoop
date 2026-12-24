@@ -15,6 +15,9 @@ public class QuestionResponseDTO {
     private Long id;
     private Long courseId;
     private Long teacherId;
+
+    @com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL)
+    private String teacherName;
     private String content;
     private QuestionType type;
     private Difficulty difficulty;

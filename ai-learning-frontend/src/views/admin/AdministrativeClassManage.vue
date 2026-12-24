@@ -1,6 +1,6 @@
 <template>
-  <div class="administrative-class-manage workspace-page">
-    <PageHeader eyebrow="教学运营" title="行政班管理" description="维护行政班信息和学生归属。删除行政班时，学生关系会同步删除。">
+  <div class="administrative-class-manage workspace-page operations-page">
+    <PageHeader title="行政班管理">
       <template #actions>
         <el-button type="primary" @click="handleCreate">新增行政班</el-button>
       </template>
@@ -33,24 +33,33 @@
     />
 
     <section v-else class="table-panel" aria-label="行政班列表">
-      <el-table :data="classList" stripe v-loading="loading">
+      <el-table :data="classList" v-loading="loading">
         <template #empty><AppEmpty /></template>
-        <el-table-column prop="id" label="ID" width="80" />
-        <el-table-column prop="classCode" label="班级编号" width="130" />
-        <el-table-column prop="className" label="行政班名称" min-width="160" show-overflow-tooltip />
-        <el-table-column label="关联课程" min-width="180" show-overflow-tooltip>
+        <el-table-column v-if="narrow" label="行政班">
           <template #default="{ row }">
-            {{ courseTitle(row.courseId) }}
+            <span class="row-title">{{ row.className }}</span>
+            <small class="row-hint">{{ [row.classCode, row.major, row.grade, row.status === 1 ? '正常' : '停用'].filter(Boolean).join(' · ') }}</small>
+            <small class="row-hint">{{ courseTitle(row.courseId) }}</small>
           </template>
         </el-table-column>
-        <el-table-column prop="grade" label="年级" width="110" />
-        <el-table-column prop="major" label="专业" min-width="150" show-overflow-tooltip />
-        <el-table-column label="状态" width="100">
-          <template #default="{ row }">
-            <el-tag v-if="row.status === 1" type="success">正常</el-tag>
-            <el-tag v-else type="info">停用</el-tag>
-          </template>
-        </el-table-column>
+        <template v-else>
+          <el-table-column prop="id" label="ID" width="80" />
+          <el-table-column prop="classCode" label="班级编号" width="130" />
+          <el-table-column prop="className" label="行政班名称" min-width="160" show-overflow-tooltip />
+          <el-table-column label="关联课程" min-width="180" show-overflow-tooltip>
+            <template #default="{ row }">
+              {{ courseTitle(row.courseId) }}
+            </template>
+          </el-table-column>
+          <el-table-column prop="grade" label="年级" width="110" />
+          <el-table-column prop="major" label="专业" min-width="150" show-overflow-tooltip />
+          <el-table-column label="状态" width="100">
+            <template #default="{ row }">
+              <el-tag v-if="row.status === 1" type="success">正常</el-tag>
+              <el-tag v-else type="info">停用</el-tag>
+            </template>
+          </el-table-column>
+        </template>
         <el-table-column label="操作" :width="narrow ? ROW_SHEET_COLUMN_WIDTH : 260" fixed="right">
           <template #default="{ row }">
             <RowActions :label="row.className || row.classCode || `行政班 ${row.id}`">
@@ -63,11 +72,12 @@
       </el-table>
 
       <el-pagination
+        v-if="pagination.pageNum > 1 || pagination.total > pagination.pageSize"
         v-model:current-page="pagination.pageNum"
         v-model:page-size="pagination.pageSize"
         :total="pagination.total"
         :page-sizes="[5, 10, 20, 50]"
-        layout="total, sizes, prev, pager, next, jumper"
+        :layout="narrow ? 'total, prev, pager, next' : 'total, sizes, prev, pager, next, jumper'"
         @current-change="loadClasses"
         @size-change="handleSizeChange"
       />
@@ -97,8 +107,8 @@
         </el-form-item>
         <el-form-item label="状态">
           <el-radio-group v-model="form.status">
-            <el-radio :label="1">正常</el-radio>
-            <el-radio :label="0">停用</el-radio>
+            <el-radio :value="1">正常</el-radio>
+            <el-radio :value="0">停用</el-radio>
           </el-radio-group>
         </el-form-item>
       </el-form>
@@ -121,7 +131,7 @@
         :busy="studentLoading"
         @retry="loadStudents"
       />
-      <el-table v-else :data="classStudents" stripe v-loading="studentLoading">
+      <el-table v-else :data="classStudents" v-loading="studentLoading">
         <template #empty><AppEmpty /></template>
         <el-table-column prop="studentId" label="学生ID" width="100" />
         <el-table-column label="学生姓名" min-width="160">
@@ -331,7 +341,7 @@ const handleSubmit = async () => {
 }
 
 const handleDelete = async (row) => {
-  const confirmed = await confirmDelete('确认删除此行政班？学生关系也会同步删除')
+  const confirmed = await confirmDelete(`删除行政班「${row.className}」？学生与该班的关联会同时解除，学生账号保留。`, {confirmButtonText:'删除行政班'})
   if (!confirmed) return
   deleteLoading.value = true
   try {
@@ -420,7 +430,7 @@ const handleAddStudent = async () => {
 }
 
 const handleRemoveStudent = async (row) => {
-  const confirmed = await confirmDelete('确认移除此学生？')
+  const confirmed = await confirmDelete(`将「${row.studentName}」移出「${currentClass.value.className}」？学生账号保留。`, {confirmButtonText:'移出班级'})
   if (!confirmed) return
   studentLoading.value = true
   try {

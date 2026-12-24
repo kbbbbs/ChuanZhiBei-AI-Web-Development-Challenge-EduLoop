@@ -1,0 +1,86 @@
+{
+  "schemaVersion": 2,
+  "lessonId": "example-spatial-interaction",
+  "title": "二维空间里的分类边界",
+  "blocks": [
+    {
+      "type": "markdown",
+      "id": "explanation",
+      "title": "读前提示",
+      "content": "用竖直直线 x=2 把平面分为左右两侧，线上标记为边界。先说出横坐标小于 2 的点应分在哪一类。",
+      "origins": [
+        {
+          "type": "teaching-example"
+        }
+      ]
+    },
+    {
+      "type": "activity",
+      "id": "activity",
+      "title": "移动点 P 观察类别",
+      "objective": "区别直线两侧与落在边界上的情况。",
+      "instructions": "将 P 从 (1,1) 依次移动到 (2,1) 和 (3,1)，比较位置与文字标签；观察后确认。",
+      "componentId": "spatial-interaction",
+      "componentVersion": 1,
+      "activityVersion": 1,
+      "config": {
+        "viewport": {
+          "xMin": -1,
+          "xMax": 5,
+          "yMin": -2,
+          "yMax": 3,
+          "step": 1
+        },
+        "points": [
+          {
+            "id": "p",
+            "label": "点 P",
+            "x": 1,
+            "y": 1,
+            "movable": true
+          }
+        ],
+        "lines": [
+          {
+            "id": "border",
+            "label": "分类边界 x=2",
+            "a": 1,
+            "b": 0,
+            "c": -2,
+            "movable": false
+          }
+        ],
+        "observations": [
+          {
+            "type": "side",
+            "pointId": "p",
+            "lineId": "border",
+            "negativeLabel": "A 类",
+            "onLabel": "边界",
+            "positiveLabel": "B 类"
+          }
+        ]
+      },
+      "completion": {
+        "mode": "confirm"
+      },
+      "origins": [
+        {
+          "type": "teaching-example"
+        }
+      ],
+      "fallback": "在 x=2 的左侧显示 A 类，直线上显示边界，在右侧显示 B 类。"
+    },
+    {
+      "type": "markdown",
+      "id": "summary",
+      "title": "学习小结",
+      "content": "此例的类别由横坐标与 2 的比较结果决定，改变纵坐标不会改变类别。",
+      "origins": [
+        {
+          "type": "teaching-example"
+        }
+      ]
+    }
+  ]
+}

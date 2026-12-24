@@ -1,0 +1,118 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://schemas.eduloop.invalid/interactive/v2/components/relationship-structure.schema.json",
+  "title": "关系结构组件配置",
+  "description": "展示和选择节点与连接。树可以按层展开，图可查看节点和连接说明。",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "layout": {
+      "enum": [
+        "tree",
+        "graph"
+      ]
+    },
+    "nodes": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/node"
+      },
+      "minItems": 1,
+      "maxItems": 30
+    },
+    "edges": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/edge"
+      },
+      "minItems": 0,
+      "maxItems": 60
+    },
+    "initialExpanded": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/identifier"
+      },
+      "minItems": 0,
+      "maxItems": 30,
+      "uniqueItems": true
+    }
+  },
+  "required": [
+    "layout",
+    "nodes",
+    "edges"
+  ],
+  "if": {
+    "properties": {
+      "layout": {
+        "const": "graph"
+      }
+    },
+    "required": [
+      "layout"
+    ]
+  },
+  "then": {
+    "not": {
+      "required": [
+        "initialExpanded"
+      ]
+    }
+  },
+  "$defs": {
+    "identifier": {
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9_-]{0,63}$"
+    },
+    "node": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/identifier"
+        },
+        "label": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "description": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 500
+        }
+      },
+      "required": [
+        "id",
+        "label"
+      ]
+    },
+    "edge": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/identifier"
+        },
+        "source": {
+          "$ref": "#/$defs/identifier"
+        },
+        "target": {
+          "$ref": "#/$defs/identifier"
+        },
+        "label": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        }
+      },
+      "required": [
+        "id",
+        "source",
+        "target",
+        "label"
+      ]
+    }
+  }
+}

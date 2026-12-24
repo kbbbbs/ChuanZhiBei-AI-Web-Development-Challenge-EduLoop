@@ -165,10 +165,9 @@
     <ErrorNotice
       v-if="probeError"
       title="探测未完成"
-      :message="probeError.message"
-      :code="probeError.errorCode"
+      :message="probeErrorMessage"
       :retry-label="probeError.retryable ? '重新探测' : ''"
-      @retry="$emit('probe', role)"
+      @retry="$emit('probe', role, probeScope)"
     />
 
     <div v-if="probeReport" class="probe-report">
@@ -261,7 +260,18 @@ const configuredState = computed(() => {
   if (props.dirty || !props.view) return draftConfigurationState(props.draft)
   return configurationState(props.view)
 })
-const probedState = computed(() => probeState(props.probeReport))
+const probedState = computed(() => {
+  if (props.probing) return { label: '探测中', tone: 'accent' }
+  if (props.probeError) return { label: '未完成', tone: 'caution' }
+  return probeState(props.probeReport)
+})
+const probeErrorMessage = computed(() => {
+  const problem = props.probeError
+  if (problem?.errorCode === 'INVALID_PROBE') return `${props.probeScope} · 无法核对探测结果，请重试。`
+  const timeout = [408, 504].includes(problem?.status) || problem?.errorCode === 'REQUEST_TIMEOUT'
+  const reason = timeout ? '请求超时，尚未确认是否可用。' : '未能确认服务状态，请检查配置或稍后再试。'
+  return `${props.probeScope} · ${reason}`
+})
 
 const plainHttpRemote = computed(() => {
   try {

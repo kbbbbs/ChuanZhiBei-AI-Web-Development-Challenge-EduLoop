@@ -2,7 +2,7 @@
   <el-card class="note-card" v-loading="loading">
     <template #header>
       <div class="note-header">
-        <span>学习笔记</span>
+        <strong>学习笔记</strong>
         <span class="autosave-status" :class="`is-${autosave.state.value}`" data-testid="note-save-status" aria-live="polite">{{ autosave.label.value }}</span>
         <div class="note-actions">
           <el-button v-if="hasVideo" size="small" :icon="Timer" title="插入时间点" @click="insertTimePoint" />
@@ -12,7 +12,7 @@
       </div>
     </template>
 
-    <el-input v-model="title" class="note-title" />
+    <el-input v-model="title" aria-label="笔记标题" class="note-title" />
     <AiNoteAssistant
       :course-id="courseId"
       :lesson-id="lessonId"
@@ -27,6 +27,7 @@
       v-model="content"
       language="zh-CN"
       class="note-editor"
+      placeholder="记下你的观察和疑问…"
       :theme="resolvedTheme"
       :preview="false"
       :html-preview="false"
@@ -36,7 +37,7 @@
 </template>
 
 <script setup>
-import { nextTick, ref, watch } from 'vue'
+import { nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { Download, Timer } from '@element-plus/icons-vue'
 import { ElMessage } from 'element-plus'
 import { MdEditor } from 'md-editor-v3'
@@ -45,6 +46,7 @@ import AiNoteAssistant from '@/components/ai/AiNoteAssistant.vue'
 import { getLessonNote, saveLessonNote } from '@/api/note'
 import { useTheme } from '@/composables/useTheme'
 import { useAutosave } from '@/composables/useAutosave'
+import { useUserStore } from '@/store/user'
 
 const props = defineProps({
   courseId: Number,
@@ -80,12 +82,24 @@ const content = ref('')
 const noteEditorToolbarsExclude = ['previewOnly', 'htmlPreview', 'catalog', 'github']
 let loadSeq = 0
 let ready = false
+// Each editor is mounted for one user and lesson. Never migrate the former
+// lesson-only draft automatically: it does not identify its author.
+const user = useUserStore()
+const ownerId = user.userId
+const lessonId = props.lessonId
+const ownsNote = () => ownerId && user.isStudent && user.isLoggedIn && user.userId === ownerId && lessonId === props.lessonId
+onBeforeUnmount(() => {
+  loadSeq++
+  ready = false
+  if (!ownsNote()) autosave.reset()
+})
 
 const autosave = useAutosave({
-  key: () => `eduloop:note:${props.lessonId}`,
+  key: () => ownsNote() ? `eduloop:note:${ownerId}:${lessonId}` : null,
   snapshot: () => ({ title: title.value, contentMd: content.value }),
   save: async () => {
-    const res = await saveLessonNote(props.lessonId, {
+    if (!ownsNote()) return false
+    const res = await saveLessonNote(lessonId, {
       title: title.value,
       contentMd: content.value,
       lastVideoTime: Math.floor(props.currentVideoTime || 0)
@@ -100,7 +114,7 @@ const loadNote = async () => {
   loading.value = true
   try {
     const res = await getLessonNote(props.lessonId)
-    if (requestId !== loadSeq) return
+    if (requestId !== loadSeq || !ownsNote()) return
     if (res.code === '200') {
       title.value = res.data?.title || props.lessonTitle || '学习笔记'
       content.value = res.data?.contentMd || ''
@@ -108,7 +122,7 @@ const loadNote = async () => {
   } catch (e) {
     // 全局已提示；本机暂存的内容仍会恢复
   } finally {
-    if (requestId === loadSeq) {
+    if (requestId === loadSeq && ownsNote()) {
       // An unsent local copy is newer than the server note: restore it and send it.
       const local = autosave.readLocal()
       const restored = local && (local.contentMd !== content.value || local.title !== title.value)
@@ -117,6 +131,7 @@ const loadNote = async () => {
         content.value = local.contentMd ?? content.value
       }
       await nextTick()
+      if (requestId !== loadSeq || !ownsNote()) return
       ready = true
       if (restored) autosave.touch()
       loading.value = false
@@ -125,6 +140,7 @@ const loadNote = async () => {
 }
 
 const handleSave = async () => {
+  if (!ready || !ownsNote()) return
   autosave.touch()
   if (await autosave.flush()) ElMessage.success('笔记已保存')
 }
@@ -168,11 +184,7 @@ const sanitizeFileName = (value) => {
   return value.replace(/[\\/:*?"<>|\r\n]+/g, '_')
 }
 
-watch(
-  () => props.lessonId,
-  loadNote,
-  { immediate: true }
-)
+onMounted(loadNote)
 
 watch(content, (value) => {
   emit('update:content', value)
@@ -235,6 +247,11 @@ watch([title, content], () => {
 }
 
 .note-editor {
-  height: clamp(420px, 58vh, 540px);
+  height: clamp(270px, calc(100dvh - 486px), 546px);
+  border-radius: var(--radius-md);
+  overflow: hidden;
+  --md-border-color: var(--line-subtle);
 }
+.note-editor :deep(.md-editor-toolbar-wrapper) { background: var(--surface-canvas); }
+.note-header strong { color: var(--text-strong); }
 </style>

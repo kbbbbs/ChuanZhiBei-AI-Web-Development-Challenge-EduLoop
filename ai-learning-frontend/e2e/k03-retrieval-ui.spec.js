@@ -18,7 +18,7 @@ async function fixture(page, { response = {}, chunkResponse = hit, secondFailure
     const request = route.request(), path = new URL(request.url()).pathname.replace(/^\/backend/, '')
     const ok = data => route.fulfill({ json: { code: '200', data } })
     if (path === '/courses/41') return ok({ id: 41, title: '课程检索测试', teacherId: 7, status: 2 })
-    if (path === '/api/rag/courses/41/knowledge-base') return ok({ id: kb, name: 'K03算法讲义', owner_id: 7, course_id: 41, knowledge_count: 1 })
+    if (path === '/api/rag/courses/41/knowledge-base/current') return ok({ id: kb, name: 'K03算法讲义', owner_id: 7, course_id: 41, knowledge_count: 1 })
 
     if (path === '/api/rag/knowledge-bases') return ok([{ id: kb, name: 'K03算法讲义', description: '检索核验', owner_id: 7, knowledge_count: 1 }])
     if (path.endsWith('/documents')) return ok([{ id: doc, title: hit.title, file_name: '讲义.pdf', parse_status: 'success', page_count: 4, chunk_count: 1 }])

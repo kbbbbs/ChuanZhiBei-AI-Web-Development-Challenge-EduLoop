@@ -1,13 +1,9 @@
 <template>
   <div class="exam-results workspace-page" v-loading="loading">
-    <PageHeader
-      eyebrow="作业与考试"
-      :title="`考试详情：${results.examName || '-'}`"
-      description="成绩已提交后的结果汇总，可查看每位学生的答卷。"
-    >
+    <PageHeader :title="results.examName ? '考试详情 · ' + results.examName : '考试详情'">
       <template #actions>
-        <el-button :loading="exporting" @click="handleExport">导出成绩表</el-button>
-        <el-button @click="$router.back()">返回</el-button>
+        <el-button :loading="exporting" :disabled="loading||loadFailed" @click="handleExport">导出成绩表</el-button>
+        <el-button @click="origin ? $router.push(classLink('EXAM',origin,examId)) : $router.back()">返回</el-button>
       </template>
     </PageHeader>
 
@@ -21,14 +17,15 @@
     />
 
     <template v-else>
-    <!-- 统计卡片 -->
-    <section class="metric-grid" aria-label="考试统计">
-      <div class="metric-tile"><span>平均分</span><strong>{{ results.averageScore ?? 0 }}</strong></div>
-      <div class="metric-tile"><span>合格率</span><strong>{{ results.passRate ?? 0 }}%</strong></div>
-      <div class="metric-tile"><span>最高分</span><strong>{{ results.highestScore ?? 0 }}</strong></div>
-      <div class="metric-tile"><span>最低分</span><strong>{{ results.lowestScore ?? 0 }}</strong></div>
+    <section class="result-summary" aria-label="考试统计">
+      <div><span>班级人数</span><strong>{{ studentScores.length }} 人</strong></div>
+      <div><span>成绩范围</span><strong>{{ results.lowestScore ?? '—' }} 至 {{ results.highestScore ?? '—' }}</strong></div>
+      <div><span>平均分</span><strong>{{ results.averageScore ?? '—' }}</strong></div>
+      <div><span>合格率</span><strong>{{ results.passRate == null ? '—' : results.passRate+'%' }}</strong></div>
     </section>
-
+    <p v-if="studentScores.some(s => s.cheated || s.absent)" class="score-note">
+      缺席 {{ studentScores.filter(s=>s.absent).length }} 人，按零分统计。作弊 {{ studentScores.filter(s=>s.cheated).length }} 人，不计入统计。
+    </p>
     <!-- 成绩分布图表 -->
     <div v-if="studentScores.length" class="charts-row">
       <section class="content-panel" aria-labelledby="distribution-heading">
@@ -41,11 +38,11 @@
       </section>
     </div>
 
-    <!-- 学生列表 - 带颜色标记 -->
-    <section class="table-panel" aria-label="学生成绩">
-      <el-table :data="results.studentScores || []" stripe>
+    <details v-if="studentScores.length" :key="examId" class="table-panel">
+      <summary>学生成绩明细（{{ studentScores.length }} 人）</summary>
+      <el-table :data="studentScores" aria-label="学生成绩">
         <template #empty><AppEmpty /></template>
-        <el-table-column label="排名" width="70">
+        <el-table-column label="序号" width="70">
           <template #default="{ $index }">{{ $index + 1 }}</template>
         </el-table-column>
         <el-table-column prop="studentName" label="学生" min-width="120" />
@@ -73,12 +70,13 @@
           </template>
         </el-table-column>
       </el-table>
-    </section>
+    </details>
+    <AppEmpty v-else-if="!loading" description="暂无学生成绩" />
     </template>
 
-    <el-dialog v-model="paperVisible" :title="`${currentStudent.studentName || ''}的试卷`" width="900px" top="5vh">
+    <el-dialog v-model="paperVisible" :title="`${currentStudent.studentName || ''}的试卷`" width="min(900px,94vw)" top="5vh">
       <div v-if="paper.answers?.length">
-        <el-descriptions :column="3" border class="paper-summary">
+        <el-descriptions :column="narrow?1:3" border class="paper-summary">
           <el-descriptions-item label="总分">{{ paper.totalScore ?? 0 }}</el-descriptions-item>
           <el-descriptions-item label="客观题得分">{{ paper.objectiveScore ?? 0 }}</el-descriptions-item>
           <el-descriptions-item label="主观题得分">{{ paper.subjectiveScore ?? 0 }}</el-descriptions-item>
@@ -99,7 +97,10 @@
 
 <script setup>
 import { computed, ref, watch } from 'vue'
+import { useNarrowScreen } from '@/composables/useNarrowScreen'
 import { useRoute } from 'vue-router'
+import { classLink, classOrigin } from '@/components/assessment/wizard'
+import { useUserStore } from '@/store/user'
 import { ElMessage } from 'element-plus'
 import AppEmpty from '@/components/AppEmpty.vue'
 import GradeDistributionChart from '@/components/charts/GradeDistributionChart.vue'
@@ -114,7 +115,11 @@ import { declaredFullScore, isPassing, percentDistribution, scorePercent } from 
 import request from '@/utils/request'
 
 const route = useRoute()
-const examId = Number(route.params.id)
+const narrow = useNarrowScreen()
+let inspection = 0
+const user = useUserStore()
+const origin = computed(() => user.isTeacher ? classOrigin(route.query) : null)
+const examId = computed(() => Number(route.params.id))
 const { loading, loadFailed, guarded } = useGuardedLoad(() => {
   results.value = {}
 })
@@ -174,15 +179,31 @@ const downloadBlob = (blob, fileName) => {
 }
 
 const loadResults = () => guarded(async (isCurrent) => {
-  const res = requireSuccess(await getExamResults(examId))
-  if (isCurrent()) results.value = res.data || {}
+  const id = examId.value
+  results.value = {}
+  inspection++
+  paper.value = {}
+  currentStudent.value = {}
+  paperVisible.value = false
+  if(origin.value) {
+    const {data} = requireSuccess(await request.get('/api/exams/'+id))
+    if (!isCurrent()) return
+    if (Number(data?.id)!==id || Number(data.classId)!==origin.value.classId) throw new Error('班级与场次不匹配')
+  }
+  const res = requireSuccess(await getExamResults(id))
+  if (!isCurrent()) return
+  if (!Array.isArray(res.data?.studentScores) || (res.data.examId != null && Number(res.data.examId) !== id)) {
+    throw Error('成绩与考试不匹配')
+  }
+  results.value = res.data
 })
 
 const handleExport = async () => {
   exporting.value = true
   try {
-    const blob = await exportExamResults(examId)
-    downloadBlob(blob, `考试成绩_${examId}.xlsx`)
+    const id = examId.value
+    const blob = await exportExamResults(id)
+    downloadBlob(blob, `考试成绩_${id}.xlsx`)
     ElMessage.success('导出成功')
   } catch (e) {
     // 全局已提示
@@ -193,8 +214,17 @@ const handleExport = async () => {
 
 const handleViewPaper = async (student) => {
   if (!student.submissionId) return
+  const run = ++inspection
   try {
     const res = await request.get(`/api/submissions/${student.submissionId}/grading`)
+    if (run !== inspection) return
+    const result = requireSuccess(res).data
+    if (!result || (result.examId != null && Number(result.examId) !== examId.value) ||
+        (result.studentId != null && Number(result.studentId) !== Number(student.studentId)) ||
+        (result.id != null && Number(result.id) !== Number(student.submissionId))) {
+      ElMessage.error('答卷与考试或学生不匹配，请重新选择。')
+      return
+    }
     if (res.code === '200') {
       currentStudent.value = student
       paper.value = res.data || {}
@@ -205,10 +235,23 @@ const handleViewPaper = async (student) => {
   }
 }
 
-watch(() => route.params.id, loadResults, { immediate: true })
+watch(() => route.fullPath, () => {
+  if(route.name==='ExamResults') loadResults()
+}, { immediate: true })
 </script>
 
 <style scoped>
+.exam-results { gap:14px; }
+.result-summary { display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); gap:16px; padding:18px; background:var(--surface-base); border-block:1px solid var(--line-subtle); }
+.result-summary span,.score-note { color:var(--text-subtle); font-size:13px; margin:0; }
+.result-summary strong { display:block; margin-top:5px; color:var(--text-strong); font-size:20px; font-variant-numeric:tabular-nums; overflow-wrap:anywhere; }
+.content-panel,.table-panel { border-radius:8px; box-shadow:none; }
+summary { cursor:pointer; color:var(--text-strong); font-size:16px; font-weight:600; padding:15px; }
+.answer-item { white-space:pre-wrap; line-height:1.75; font-size:16px; }
+@media(max-width:640px) {
+  .result-summary { grid-template-columns:repeat(2,minmax(0,1fr)); }
+  .el-button { min-height:44px; }
+}
 .charts-row { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--space-5); }
 .pass-donut { width: 100%; height: 260px; }
 

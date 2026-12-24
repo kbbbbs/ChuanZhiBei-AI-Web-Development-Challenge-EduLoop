@@ -29,64 +29,82 @@
         </select></label
       >
     </header>
-    <div
-      ref="container"
-      class="knowledge-network"
-      data-testid="knowledge-network"
-      role="img"
-      aria-label="可拖动、缩放的知识关系网络，知识点和关系也可在右侧列表中选择"
-    ></div>
-    <canvas
-      ref="effects"
-      class="motion-layer"
-      data-testid="graph-motion-layer"
-      aria-hidden="true"
-    ></canvas>
-    <div
-      v-if="hoverInfo"
-      class="hover-card"
-      :style="hoverCardStyle"
-      aria-hidden="true"
-    >
-      <i :style="{ background: hoverInfo.colour }"></i
-      ><span
-        >{{ hoverInfo.name }}<small>{{ hoverInfo.type }}</small></span
-      >
+    <div class="canvas-instruction">
+      <span>{{ panMode ? '拖动任意位置平移 · 点击选择知识点' : '拖动空白处平移 · 拖动节点调整位置' }}</span>
+      <span v-if="motionState === 'reduced'">已按系统偏好减少动态</span>
+      <span v-else class="zoom-tip">滚轮缩放 · 方向键平移 · 0 复位</span>
     </div>
-    <div class="view-controls" aria-label="图谱视图控制">
-      <button aria-label="放大图谱" @click="zoomBy(1.25)">＋</button>
-      <button aria-label="缩小图谱" @click="zoomBy(0.8)">−</button>
-      <span class="control-divider"></span>
-      <button @click="fit">适应视图</button>
-      <button :disabled="layoutState === 'settling'" @click="layout()">
-        重新布局
+    <div class="graph-surface" @wheel.capture.stop="onWheel">
+      <div
+        ref="container"
+        class="knowledge-network"
+        data-testid="knowledge-network"
+        role="group"
+        tabindex="0"
+        aria-label="知识关系画布，方向键平移，加减键缩放，数字 0 复位。知识点和关系也可在列表中选择"
+        @keydown="onCanvasKey"
+      ></div>
+      <canvas
+        ref="effects"
+        class="motion-layer"
+        data-testid="graph-motion-layer"
+        aria-hidden="true"
+      ></canvas>
+      <div
+        v-if="hoverInfo"
+        class="hover-card"
+        :style="hoverCardStyle"
+        aria-hidden="true"
+      >
+        <i :style="{ background: hoverInfo.colour }"></i>
+        <span>{{ hoverInfo.name }}<small>{{ hoverInfo.type }}</small></span>
+      </div>
+    </div>
+    <div class="view-controls" role="group" aria-label="图谱视图控制">
+      <div class="zoom-controls">
+        <button type="button" aria-label="缩小图谱" title="缩小图谱（−）" @click="zoomBy(0.8)">
+          <Minus aria-hidden="true" />
+        </button>
+        <span class="zoom-level" aria-label="当前缩放比例">{{ zoomPercent }}%</span>
+        <button type="button" aria-label="放大图谱" title="放大图谱（+）" @click="zoomBy(1.25)">
+          <Plus aria-hidden="true" />
+        </button>
+      </div>
+      <button type="button" class="pan-control" :aria-pressed="panMode" title="开启后可从节点位置拖动画布" @click="togglePan">
+        <Rank aria-hidden="true" />平移画布
       </button>
-      <button v-if="selectedId || pathIds.length" @click="clearFocus">
-        查看全部关联
+      <button type="button" title="复位至完整图谱（0）" @click="fit">
+        <Aim aria-hidden="true" />适应视图
       </button>
-      <button :aria-pressed="animationWanted" @click="toggleMotion">
-        <span class="motion-icon" aria-hidden="true">{{
-          animationWanted ? 'Ⅱ' : '▷'
-        }}</span>{{ animationWanted ? '暂停动态' : '播放动态' }}
+      <button type="button" :disabled="layoutState === 'settling'" @click="layout()">
+        <Refresh aria-hidden="true" />重新布局
+      </button>
+      <button type="button" :disabled="!selectedId && !pathIds.length" @click="clearFocus">
+        <Connection aria-hidden="true" />查看全部关联
+      </button>
+      <button type="button" :aria-pressed="animationWanted" @click="toggleMotion">
+        <VideoPause v-if="animationWanted" aria-hidden="true" />
+        <VideoPlay v-else aria-hidden="true" />
+        {{ animationWanted ? '暂停动态' : '播放动态' }}
       </button>
       <button
+        type="button"
         ref="presentationButton"
         class="presentation-control"
         @click="togglePresentation"
       >
+        <Close v-if="presenting" aria-hidden="true" />
+        <FullScreen v-else aria-hidden="true" />
         {{ presenting ? '退出展示' : '全屏展示' }}
       </button>
     </div>
-    <span class="canvas-instruction">拖动节点 · 滚轮缩放 · 拖动画布平移</span>
-    <span v-if="motionState === 'reduced'" class="motion-preference"
-      >已按系统偏好减少动态</span
-    >
   </div>
 </template>
 
 <script setup>
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import cytoscape from 'cytoscape'
+import { Aim, Close, Connection, FullScreen, Minus, Plus, Rank, Refresh, VideoPause, VideoPlay } from '@element-plus/icons-vue'
 
 const props = defineProps({
   title: { type: String, default: '知识图谱' },
@@ -104,6 +122,8 @@ const container = ref(null),
 const presenting = ref(false),
   entering = ref(false),
   layoutState = ref('ready')
+const panMode = ref(false)
+const zoomPercent = ref(100)
 const motionRequested = ref(true),
   reducedMotion = ref(false),
   explicitPlay = ref(false)
@@ -131,6 +151,14 @@ const typeNames = {
   MODEL: '模型',
   METRIC: '评价指标',
 }
+// Keep category marks legible without depending on colour or an external font.
+const nodeMarks = {
+  CONCEPT: new Path2D('M-10 -7Q-5 -9 0 -6Q5 -9 10 -7V8Q5 6 0 9Q-5 6 -10 8ZM0 -6V9'),
+  TASK: new Path2D('M-4 -8H-9V10H9V-8H4M-4 -10H4V-6H-4ZM-5 1L-1 5L5 -1'),
+  ALGORITHM: new Path2D('M-6 -6L-11 0L-6 6M6 -6L11 0L6 6M3 -10L-3 10'),
+  MODEL: new Path2D('M0 -11L10 -5V5L0 11L-10 5V-5ZM-10 -5L0 1L10 -5M0 1V11'),
+  METRIC: new Path2D('M-8 6V1M0 6V-9M8 6V-4M-11 10H11'),
+}
 const nodeId = (id) => `node:${id}`
 const edgeId = (id) => `edge:${id}`
 const colour = (type) =>
@@ -142,12 +170,14 @@ const colour = (type) =>
     METRIC: '#ff8fb5',
   })[type] || '#99b7d7'
 let cy,
+  labelFont,
   resizeObserver,
   intersectionObserver,
   motionQuery,
   currentLayout,
   layoutDestinations
-let frameId = 0,
+let syncId = 0,
+  frameId = 0,
   redrawId = 0,
   lastFrame = 0,
   elapsed = 0,
@@ -157,19 +187,35 @@ let hoveredId = '',
   previousOverflow = '',
   unmounted = false
 
-function syncElements() {
+async function syncElements() {
   if (!cy) return
+  const id = ++syncId
   const firstLoad = cy.nodes().empty()
+  // Cytoscape measures labels once and caches their textures offscreen.
+  if (props.nodes.length) {
+    if (firstLoad) layoutState.value = 'loading'
+    const names = props.nodes.map(node => node.name).join('')
+    const relations = props.edges.map(edge => edge.label).join('')
+    try {
+      await document.fonts.load(`500 18px ${labelFont}`, names + relations)
+    } catch {
+      // A missing font subset must not prevent interaction with the graph.
+    }
+    if (unmounted || id !== syncId) return
+  } else if (firstLoad) {
+    layoutState.value = 'ready'
+  }
   const existingIds = new Set(cy.nodes().map((node) => node.id()))
   const added = []
+  let removed = 0
   const wanted = new Set([
     ...props.nodes.map((node) => nodeId(node.id)),
     ...props.edges.map((edge) => edgeId(edge.id)),
   ])
   cy.batch(() => {
-    cy.elements()
-      .filter((element) => !wanted.has(element.id()))
-      .remove()
+    const obsolete = cy.elements().filter((element) => !wanted.has(element.id()))
+    removed = obsolete.length
+    obsolete.remove()
     props.nodes.forEach((node, index) => {
       const id = nodeId(node.id),
         current = cy.getElementById(id)
@@ -181,7 +227,7 @@ function syncElements() {
       }
       if (current.length) current.data(data)
       else {
-        const angle = (index / Math.max(props.nodes.length, 1)) * Math.PI * 2
+        const angle = index * Math.PI * (3 - Math.sqrt(5))
         const link = props.edges.find(
           (edge) =>
             (edge.source === node.id && existingIds.has(nodeId(edge.target))) ||
@@ -227,19 +273,10 @@ function syncElements() {
       else added.push(cy.add({ group: 'edges', data }))
     }
   })
+  if (panMode.value) cy.nodes().ungrabify().panify()
   syncStyles()
-  if (firstLoad && props.nodes.length) layout(true)
-  else if (motionState.value === 'running') {
-    for (const item of added)
-      item.style('opacity', 0).animate(
-        { style: { opacity: 1 } },
-        {
-          duration: 360,
-          queue: false,
-          complete: () => item.removeStyle('opacity'),
-        },
-      )
-  }
+  if (props.nodes.length && (firstLoad || added.length || removed))
+    layout(firstLoad)
   requestRedraw()
 }
 
@@ -290,20 +327,24 @@ function layout(entrance = false) {
   // Calculate targets in one batch, then transition from the current view.
   cy.batch(() => {
     cy.nodes().forEach((node, index) => {
-      const angle = (index / cy.nodes().length) * Math.PI * 2
+      const angle = index * Math.PI * (3 - Math.sqrt(5))
+      const radius = 100 * Math.sqrt(index + 1)
       node.position({
-        x: 300 + 240 * Math.cos(angle),
-        y: 300 + 240 * Math.sin(angle),
+        x: 300 + radius * Math.cos(angle),
+        y: 300 + radius * Math.sin(angle),
       })
     })
     cy.layout({
       name: 'cose',
       animate: false,
       fit: false,
-      nodeRepulsion: () => 12000,
-      idealEdgeLength: () => 55,
-      gravity: 1,
-      componentSpacing: 60,
+      nodeDimensionsIncludeLabels: true,
+      nodeRepulsion: () => 45000,
+      nodeOverlap: 30,
+      idealEdgeLength: () => 120,
+      edgeElasticity: () => 100,
+      gravity: 0.3,
+      componentSpacing: 160,
       randomize: false,
     }).run()
     orientToViewport()
@@ -390,16 +431,62 @@ function fit() {
     )
   else cy.fit(cy.elements(':visible'), 40)
 }
-function zoomBy(factor) {
-  if (cy)
-    cy.zoom({
-      level: Math.max(0.15, Math.min(3, cy.zoom() * factor)),
-      renderedPosition: { x: cy.width() / 2, y: cy.height() / 2 },
-    })
+function togglePan() {
+  panMode.value = !panMode.value
+  if (panMode.value) cy.nodes().ungrabify().panify()
+  else cy.nodes().unpanify().grabify()
+  clearHover()
+}
+function stopViewportAnimation() {
+  // A user's gesture takes precedence over a pending auto-fit or focus.
+  if (currentLayout || cy?.animated()) interruptLayout()
+}
+function zoomBy(factor, renderedPosition) {
+  if (!cy) return
+  stopViewportAnimation()
+  cy.zoom({
+    level: Math.max(cy.minZoom(), Math.min(cy.maxZoom(), cy.zoom() * factor)),
+    renderedPosition: renderedPosition || { x: cy.width() / 2, y: cy.height() / 2 },
+  })
+}
+function onWheel(event) {
+  if (!cy || !event.deltaY) return
+  event.preventDefault()
+  // A mouse notch and small, continuous trackpad deltas share one scale.
+  const unit = event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? cy.height() : 1
+  const delta = Math.max(-160, Math.min(160, event.deltaY * unit))
+  const rect = container.value.getBoundingClientRect()
+  zoomBy(Math.exp(-delta / 550), {
+    x: event.clientX - rect.left,
+    y: event.clientY - rect.top,
+  })
+}
+function onCanvasKey(event) {
+  if (!cy || event.ctrlKey || event.metaKey || event.altKey) return
+  const direction = {
+    ArrowLeft: { x: -44, y: 0 },
+    ArrowRight: { x: 44, y: 0 },
+    ArrowUp: { x: 0, y: -44 },
+    ArrowDown: { x: 0, y: 44 },
+  }[event.key]
+  if (direction) {
+    stopViewportAnimation()
+    cy.panBy(direction)
+  } else if (event.key === '+' || event.key === '=') zoomBy(1.25)
+  else if (event.key === '-') zoomBy(0.8)
+  else if (event.key === '0') fit()
+  else return
+  event.preventDefault()
 }
 function focusElements(elements) {
   if (!cy || !elements?.length) return
   interruptLayout()
+  // Preserve nearby context when a short relationship list already fits.
+  const box = elements.renderedBoundingBox()
+  if (
+    cy.zoom() >= 0.45 && box.x1 >= 12 && box.y1 >= 12 &&
+    box.x2 <= cy.width() - 12 && box.y2 <= cy.height() - 12
+  ) return
   const zoom = Math.max(cy.zoom(), 0.9)
   if (motionState.value === 'running')
     cy.animate(
@@ -453,7 +540,7 @@ function onStageKey(event) {
   }
   if (event.key !== 'Tab') return
   const controls = [
-    ...stage.value.querySelectorAll('button:not(:disabled),select'),
+    ...stage.value.querySelectorAll('button:not(:disabled),select,[tabindex="0"]'),
   ].filter((control) => control.offsetParent !== null)
   const first = controls[0],
     last = controls[controls.length - 1]
@@ -483,7 +570,7 @@ function updateHoverCard() {
     type: typeNames[item.data('type')] || item.data('type'),
     colour: item.data('colour'),
     x: Math.max(12, Math.min(cy.width() - 190, position.x + 25)),
-    y: Math.max(54, position.y - 32),
+    y: Math.max(8, Math.min(cy.height() - 70, position.y - 32)),
   }
 }
 function clearHover() {
@@ -636,6 +723,18 @@ function drawEffects() {
         node.hasClass('chosen') ||
         node.hasClass('hovered') ||
         node.hasClass('path')
+      if (radius >= 9) {
+        context.save()
+        context.translate(position.x, position.y)
+        const scale = radius / 22
+        context.scale(scale, scale)
+        context.globalAlpha = node.hasClass('dimmed') ? 0.2 : 0.9
+        context.strokeStyle = '#0c1e37'
+        context.lineWidth = 2.1
+        context.lineCap = context.lineJoin = 'round'
+        context.stroke(nodeMarks[node.data('type')] || nodeMarks.CONCEPT)
+        context.restore()
+      }
       context.globalAlpha = node.hasClass('dimmed')
         ? 0.08
         : selected
@@ -717,28 +816,29 @@ onMounted(() => {
   documentHidden.value = document.hidden
   motionQuery.addEventListener('change', onMotionPreference)
   document.addEventListener('visibilitychange', onVisibility)
+  labelFont = getComputedStyle(container.value).fontFamily
   cy = cytoscape({
     container: container.value,
     elements: [],
     minZoom: 0.15,
     maxZoom: 3,
-    wheelSensitivity: 0.25,
+    boxSelectionEnabled: false,
     style: [
       {
         selector: 'node',
         style: {
           shape: 'ellipse',
-          width: 68,
-          height: 68,
+          width: 56,
+          height: 56,
           'background-color': 'data(colour)',
           'background-opacity': 0.94,
           label: 'data(name)',
           color: '#e9f2ff',
           'font-size': 18,
-          'font-family': 'sans-serif',
+          'font-family': labelFont,
           'font-weight': 500,
           'text-valign': 'bottom',
-          'text-margin-y': 12,
+          'text-margin-y': 10,
           'text-wrap': 'wrap',
           'text-max-width': 130,
           'text-outline-color': '#0c172d',
@@ -752,15 +852,16 @@ onMounted(() => {
       {
         selector: 'edge',
         style: {
-          width: 1.6,
+          width: 2,
           'curve-style': 'bezier',
-          'line-color': '#4d779a',
+          'line-color': '#6089b5',
           'target-arrow-color': '#90bad8',
           'target-arrow-shape': 'triangle',
           'arrow-scale': 1.05,
           label: 'data(label)',
           color: '#a6c2d9',
           'font-size': 14,
+          'font-family': labelFont,
           'text-background-color': '#101d34',
           'text-background-opacity': 0.9,
           'text-background-padding': 4,
@@ -823,7 +924,8 @@ onMounted(() => {
   })
   cy.on('mouseover', 'node,edge', updateHover)
   cy.on('mouseout', 'node,edge', clearHover)
-  cy.on('grab', () => interruptLayout())
+  cy.on('tapstart', stopViewportAnimation)
+  cy.on('zoom', () => { zoomPercent.value = Math.round(cy.zoom() * 100) })
   cy.on('position pan zoom render', requestRedraw)
   resizeObserver = new ResizeObserver(() => {
     cy?.resize()
@@ -864,69 +966,99 @@ onBeforeUnmount(() => {
 <style scoped>
 .network-wrap {
   position: relative;
+  display: flex;
+  flex-direction: column;
   min-width: 0;
+  height: 640px;
+  container-type: inline-size;
   isolation: isolate;
   color: #dcecff;
-  background:
-    radial-gradient(ellipse at 18% 25%, #16335c80, transparent 56%),
-    radial-gradient(ellipse at 84% 75%, #27315266, transparent 50%),
-    radial-gradient(circle at 1px 1px, #7ba3d017 1px, transparent 0) 0 0/28px
-      28px,
-    #0b162b;
+  background: #0b162b;
 }
-.network-wrap::before {
-  content: '';
-  position: absolute;
-  inset: 0;
-  box-shadow: inset 0 0 95px #050b194a;
-  pointer-events: none;
-  z-index: 1;
+.graph-surface {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  background:
+    radial-gradient(ellipse at 14% 15%, #17447175, transparent 62%),
+    radial-gradient(ellipse at 82% 82%, #34326670, transparent 54%),
+    radial-gradient(circle at 1px 1px, #7ba3d028 1px, transparent 0) 0 0 / 24px 24px;
 }
 .knowledge-network {
-  height: 640px;
+  height: 100%;
   width: 100%;
   min-width: 0;
+  cursor: grab;
+  touch-action: none;
+}
+.knowledge-network:active {
+  cursor: grabbing;
+}
+.knowledge-network:focus-visible {
+  outline: 2px solid #88dbee;
+  outline-offset: -3px;
 }
 .is-entering .knowledge-network {
   animation: network-enter 700ms ease-out both;
 }
 .motion-layer {
   position: absolute;
-  left: 0;
-  top: 0;
+  inset: 0;
   width: 100%;
   height: 100%;
   pointer-events: none;
   z-index: 2;
 }
-.view-controls {
-  position: absolute;
-  left: 22px;
-  bottom: 22px;
+.view-controls,
+.zoom-controls,
+button {
   display: flex;
   align-items: center;
-  gap: 3px;
-  padding: 5px;
-  border: 1px solid #779ac633;
-  border-radius: 10px;
-  background: #12223bef;
-  box-shadow: 0 8px 30px #02091440;
-  z-index: 4;
+  justify-content: center;
+}
+.view-controls {
+  flex-wrap: wrap;
+  gap: 4px;
+  padding: 10px;
+  border-top: 1px solid #7899c433;
+  border-bottom-left-radius: inherit;
+  border-bottom-right-radius: inherit;
+  background: #102038;
+}
+.zoom-controls {
+  border-radius: 8px;
+  background: #203856;
+}
+.zoom-level {
+  min-width: 44px;
+  font-variant-numeric: tabular-nums;
+  text-align: center;
+  color: #ebf6ff;
+  font-size: 13px;
 }
 button {
   border: 0;
   background: transparent;
-  padding: 9px 11px;
-  border-radius: 6px;
-  color: #c4d9f1;
+  gap: 5px;
+  padding: 0 9px;
+  border-radius: 7px;
+  min-width: 36px;
+  min-height: 38px;
+  color: #c8dbf2;
   cursor: pointer;
-  font-size: 12px;
+  font-size: 13px;
   white-space: nowrap;
   font-family: inherit;
 }
-button:hover {
+button svg {
+  flex: none;
+  height: 16px;
+  width: 16px;
+  color: #99d6fd;
+}
+button:hover:not(:disabled) {
   color: white;
-  background: #7daee21a;
+  background: #5178ac66;
 }
 button:focus-visible,
 select:focus-visible {
@@ -934,41 +1066,67 @@ select:focus-visible {
   outline-offset: 2px;
 }
 button:disabled {
-  opacity: 0.45;
-  cursor: wait;
-}
-.control-divider {
-  height: 18px;
-  width: 1px;
-  background: #8facd137;
-  margin: 0 3px;
-}
-.motion-icon {
-  display: inline-block;
-  width: 14px;
-  margin-right: 5px;
-  color: #79ded9;
+  opacity: 0.48;
+  cursor: default;
 }
 .presentation-control {
-  background: #688bc323;
+  background: #355b9c77;
+}
+.pan-control[aria-pressed="true"] {
+  color: #baf3ed;
+  background: #276461;
 }
 .canvas-instruction {
-  position: absolute;
-  top: 18px;
-  left: 24px;
-  color: #819bb9;
-  font-size: 11px;
-  letter-spacing: 0.5px;
-  pointer-events: none;
-  z-index: 3;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding: 12px 18px 0;
+  color: #a3bcdc;
+  font-size: 12px;
+  line-height: 1.5;
 }
-.motion-preference {
-  position: absolute;
-  right: 18px;
-  top: 18px;
-  font-size: 11px;
-  color: #97abc3;
-  z-index: 3;
+@container (max-width: 755px) {
+  .view-controls {
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
+  .view-controls > button {
+    min-height: 40px;
+    font-size: 12px;
+    padding: 0 4px;
+  }
+  .zoom-controls {
+    grid-column: span 2;
+    justify-content: space-between;
+  }
+  .zoom-controls button {
+    flex: 1;
+  }
+  .zoom-tip {
+    display: none;
+  }
+}
+@container (max-width: 510px) {
+  .view-controls {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    padding: 8px;
+  }
+  .zoom-controls {
+    grid-column: 1 / -1;
+  }
+  .view-controls > button {
+    white-space: normal;
+  }
+  .canvas-instruction {
+    padding: 10px 10px 0;
+  }
+}
+@container (max-width: 375px) {
+  .view-controls {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
 }
 .hover-card {
   position: absolute;
@@ -1000,26 +1158,8 @@ button:disabled {
 .is-presenting {
   position: fixed;
   inset: 0;
+  height: 100%;
   z-index: 4000;
-  display: flex;
-  flex-direction: column;
-}
-.is-presenting .knowledge-network {
-  flex: 1;
-  height: 0;
-}
-.is-presenting .motion-layer {
-  top: 86px;
-  height: calc(100% - 86px);
-}
-.is-presenting .canvas-instruction {
-  top: 105px;
-}
-.is-presenting .motion-preference {
-  top: 105px;
-}
-.is-presenting .hover-card {
-  transform: translateY(86px);
 }
 .presentation-heading {
   height: 86px;
@@ -1064,53 +1204,20 @@ button:disabled {
     opacity: 1;
   }
 }
-@media (min-width: 1200px) {
-  .is-presenting .view-controls {
-    top: 22px;
-    bottom: auto;
-    left: 50%;
-    transform: translateX(-50%);
-  }
-  .presentation-heading > div,
-  .presentation-heading > label {
-    max-width: calc(50% - 300px);
-  }
-  .presentation-heading h2 {
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-  }
-  .presentation-heading select {
-    min-width: 0;
-  }
+.presentation-heading > div {
+  min-width: 0;
+}
+.presentation-heading h2 {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 @media (max-width: 700px) {
-  .knowledge-network {
-    height: 500px;
-  }
-  .view-controls {
-    left: 10px;
-    right: 10px;
-    bottom: 12px;
-    flex-wrap: wrap;
-    gap: 1px;
-    width: max-content;
-    max-width: calc(100% - 20px);
-  }
-  button {
-    font-size: 11px;
-    padding: 9px 8px;
-  }
-  .canvas-instruction {
-    left: 14px;
-    font-size: 10px;
-  }
-  .motion-preference {
-    right: 14px;
-    top: 38px;
-    font-size: 10px;
+  .network-wrap:not(.is-presenting) {
+    height: 600px;
   }
   .presentation-heading {
+    height: 70px;
     padding: 0 16px;
     gap: 12px;
   }
@@ -1120,8 +1227,11 @@ button:disabled {
   .presentation-heading label {
     display: none;
   }
-  .is-presenting .motion-preference {
-    top: 125px;
+}
+@media (max-height: 480px) {
+  .is-presenting .canvas-instruction,
+  .is-presenting .presentation-heading {
+    display: none;
   }
 }
 @media (prefers-reduced-motion: reduce) {

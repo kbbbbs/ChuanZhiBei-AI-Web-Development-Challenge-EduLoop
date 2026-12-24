@@ -48,6 +48,7 @@ public class ExamPaperCreateActionExecutor implements AgentActionExecutor {
     }
 
     @Override
+    @org.springframework.transaction.annotation.Transactional
     public AgentActionExecutionResult execute(AgentActionExecutionContext context) {
         AuthUtils.LoginUser user = context.user();
         requireTeacherOrAdmin(user);
@@ -76,6 +77,8 @@ public class ExamPaperCreateActionExecutor implements AgentActionExecutor {
         paper.setTotalScore(optionalScore(parameters));
         paper.setDurationMinutes(optionalDurationMinutes(parameters));
         paper.setStatus(optionalStatus(parameters));
+        if (paper.getStatus()!=STATUS_DRAFT)
+            throw new BusinessException("新试卷尚未组题，请先保存草稿并在卷库确认启用");
         LocalDateTime now = LocalDateTime.now();
         paper.setCreateTime(now);
         paper.setUpdateTime(now);

@@ -1,0 +1,180 @@
+{
+  "schemaVersion": 2,
+  "lessonId": "number-relationships",
+  "title": "用排序、匹配和归类理解数",
+  "blocks": [
+    {
+      "type": "markdown",
+      "id": "intro",
+      "title": "方法",
+      "content": "先比较小数的位值，再用等值分数、小数与奇偶性复习数的关系。",
+      "origins": [
+        {
+          "type": "teaching-example"
+        }
+      ]
+    },
+    {
+      "type": "activity",
+      "id": "order-decimals",
+      "title": "给小数排序",
+      "objective": "根据位值比较小数。",
+      "instructions": "按从小到大排列并提交。",
+      "componentId": "sort-match",
+      "componentVersion": 1,
+      "activityVersion": 1,
+      "config": {
+        "mode": "order",
+        "items": [
+          {
+            "id": "decimal-065",
+            "label": "0.65"
+          },
+          {
+            "id": "decimal-02",
+            "label": "0.2"
+          },
+          {
+            "id": "decimal-035",
+            "label": "0.35"
+          }
+        ],
+        "grading": {
+          "correctOrder": [
+            "decimal-02",
+            "decimal-035",
+            "decimal-065"
+          ],
+          "correctFeedback": "顺序正确。可以把 0.2 写作 0.20，再依次比较。",
+          "incorrectFeedback": "试着先比较十分位，十分位相同再比较百分位。"
+        }
+      },
+      "completion": {
+        "mode": "submit"
+      },
+      "origins": [
+        {
+          "type": "teaching-example"
+        }
+      ],
+      "fallback": "可先将各数写成相同的小数位数，再逐位比较。"
+    },
+    {
+      "type": "activity",
+      "id": "match-representations",
+      "title": "匹配等值表示",
+      "objective": "识别基本分数对应的小数。",
+      "instructions": "把每个分数放到等值的小数目标，再提交。",
+      "componentId": "sort-match",
+      "componentVersion": 1,
+      "activityVersion": 1,
+      "config": {
+        "mode": "match",
+        "items": [
+          {
+            "id": "fraction-half",
+            "label": "1/2"
+          },
+          {
+            "id": "fraction-quarter",
+            "label": "1/4"
+          }
+        ],
+        "targets": [
+          {
+            "id": "decimal-025",
+            "label": "0.25"
+          },
+          {
+            "id": "decimal-05",
+            "label": "0.5"
+          }
+        ],
+        "grading": {
+          "correctTargets": {
+            "fraction-half": "decimal-05",
+            "fraction-quarter": "decimal-025"
+          },
+          "correctFeedback": "两个配对都正确。",
+          "incorrectFeedback": "请用分子除以分母分别核对。"
+        }
+      },
+      "completion": {
+        "mode": "submit"
+      },
+      "origins": [
+        {
+          "type": "teaching-example"
+        }
+      ],
+      "fallback": "可用分子除以分母算出对应的小数。"
+    },
+    {
+      "type": "activity",
+      "id": "classify-integers",
+      "title": "按奇偶归类",
+      "objective": "由是否能被 2 整除判断奇偶。",
+      "instructions": "将每个整数归到奇数或偶数，再提交。",
+      "componentId": "sort-match",
+      "componentVersion": 1,
+      "activityVersion": 1,
+      "config": {
+        "mode": "classify",
+        "items": [
+          {
+            "id": "integer-7",
+            "label": "7"
+          },
+          {
+            "id": "integer-12",
+            "label": "12"
+          },
+          {
+            "id": "integer-24",
+            "label": "24"
+          }
+        ],
+        "targets": [
+          {
+            "id": "odd",
+            "label": "奇数"
+          },
+          {
+            "id": "even",
+            "label": "偶数"
+          }
+        ],
+        "grading": {
+          "correctTargets": {
+            "integer-7": "odd",
+            "integer-12": "even",
+            "integer-24": "even"
+          },
+          "correctFeedback": "三项归类都正确。",
+          "incorrectFeedback": "逐个检查除以 2 是否有余数。"
+        }
+      },
+      "completion": {
+        "mode": "submit"
+      },
+      "origins": [
+        {
+          "type": "teaching-example"
+        }
+      ],
+      "fallback": "奇数和偶数由除以 2 的余数决定。"
+    },
+    {
+      "type": "markdown",
+      "id": "conclusion",
+      "title": "小结",
+      "content": "排序比较大小，匹配建立对应，归类按共同属性分组。",
+      "origins": [
+        {
+          "type": "teaching-example"
+        }
+      ]
+    }
+  ]
+}
+

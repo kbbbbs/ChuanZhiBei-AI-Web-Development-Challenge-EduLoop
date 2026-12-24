@@ -11,6 +11,8 @@ const unwrap = async (promise) => {
 };
 
 const base = (courseId) => `/api/courses/${courseId}/knowledge-graph`;
+export const getGraphScopeOptions = (courseId) =>
+  unwrap(request.get(`${base(courseId)}/scope-options`, { silent: true }));
 export const getCourseGraph = (courseId, config = {}) =>
   unwrap(request.get(base(courseId), { silent: true, ...config }));
 export const getGraphNeighbors = (
@@ -18,23 +20,28 @@ export const getGraphNeighbors = (
   entityId,
   depth = 1,
   relationType = "",
+  chapterId = undefined,
 ) =>
   unwrap(
     request.get(`${base(courseId)}/neighbors`, {
       silent: true,
-      params: { entityId, depth, relationType },
+      params: { entityId, depth, relationType, chapterId },
     }),
   );
-export const getGraphPath = (courseId, from, to) =>
+export const getGraphPath = (courseId, from, to, chapterId = undefined) =>
   unwrap(
     request.get(`${base(courseId)}/paths`, {
       silent: true,
-      params: { from, to },
+      params: { from, to, chapterId },
     }),
   );
-export const generateCourseGraph = (courseId, requestId) =>
+export const generateCourseGraph = (courseId, requestId, scope = {}) =>
   unwrap(
-    request.post(`${base(courseId)}/generate`, { requestId }, { silent: true }),
+    request.post(
+      `${base(courseId)}/generate`,
+      { requestId, ...scope },
+      { silent: true },
+    ),
   );
 export const cancelCourseGraph = (courseId, jobId) =>
   unwrap(

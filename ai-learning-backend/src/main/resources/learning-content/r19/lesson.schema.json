@@ -1,0 +1,302 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://schemas.eduloop.invalid/interactive/v2/lesson.schema.json",
+  "title": "R19 canonical lesson",
+  "type": "object",
+  "properties": {
+    "schemaVersion": {
+      "const": 2
+    },
+    "lessonId": {
+      "$ref": "https://schemas.eduloop.invalid/interactive/v2/common.schema.json#/$defs/identifier"
+    },
+    "title": {
+      "$ref": "https://schemas.eduloop.invalid/interactive/v2/common.schema.json#/$defs/title"
+    },
+    "blocks": {
+      "type": "array",
+      "items": {
+        "oneOf": [
+          {
+            "type": "object",
+            "properties": {
+              "type": {
+                "const": "markdown"
+              },
+              "id": {
+                "$ref": "https://schemas.eduloop.invalid/interactive/v2/common.schema.json#/$defs/identifier"
+              },
+              "title": {
+                "$ref": "https://schemas.eduloop.invalid/interactive/v2/common.schema.json#/$defs/title"
+              },
+              "content": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 100000
+              },
+              "origins": {
+                "type": "array",
+                "items": {
+                  "$ref": "https://schemas.eduloop.invalid/interactive/v2/common.schema.json#/$defs/origin"
+                },
+                "minItems": 0,
+                "maxItems": 20,
+                "uniqueItems": true
+              }
+            },
+            "required": [
+              "type",
+              "id",
+              "title",
+              "content",
+              "origins"
+            ],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "type": {
+                "const": "activity"
+              },
+              "id": {
+                "$ref": "https://schemas.eduloop.invalid/interactive/v2/common.schema.json#/$defs/identifier"
+              },
+              "title": {
+                "$ref": "https://schemas.eduloop.invalid/interactive/v2/common.schema.json#/$defs/title"
+              },
+              "objective": {
+                "$ref": "https://schemas.eduloop.invalid/interactive/v2/common.schema.json#/$defs/plainText"
+              },
+              "instructions": {
+                "$ref": "https://schemas.eduloop.invalid/interactive/v2/common.schema.json#/$defs/plainText"
+              },
+              "componentId": {
+                "enum": [
+                  "parameter-experiment",
+                  "condition-comparison",
+                  "step-sequence",
+                  "spatial-interaction",
+                  "relationship-structure",
+                  "sort-match",
+                  "prediction-feedback"
+                ]
+              },
+              "componentVersion": {
+                "const": 1
+              },
+              "activityVersion": {
+                "$ref": "https://schemas.eduloop.invalid/interactive/v2/common.schema.json#/$defs/version"
+              },
+              "completion": {
+                "oneOf": [
+                  {
+                    "$ref": "https://schemas.eduloop.invalid/interactive/v2/common.schema.json#/$defs/confirmRule"
+                  },
+                  {
+                    "$ref": "https://schemas.eduloop.invalid/interactive/v2/common.schema.json#/$defs/submitRule"
+                  }
+                ]
+              },
+              "config": {
+                "type": "object"
+              },
+              "origins": {
+                "type": "array",
+                "items": {
+                  "$ref": "https://schemas.eduloop.invalid/interactive/v2/common.schema.json#/$defs/origin"
+                },
+                "minItems": 0,
+                "maxItems": 20,
+                "uniqueItems": true
+              },
+              "fallback": {
+                "$ref": "https://schemas.eduloop.invalid/interactive/v2/common.schema.json#/$defs/plainText"
+              }
+            },
+            "required": [
+              "type",
+              "id",
+              "title",
+              "objective",
+              "instructions",
+              "componentId",
+              "componentVersion",
+              "activityVersion",
+              "completion",
+              "config",
+              "origins",
+              "fallback"
+            ],
+            "additionalProperties": false,
+            "allOf": [
+              {
+                "if": {
+                  "properties": {
+                    "componentId": {
+                      "const": "parameter-experiment"
+                    }
+                  },
+                  "required": [
+                    "componentId"
+                  ]
+                },
+                "then": {
+                  "properties": {
+                    "config": {
+                      "$ref": "https://schemas.eduloop.invalid/interactive/v2/components/parameter-experiment.schema.json"
+                    },
+                    "completion": {
+                      "$ref": "https://schemas.eduloop.invalid/interactive/v2/common.schema.json#/$defs/confirmRule"
+                    }
+                  }
+                }
+              },
+              {
+                "if": {
+                  "properties": {
+                    "componentId": {
+                      "const": "condition-comparison"
+                    }
+                  },
+                  "required": [
+                    "componentId"
+                  ]
+                },
+                "then": {
+                  "properties": {
+                    "config": {
+                      "$ref": "https://schemas.eduloop.invalid/interactive/v2/components/condition-comparison.schema.json"
+                    },
+                    "completion": {
+                      "$ref": "https://schemas.eduloop.invalid/interactive/v2/common.schema.json#/$defs/confirmRule"
+                    }
+                  }
+                }
+              },
+              {
+                "if": {
+                  "properties": {
+                    "componentId": {
+                      "const": "step-sequence"
+                    }
+                  },
+                  "required": [
+                    "componentId"
+                  ]
+                },
+                "then": {
+                  "properties": {
+                    "config": {
+                      "$ref": "https://schemas.eduloop.invalid/interactive/v2/components/step-sequence.schema.json"
+                    },
+                    "completion": {
+                      "$ref": "https://schemas.eduloop.invalid/interactive/v2/common.schema.json#/$defs/confirmRule"
+                    }
+                  }
+                }
+              },
+              {
+                "if": {
+                  "properties": {
+                    "componentId": {
+                      "const": "spatial-interaction"
+                    }
+                  },
+                  "required": [
+                    "componentId"
+                  ]
+                },
+                "then": {
+                  "properties": {
+                    "config": {
+                      "$ref": "https://schemas.eduloop.invalid/interactive/v2/components/spatial-interaction.schema.json"
+                    },
+                    "completion": {
+                      "$ref": "https://schemas.eduloop.invalid/interactive/v2/common.schema.json#/$defs/confirmRule"
+                    }
+                  }
+                }
+              },
+              {
+                "if": {
+                  "properties": {
+                    "componentId": {
+                      "const": "relationship-structure"
+                    }
+                  },
+                  "required": [
+                    "componentId"
+                  ]
+                },
+                "then": {
+                  "properties": {
+                    "config": {
+                      "$ref": "https://schemas.eduloop.invalid/interactive/v2/components/relationship-structure.schema.json"
+                    },
+                    "completion": {
+                      "$ref": "https://schemas.eduloop.invalid/interactive/v2/common.schema.json#/$defs/confirmRule"
+                    }
+                  }
+                }
+              },
+              {
+                "if": {
+                  "properties": {
+                    "componentId": {
+                      "const": "sort-match"
+                    }
+                  },
+                  "required": [
+                    "componentId"
+                  ]
+                },
+                "then": {
+                  "properties": {
+                    "config": {
+                      "$ref": "https://schemas.eduloop.invalid/interactive/v2/components/sort-match.schema.json"
+                    },
+                    "completion": {
+                      "$ref": "https://schemas.eduloop.invalid/interactive/v2/common.schema.json#/$defs/submitRule"
+                    }
+                  }
+                }
+              },
+              {
+                "if": {
+                  "properties": {
+                    "componentId": {
+                      "const": "prediction-feedback"
+                    }
+                  },
+                  "required": [
+                    "componentId"
+                  ]
+                },
+                "then": {
+                  "properties": {
+                    "config": {
+                      "$ref": "https://schemas.eduloop.invalid/interactive/v2/components/prediction-feedback.schema.json"
+                    },
+                    "completion": {
+                      "$ref": "https://schemas.eduloop.invalid/interactive/v2/common.schema.json#/$defs/submitRule"
+                    }
+                  }
+                }
+              }
+            ]
+          }
+        ]
+      },
+      "minItems": 1
+    }
+  },
+  "required": [
+    "schemaVersion",
+    "lessonId",
+    "title",
+    "blocks"
+  ],
+  "additionalProperties": false
+}
+

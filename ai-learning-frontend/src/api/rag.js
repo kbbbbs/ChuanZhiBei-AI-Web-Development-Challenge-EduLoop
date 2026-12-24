@@ -11,12 +11,16 @@ const checked = async (promise) => {
 export const listKnowledgeBases = (params = {}) => checked(request.get(`${BASE}/knowledge-bases`, { params }))
 export const getKnowledgeBase = id => checked(request.get(`${BASE}/knowledge-bases/${id}`))
 export const getCourseKnowledgeBase = courseId => checked(request.get(`${BASE}/courses/${courseId}/knowledge-base`))
+export const currentCourseLibrary = courseId => checked(request.get(`${BASE}/courses/${courseId}/knowledge-base/current`))
+export const createCourseLibrary = courseId => checked(request.post(`${BASE}/courses/${courseId}/knowledge-base`))
 export const getCourseDocumentAccess = courseId => checked(request.get(`${BASE}/courses/${courseId}/document-access`))
 export const updateCourseDocumentAccess = (courseId, data) => checked(request.put(`${BASE}/courses/${courseId}/document-access`, data))
 export const createKnowledgeBase = (data) => checked(request.post(`${BASE}/knowledge-bases`, data))
 export const updateKnowledgeBase = (id, data) => checked(request.put(`${BASE}/knowledge-bases/${id}`, data))
 export const deleteKnowledgeBase = (id) => checked(request.delete(`${BASE}/knowledge-bases/${id}`))
 export const listDocuments = (id, limit = 100, offset = 0) => checked(request.get(`${BASE}/knowledge-bases/${id}/documents`, { params: { limit, offset } }))
+// NativeRagService caps one library at 200 documents. Both course tabs use the same inventory.
+export const listCourseLibraryDocuments = id => listDocuments(id, 200)
 export const getDocument = (id) => checked(request.get(`${BASE}/documents/${id}`))
 export const getProcessingJob = (id, config = {}) => checked(request.get(`${BASE}/jobs/${id}`, { silentError: true, ...config }))
 export const cancelProcessingJob = (id) => checked(request.post(`${BASE}/jobs/${id}/cancel`))
@@ -53,8 +57,10 @@ export const getDocumentPagePreview = async (id, page, version, config = {}) => 
 export const getVisualImage = async (id, config = {}) => {
   if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(String(id || ''))) throw new Error('图片标识无效')
   let blob
+  const { courseId, ...requestConfig } = config
   try {
-    blob = await request.get(`${BASE}/visuals/${id}/image`, { ...config, responseType: 'blob', silentError: true })
+    blob = await request.get(`${BASE}/visuals/${id}/image`, { ...requestConfig,
+      params: { ...requestConfig.params, ...(courseId ? { courseId } : {}) }, responseType: 'blob', silentError: true })
   } catch (problem) {
     let message = problem?.response?.data?.msg || problem?.message || '无法读取资料图片'
     const body = problem?.response?.data
@@ -78,6 +84,14 @@ export const getDocumentChunks = (id) => checked(request.get(`${BASE}/documents/
 export const getCourseChunk = (courseId, id, config = {}) => checked(request.get(`${BASE}/courses/${courseId}/chunks/${id}`, config))
 export const downloadCourseDocument = (courseId, id, version) => request.get(`${BASE}/courses/${courseId}/documents/${id}/versions/${version}/download`, { responseType: 'blob' })
 export const getChunk = (id, config = {}) => checked(request.get(`${BASE}/chunks/${id}`, config))
+export async function getReferencedChunk({ documentId, documentVersion, sourceChunkId }, signal) {
+  const hit = unwrapRag(await getChunk(encodeURIComponent(sourceChunkId), { signal, silentError: true }))
+  if (!sourceChunkId || !documentId || !documentVersion || hit?.chunkId !== sourceChunkId
+    || hit.documentId !== documentId || String(hit.documentVersion) !== String(documentVersion)) {
+    throw new Error('片段与原出处版本不一致')
+  }
+  return hit
+}
 export const downloadDocument = (id) => request.get(`${BASE}/documents/${id}/download`, { responseType: 'blob' })
 export const uploadDocument = (id, file, config = {}) => {
   const body = new FormData()

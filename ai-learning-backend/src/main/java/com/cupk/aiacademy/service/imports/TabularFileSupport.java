@@ -133,6 +133,9 @@ public final class TabularFileSupport {
             Sheet sheet = sheetName == null || sheetName.isBlank()
                     ? workbook.getSheetAt(0)
                     : workbook.getSheet(sheetName);
+            if (sheet == null && rowType == com.cupk.aiacademy.dto.imports.PaperImportRow.class) {
+                sheet = workbook.getSheet("导出数据");
+            }
             if (sheet == null) {
                 throw new BusinessException("找不到“" + sheetName + "”工作表，请使用下载模板");
             }

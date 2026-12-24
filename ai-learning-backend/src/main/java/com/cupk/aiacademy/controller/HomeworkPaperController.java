@@ -4,6 +4,7 @@ import com.cupk.aiacademy.common.ApiResponse;
 import com.cupk.aiacademy.dto.PaperPreflightResponse;
 import com.cupk.aiacademy.dto.PaperRequestDTO;
 import com.cupk.aiacademy.dto.PaperResponseDTO;
+import com.cupk.aiacademy.service.AdminTeacherNames;
 import com.cupk.aiacademy.service.HomeworkPaperService;
 import jakarta.validation.Valid;
 import org.springframework.web.bind.annotation.DeleteMapping;
@@ -22,8 +23,11 @@ import java.util.List;
 @RequestMapping("/api/homework-papers")
 public class HomeworkPaperController {
     private final HomeworkPaperService homeworkPaperService;
+    private final AdminTeacherNames teacherNames;
 
-    public HomeworkPaperController(HomeworkPaperService homeworkPaperService) {
+    public HomeworkPaperController(HomeworkPaperService homeworkPaperService,
+                              AdminTeacherNames teacherNames) {
+        this.teacherNames = teacherNames;
         this.homeworkPaperService = homeworkPaperService;
     }
 
@@ -35,6 +39,11 @@ public class HomeworkPaperController {
     @PostMapping("/preflight")
     public ApiResponse<PaperPreflightResponse> preflight(@Valid @RequestBody PaperRequestDTO request) {
         return ApiResponse.success(homeworkPaperService.preflight(request));
+    }
+
+    @PostMapping("/{id}/copy")
+    public ApiResponse<PaperResponseDTO> copy(@PathVariable Long id) {
+        return ApiResponse.success(homeworkPaperService.copy(id));
     }
 
     @PutMapping("/{id}")
@@ -51,7 +60,9 @@ public class HomeworkPaperController {
     public ApiResponse<List<PaperResponseDTO>> list(@RequestParam(required = false) Long teacherId,
                                                      @RequestParam(required = false) String keyword,
                                                      @RequestParam(required = false) Long courseId) {
-        return ApiResponse.success(homeworkPaperService.list(teacherId, keyword, courseId));
+        var rows = homeworkPaperService.list(teacherId, keyword, courseId);
+        teacherNames.attach(rows, PaperResponseDTO::getTeacherId, PaperResponseDTO::setTeacherName);
+        return ApiResponse.success(rows);
     }
 
     @PostMapping("/{id}/publish")

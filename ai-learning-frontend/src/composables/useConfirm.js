@@ -1,7 +1,7 @@
 import { ElMessageBox } from 'element-plus'
 
 function isCancel(err) {
-  return err === 'cancel' || err?.type === 'cancel'
+  return ['cancel', 'close'].includes(err?.type ?? err)
 }
 
 export function useConfirm() {

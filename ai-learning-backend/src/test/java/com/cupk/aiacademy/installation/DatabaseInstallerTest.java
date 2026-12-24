@@ -83,6 +83,7 @@ class DatabaseInstallerTest {
                 Map.of("username", "owner", "password", "long-password-123", "nickname", "Owner");
         installer.install(settings, "NEW", "installation-a", admin);
         assertEquals(DatabaseInstaller.Classification.MANAGED, installer.check(settings));
+        assertEquals(0, count("assessment_wizard_draft"));
         assertEquals(1, count("t_user"));
         assertEquals(3, count("t_role"));
         installer.install(settings, "NEW", "installation-a", admin);
@@ -133,6 +134,8 @@ class DatabaseInstallerTest {
         var credentials = Map.of("username", "existing", "password", "existing-password-123");
         installer.install(settings, "ADOPT", "installation-a", credentials);
         installer.install(settings, "ADOPT", "installation-a", credentials);
+        assertEquals(0, count("assessment_wizard_draft"));
+        assertEquals(DatabaseInstaller.Classification.MANAGED, installer.check(settings));
         assertEquals(1, count("t_user"));
         assertEquals(1, count("t_role"));
         installer.verifyIdentity(settings, "installation-a");
@@ -168,6 +171,7 @@ class DatabaseInstallerTest {
                         .code());
         assertEquals(0, count("t_role"));
         assertEquals(0, count("t_user"));
+        assertEquals(0, count("assessment_wizard_draft"));
         assertEquals(
                 DatabaseInstaller.Classification.EMPTY,
                 installer.check(settings, "installation-a"));
@@ -175,6 +179,7 @@ class DatabaseInstallerTest {
         installer.install(settings, "NEW", "installation-a", admin);
         assertEquals(1, count("t_user"));
         assertEquals(3, count("t_role"));
+        assertEquals(0, count("assessment_wizard_draft"));
     }
 
     public static class RejectAdministrator implements org.h2.api.Trigger {

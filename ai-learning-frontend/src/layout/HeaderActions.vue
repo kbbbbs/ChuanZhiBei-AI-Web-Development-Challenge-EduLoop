@@ -1,10 +1,14 @@
 <template>
   <div class="header-actions">
-    <button type="button" class="action-button" :aria-label="publicHome ? '进入控制台' : '返回首页'" @click="openPrimary">
+    <button v-if="inHeader" type="button" class="action-button" aria-label="打开智能助手" title="打开智能助手" @click="openAgentAssistant()">
+      <el-icon :size="18" aria-hidden="true"><ChatDotRound /></el-icon>
+      <span class="action-label">助手</span>
+    </button>
+    <button type="button" class="action-button" :aria-label="publicHome ? '进入控制台' : '返回首页'" :title="publicHome ? '进入控制台' : '返回首页'" @click="openPrimary">
       <el-icon :size="18" aria-hidden="true"><component :is="publicHome ? DataBoard : House" /></el-icon>
       <span class="action-label">{{ publicHome ? '控制台' : '首页' }}</span>
     </button>
-    <button type="button" class="action-button" aria-label="查看通知" @click="openNotices">
+    <button type="button" class="action-button" aria-label="查看通知" title="查看通知" @click="openNotices">
       <el-icon :size="18" aria-hidden="true"><Bell /></el-icon>
       <span class="action-label">通知</span>
     </button>
@@ -32,9 +36,11 @@
 
 <script setup>
 import { computed } from 'vue'
-import { useRouter } from 'vue-router'
+import { useRoute, useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
-import { Bell, DataBoard, House, Setting, SwitchButton } from '@element-plus/icons-vue'
+import { Bell, ChatDotRound, DataBoard, House, Setting, SwitchButton } from '@element-plus/icons-vue'
+import { openAgentAssistant, useAssistantInHeader } from '@/utils/agentAssistant'
+import { pendingKeys } from '@/components/assessment/wizard'
 import ThemeToggle from '@/components/ui/ThemeToggle.vue'
 import { useUserStore } from '@/store/user'
 import { resolveResourceUrl } from '@/utils/backendUrl'
@@ -44,7 +50,9 @@ const props = defineProps({
 })
 
 const router = useRouter()
+const route = useRoute()
 const userStore = useUserStore()
+const inHeader = useAssistantInHeader(route, userStore)
 
 const ROLE_NAMES = { admin: '系统管理员', teacher: '教师导师', student: '学习者' }
 
@@ -69,6 +77,8 @@ async function handleCommand(command) {
     router.push(command)
     return
   }
+  if (userStore.isTeacher && pendingKeys(userStore.userId).length &&
+      !window.confirm('有考核草稿尚未同步，退出将清除本机临时内容。确认退出吗？')) return
   userStore.logout()
   await router.replace({ name: 'LoginLanding' })
   ElMessage.success('已安全退出登录')

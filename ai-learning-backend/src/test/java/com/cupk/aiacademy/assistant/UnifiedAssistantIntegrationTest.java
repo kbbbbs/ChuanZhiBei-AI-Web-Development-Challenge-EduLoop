@@ -16,6 +16,7 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.mock.mockito.MockBean;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.jdbc.support.GeneratedKeyHolder;
 import org.springframework.test.annotation.DirtiesContext;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.context.DynamicPropertyRegistry;
@@ -40,7 +41,8 @@ import static org.mockito.Mockito.*;
         "spring.datasource.url=jdbc:h2:mem:assistant-integration;MODE=MySQL;DATABASE_TO_LOWER=TRUE;DB_CLOSE_DELAY=-1",
         "runtime.models.generation.base-url=", "runtime.models.generation.api-key=", "runtime.models.generation.model=",
         "runtime.models.planning.base-url=", "runtime.models.planning.api-key=", "runtime.models.planning.model=",
-        "runtime.models.embedding.enabled=false", "rag.embedding.enabled=false", "weknora.enabled=false"
+        "runtime.models.embedding.enabled=false", "rag.embedding.enabled=false", "weknora.enabled=false",
+        "rag.chat.attach-images=true"
 })
 @ActiveProfiles("contest-demo")
 @DirtiesContext(classMode = DirtiesContext.ClassMode.AFTER_CLASS)
@@ -55,6 +57,8 @@ class UnifiedAssistantIntegrationTest {
 
     @Autowired UnifiedAssistantService assistant;
     @Autowired UnifiedAssistantSchema schema;
+    @Autowired com.cupk.aiacademy.rag.visual.RagVisualService figureService;
+    @Autowired com.cupk.aiacademy.rag.visual.RagVisualController figureController;
     @Autowired NativeRagService knowledge;
     @Autowired RagIngestionService ingestion;
     @Autowired CourseKnowledgeService libraries;
@@ -67,16 +71,44 @@ class UnifiedAssistantIntegrationTest {
 
     @BeforeEach void seed() {
         reset(model);
-        course=IDS.incrementAndGet(); chapter=course; lesson=course; classroom=course;
-        db.update("INSERT INTO t_course(id,title,category_id,teacher_id,status,setup_stage) VALUES(?,'权限验收课程',1,2,1,'COMPLETED')",course);
+        chapter=IDS.incrementAndGet(); lesson=chapter; classroom=chapter;
+        var courseKey = new GeneratedKeyHolder();
+        db.update(connection -> connection.prepareStatement(
+                "INSERT INTO t_course(title,category_id,teacher_id,status,setup_stage) VALUES('权限验收课程',1,2,1,'COMPLETED')",
+                new String[]{"id"}), courseKey);
+        course = courseKey.getKey().intValue();
         db.update("INSERT INTO t_chapter(id,course_id,title,status) VALUES(?,?,?,1)",chapter,course,"测试章节");
         db.update("INSERT INTO t_lesson(id,chapter_id,title,content,status) VALUES(?,?,?,'梯度是函数变化方向。',1)",lesson,chapter,"梯度");
         db.update("INSERT INTO t_teaching_class(id,course_id,teacher_id,class_name,status,course_open) VALUES(?,?,2,'测试班',1,TRUE)",classroom,course);
         db.update("INSERT INTO t_class_student(class_id,student_id,status) VALUES(?,3,1)",classroom);
         login(2,"teacher"); libraries.ensureCourseBase(course);
         when(model.stream(any(Prompt.class))).thenReturn(reactor.core.publisher.Flux.just(response("{\"sections\":[{\"type\":\"GENERAL\",\"content\":\"可以把梯度理解为变化方向。\"}]}")));
+        when(model.callPlanning(any(Prompt.class), any(Duration.class)))
+                .thenReturn(response("{\"decision\":\"CHAT\",\"confidence\":0.99}"));
     }
     @AfterEach void clear() { UserContext.clear(); }
+
+    @Test
+    void establishesCourseThroughUnifiedAssistantAndConfirmedBusinessAction() throws Exception {
+        when(model.callPlanning(any(Prompt.class), any(Duration.class))).thenReturn(
+                response("{\"decision\":\"WRITE\",\"code\":\"course.create\",\"confidence\":0.99}"),
+                response("{\"decision\":\"ACTION\",\"actionCode\":\"course.create\",\"arguments\":{\"title\":\"AA\",\"categoryId\":1},\"confidence\":0.99}"));
+        int session = ((Number) assistant.createSession(Map.of()).get("id")).intValue();
+        assistant.send(session, Map.of("requestId", "establish-course", "content", "帮我建立一门课程，名字叫AA，分类编号1"));
+        var completed = await(session, "establish-course");
+        assertEquals("COMPLETED", completed.get("status"));
+        var message = (Map<?, ?>) completed.get("message");
+        var pending = (Map<?, ?>) message.get("pendingAction");
+        assertNotNull(pending, "course creation must produce a structured pending action");
+        assertEquals("course.create", pending.get("actionCode"));
+        assertEquals(0, db.queryForObject("SELECT COUNT(*) FROM t_course WHERE title='AA'", Integer.class));
+        actions.confirm(new com.cupk.aiacademy.agent.action.AgentActionConfirmRequest(
+                null, true, Map.of(), pending.get("actionId").toString()), "127.0.0.1");
+        assertEquals(1, db.queryForObject("SELECT COUNT(*) FROM t_course WHERE title='AA' AND teacher_id=2", Integer.class));
+        verify(model, never()).stream(any(Prompt.class));
+    }
+
+    @Autowired com.cupk.aiacademy.agent.action.AgentActionExecutionService actions;
 
     @Test
     void platformQueryShowsRealPlannerToolEventsAndStreamsItsAnswer() throws Exception {
@@ -280,6 +312,76 @@ class UnifiedAssistantIntegrationTest {
         db.update("UPDATE t_agent_session SET assistant_role='admin' WHERE id=?",session);
         assertFalse(assistant.sessions().stream().anyMatch(row->row.get("id").equals(session)));
         assertThrows(ForbiddenException.class,()->assistant.messages(session));
+    }
+
+    @Test void studentFiguresFollowCourseGrantsAndCurrentParseVersion() throws Exception {
+        String document = uploadFigure();
+        login(3, "student");
+        var result = knowledge.searchForCourse(course, "梯度下降", 3, 5);
+        assertEquals("200", result.getCode());
+        var hit = ((com.cupk.aiacademy.rag.RagSearchResponse) result.getData()).hits().getFirst();
+        assertEquals(1, hit.visuals().size(), "course retrieval must include the associated figure");
+        var figure = hit.visuals().getFirst();
+        var chunk = (com.cupk.aiacademy.rag.RagSearchHit) knowledge.courseChunk(course, hit.chunkId()).getData();
+        assertEquals(figure.id(), chunk.visuals().getFirst().id());
+        var mvc = org.springframework.test.web.servlet.setup.MockMvcBuilders.standaloneSetup(figureController).build();
+        String url = "/api/rag/visuals/" + figure.id() + "/image";
+        mvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get(url).param("courseId", "" + course))
+                .andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.status().isOk())
+                .andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.header().string("Cache-Control", "private, no-store"));
+        mvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get(url))
+                .andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.status().isForbidden());
+        mvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get(url).param("courseId", "" + (course + 10000)))
+                .andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.status().isForbidden());
+        db.update("UPDATE t_teaching_class SET course_open=FALSE WHERE id=?", classroom);
+        mvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get(url).param("courseId", "" + course))
+                .andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.status().isForbidden());
+        db.update("UPDATE t_teaching_class SET course_open=TRUE WHERE id=?", classroom);
+        db.update("UPDATE native_rag_course_grant SET revoked_at=CURRENT_TIMESTAMP WHERE document_id=?", document);
+        mvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get(url).param("courseId", "" + course))
+                .andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.status().isForbidden());
+        db.update("UPDATE native_rag_course_grant SET revoked_at=NULL WHERE document_id=?", document);
+        db.update("UPDATE native_rag_index_version SET parse_revision=parse_revision+1 WHERE document_id=?", document);
+        mvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get(url).param("courseId", "" + course))
+                .andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.status().isConflict());
+    }
+
+    @Test void teacherAndStudentAnswersPersistTheirCitedFiguresAndRecheckHistoryAccess() throws Exception {
+        String document = uploadFigure();
+        when(model.stream(any(Prompt.class))).thenReturn(reactor.core.publisher.Flux.just(response(
+                "{\"sections\":[{\"type\":\"COURSE_MATERIAL\",\"content\":\"梯度下降沿负梯度方向更新参数[1]。\"}]}")));
+        int studentSession = 0;
+        for (int actor : List.of(2, 3)) {
+            login(actor, actor == 2 ? "teacher" : "student");
+            int session = create();
+            if (actor == 3) studentSession = session;
+            assistant.send(session, Map.of("requestId", "figures", "content", "解释梯度下降"));
+            var completed = await(session, "figures");
+            assertEquals("COMPLETED", completed.get("status"), completed.toString());
+            var message = assistant.messages(session).getLast();
+            var citations = new com.fasterxml.jackson.databind.ObjectMapper().convertValue(message.get("citations"),
+                    new com.fasterxml.jackson.core.type.TypeReference<List<com.cupk.aiacademy.rag.RagSearchHit>>() {});
+            assertEquals("FIGURE", citations.getFirst().visuals().getFirst().kind());
+            assertEquals(document, citations.getFirst().visuals().getFirst().documentId());
+        }
+        verify(model, times(2)).stream(argThat(prompt -> prompt.getInstructions().stream()
+                .filter(message -> message instanceof org.springframework.ai.chat.messages.UserMessage)
+                .map(message -> (org.springframework.ai.chat.messages.UserMessage) message)
+                .anyMatch(message -> !message.getMedia().isEmpty())));
+        db.update("UPDATE native_rag_course_grant SET revoked_at=CURRENT_TIMESTAMP WHERE document_id=?", document);
+        assertEquals(List.of(), assistant.messages(studentSession).getLast().get("citations"));
+    }
+
+    private String uploadFigure() throws Exception {
+        String document = upload();
+        db.update("UPDATE native_rag_chunk SET page_number=1 WHERE document_id=?", document);
+        int revision = db.queryForObject("SELECT parse_revision FROM native_rag_document WHERE id=?", Integer.class, document);
+        var pixels = new java.awt.image.BufferedImage(80, 80, java.awt.image.BufferedImage.TYPE_INT_RGB);
+        var bytes = new java.io.ByteArrayOutputStream();
+        javax.imageio.ImageIO.write(pixels, "png", bytes);
+        figureService.capture(document, 1, revision, 1, bytes.toByteArray(),
+                "梯度下降\n<|ref|>image<|/ref|><|det|>[[100,100,900,900]]<|/det|>\n图1 梯度下降", "梯度下降沿负梯度方向更新参数。");
+        return document;
     }
 
     private int create() { return ((Number)assistant.createSession(Map.of("courseId",course,"lessonId",lesson)).get("id")).intValue(); }

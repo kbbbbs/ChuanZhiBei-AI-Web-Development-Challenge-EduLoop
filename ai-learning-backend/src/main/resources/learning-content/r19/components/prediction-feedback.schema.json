@@ -1,0 +1,88 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://schemas.eduloop.invalid/interactive/v2/components/prediction-feedback.schema.json",
+  "title": "Prediction with immediate feedback configuration",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "prompt",
+    "options",
+    "grading"
+  ],
+  "properties": {
+    "prompt": {
+      "$ref": "#/$defs/text"
+    },
+    "options": {
+      "type": "array",
+      "minItems": 2,
+      "maxItems": 6,
+      "uniqueItems": true,
+      "items": {
+        "$ref": "#/$defs/labeledItem"
+      }
+    },
+    "grading": {
+      "$ref": "#/$defs/grading"
+    }
+  },
+  "$defs": {
+    "id": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 64,
+      "pattern": "^[a-z][a-z0-9]*(?:[-_][a-z0-9]+)*$"
+    },
+    "label": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 120
+    },
+    "text": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 1200
+    },
+    "labeledItem": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "label"
+      ],
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/id"
+        },
+        "label": {
+          "$ref": "#/$defs/label"
+        }
+      }
+    },
+    "grading": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "correctOptionId",
+        "feedbackByOption"
+      ],
+      "properties": {
+        "correctOptionId": {
+          "$ref": "#/$defs/id"
+        },
+        "feedbackByOption": {
+          "type": "object",
+          "minProperties": 2,
+          "maxProperties": 6,
+          "propertyNames": {
+            "$ref": "#/$defs/id"
+          },
+          "additionalProperties": {
+            "$ref": "#/$defs/text"
+          }
+        }
+      }
+    }
+  }
+}
+

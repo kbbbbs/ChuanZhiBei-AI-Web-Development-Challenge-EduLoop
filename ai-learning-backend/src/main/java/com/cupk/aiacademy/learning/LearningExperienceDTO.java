@@ -1,5 +1,7 @@
 package com.cupk.aiacademy.learning;
 
+import com.cupk.aiacademy.learning.r19.R19StudentLearning;
+import com.fasterxml.jackson.annotation.JsonInclude;
 import lombok.Data;
 
 import java.util.List;
@@ -7,6 +9,11 @@ import java.util.Map;
 
 @Data
 public class LearningExperienceDTO {
+    private Integer courseId;
+    @JsonInclude(JsonInclude.Include.NON_NULL)
+    private String courseReleaseId;
+    @JsonInclude(JsonInclude.Include.NON_NULL)
+    private Integer classId;
     private CourseOverview overview;
     private List<PathNode> path;
     private List<TextbookChapter> textbook;
@@ -49,6 +56,12 @@ public class LearningExperienceDTO {
 
     @Data
     public static class TextbookLesson {
+        @JsonInclude(JsonInclude.Include.NON_NULL)
+        private R19StudentLearning.PublishedLesson r19;
+        @JsonInclude(JsonInclude.Include.NON_NULL)
+        private String videoUrl;
+        @JsonInclude(JsonInclude.Include.NON_NULL)
+        private Long videoResourceId;
         private Integer id;
         private String title;
         private String resourceType;

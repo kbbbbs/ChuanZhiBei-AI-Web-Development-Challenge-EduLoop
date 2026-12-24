@@ -1,6 +1,6 @@
 /* Element Plus component states expressed through the shared tokens. */
 .el-button {
-  --el-button-font-weight: 600;
+  --el-button-font-weight: 550;
   letter-spacing: 0;
   transition: background-color .15s var(--ease-standard), border-color .15s var(--ease-standard), color .15s var(--ease-standard);
 }
@@ -19,6 +19,9 @@
   --el-button-disabled-bg-color: var(--surface-sunken);
   --el-button-disabled-border-color: var(--line-subtle);
 }
+
+.el-button > span { gap: .32em; }
+.el-button > span > .el-icon + span { margin-left: 0; }
 
 .el-card {
   --el-card-bg-color: var(--surface-base);
@@ -42,6 +45,12 @@
 .el-textarea__inner,
 .el-select__wrapper {
   transition: box-shadow .15s var(--ease-standard), background-color .15s var(--ease-standard);
+}
+
+html.dark .el-button:is(.el-button--danger, .el-button--success, .el-button--warning, .el-button--info):not(.is-link, .is-text, .is-plain) {
+  --el-button-text-color: var(--accent-contrast);
+  --el-button-hover-text-color: var(--accent-contrast);
+  --el-button-active-text-color: var(--accent-contrast);
 }
 
 html.dark .el-checkbox__input.is-checked .el-checkbox__inner::after {
@@ -73,7 +82,8 @@ html.dark .el-switch.is-checked .el-switch__action {
 }
 
 .el-tag {
-  font-weight: 600;
+  --el-tag-border-radius: var(--radius-sm);
+  font-weight: 550;
 }
 
 .el-table {
@@ -84,15 +94,24 @@ html.dark .el-switch.is-checked .el-switch__action {
   --el-table-bg-color: var(--surface-base);
   --el-table-border-color: var(--line-subtle);
   --el-table-text-color: var(--text-body);
-  font-size: var(--text-md);
+  font-size: var(--list-body);
+}
+
+/* Table rows expand naturally for wrapped titles. Keep compact pickers compact. */
+.el-table:not(.el-table--small, .el-table--large) .el-table__row {
+  height: var(--list-row-height);
 }
 
 .el-table--striped .el-table__body tr.el-table__row--striped td.el-table__cell {
   background: var(--surface-canvas);
 }
 
+.el-table:not(.el-table--border) td.el-table__cell {
+  border-bottom: 1px solid var(--line-subtle);
+}
 .el-table th.el-table__cell {
   font-weight: 600;
+  font-size: var(--list-meta);
 }
 
 .el-dialog {

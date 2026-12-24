@@ -24,6 +24,7 @@ import java.time.LocalDateTime;
 
 @RestController
 public class ChapterController {
+    @Autowired private com.cupk.aiacademy.learning.r19.R19StudentLearning releasedLearning;
     @Autowired
     private ChapterMapper chapterMapper;
 
@@ -41,6 +42,7 @@ public class ChapterController {
         Page<Chapter> page = new Page<>(fixPageNum(pageNum), fixPageSize(pageSize));
         QueryWrapper<Chapter> queryWrapper = new QueryWrapper<>();
         queryWrapper.eq("status", Chapter.STATUS_NORMAL);
+        if (releasedLearning != null) queryWrapper.notInSql("id", "SELECT chapter_id FROM r19_preparation_chapter_link");
         if (courseId != null && courseId > 0) {
             permissionService.requireCourseContentRead(courseId);
             queryWrapper.eq("course_id", courseId);
@@ -61,23 +63,39 @@ public class ChapterController {
         return Result.success(page);
     }
 
+    public Result listByCourse(Integer courseId) { return listByCourse(courseId, null); }
+
     @GetMapping("/courses/{courseId}/chapters")
-    public Result listByCourse(@PathVariable Integer courseId) {
+    public Result listByCourse(@PathVariable Integer courseId, @RequestParam(required = false) Integer classId) {
         permissionService.requireCourseContentRead(courseId);
         if (courseMapper.selectById(courseId) == null) {
             return Result.error("404", "课程不存在");
+        }
+        if (releasedLearning != null) {
+            var published = releasedLearning.legacyChapters(courseId, classId);
+            if (published != null) return Result.success(published);
         }
         QueryWrapper<Chapter> queryWrapper = new QueryWrapper<>();
         queryWrapper.eq("course_id", courseId)
                 .eq("status", Chapter.STATUS_NORMAL)
                 .orderByAsc("sort_order").orderByAsc("id");
+        if (releasedLearning != null) queryWrapper.notInSql("id", "SELECT chapter_id FROM r19_preparation_chapter_link");
         return Result.success(chapterMapper.selectList(queryWrapper));
     }
 
+    public Result selectById(Integer id) { return selectById(id, null); }
+
     @GetMapping("/chapters/{id}")
-    public Result selectById(@PathVariable Integer id) {
+    public Result selectById(@PathVariable Integer id, @RequestParam(required = false) Integer classId) {
         Chapter chapter = chapterMapper.selectById(id);
-        if (isActiveChapter(chapter)) permissionService.requireCourseContentRead(chapter.getCourseId());
+        if (isActiveChapter(chapter)) {
+            permissionService.requireCourseContentRead(chapter.getCourseId());
+            if (releasedLearning != null) {
+                var published = releasedLearning.legacyChapters(chapter.getCourseId(), classId);
+                if (published != null) return published.stream().filter(item -> id.equals(item.getId())).findFirst()
+                        .map(Result::success).orElseGet(() -> Result.error("404", "章节不在当前班级的版本中"));
+            }
+        }
         return isActiveChapter(chapter) ? Result.success(chapter) : Result.error("404", "章节不存在");
     }
 

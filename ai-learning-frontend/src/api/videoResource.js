@@ -8,8 +8,8 @@ export const getVideoResource = (id) => {
   return request.get(`/video-resources/${id}`)
 }
 
-export const getLessonPlayback = (lessonId) => {
-  return request.get(`/lessons/${lessonId}/playback`)
+export const getLessonPlayback = (lessonId, classId) => {
+  return request.get(`/lessons/${lessonId}/playback`, { params: { classId: classId || undefined } })
 }
 
 export const retryVideoDownload = (id) => {

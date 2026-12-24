@@ -10,6 +10,7 @@ import com.cupk.aiacademy.dto.CourseDto;
 import com.cupk.aiacademy.mapper.CourseCategoryMapper;
 import com.cupk.aiacademy.mapper.CourseMapper;
 import com.cupk.aiacademy.pojo.Course;
+import com.cupk.aiacademy.service.AdminTeacherNames;
 import com.cupk.aiacademy.service.CourseImportService;
 import com.cupk.aiacademy.service.CourseResourceService;
 import com.cupk.aiacademy.service.PermissionService;
@@ -39,6 +40,9 @@ import java.util.Map;
 @RestController
 @RequestMapping("/courses")
 public class CourseController {
+    @Autowired
+    private AdminTeacherNames teacherNames;
+
     @Autowired
     private CourseMapper courseMapper;
 
@@ -100,6 +104,7 @@ public class CourseController {
         else if (box != null && !"all".equals(box)) return Result.error("400", "课程列表范围无效");
         queryWrapper.orderByDesc("id");
         courseMapper.selectPage(page, queryWrapper);
+        teacherNames.attach(page.getRecords(), Course::getTeacherId, Course::setTeacherName);
         page.getRecords().forEach(course -> course.setStudentCount(lifecycle.studentCount(course.getId())));
         return Result.success(page);
     }

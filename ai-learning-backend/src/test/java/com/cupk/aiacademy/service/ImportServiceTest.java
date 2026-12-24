@@ -1,6 +1,7 @@
 package com.cupk.aiacademy.service;
 
 import com.cupk.aiacademy.common.BusinessException;
+import com.cupk.aiacademy.dto.ExamResponseDTO;
 import com.cupk.aiacademy.pojo.Course;
 import org.apache.poi.ss.usermodel.WorkbookFactory;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -11,6 +12,9 @@ import org.springframework.mock.web.MockMultipartFile;
 
 import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
+import java.nio.charset.StandardCharsets;
+import java.util.List;
+import java.util.Map;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -21,12 +25,38 @@ import static org.mockito.Mockito.when;
 @ExtendWith(MockitoExtension.class)
 class ImportServiceTest {
     @Test
+    void homeworkSessionsExportUsesClassScopedAssessmentRowsOnly() {
+        PermissionService permission = mock(PermissionService.class);
+        HomeworkAssessmentService assignments = mock(HomeworkAssessmentService.class);
+        ExamService exams = mock(ExamService.class);
+        HomeworkService legacy = mock(HomeworkService.class);
+        ImportService imports = new ImportService(mock(QuestionService.class), mock(PaperService.class),
+                mock(HomeworkPaperService.class), exams, assignments, legacy, permission, new ObjectMapper());
+        ExamResponseDTO mine = new ExamResponseDTO();
+        mine.setClassId(7L);
+        mine.setName("本班练习");
+        ExamResponseDTO other = new ExamResponseDTO();
+        other.setClassId(8L);
+        other.setName("他班练习");
+        when(assignments.list(2L,"练习",7L)).thenReturn(List.of(mine,other));
+        var params = Map.of("teacherId","2","classId","7","keyword","练习");
+        var file = imports.exportData("homework-sessions","csv",params);
+        assertThat(new String(file.bytes(), StandardCharsets.UTF_8))
+                .contains("作业名称","本班练习").doesNotContain("考试名称","他班练习");
+        verify(permission).requireTeacherOrAdmin();
+        verify(assignments).list(2L,"练习",7L);
+        org.mockito.Mockito.verifyNoInteractions(exams, legacy);
+    }
+
+    @Test
     void templateGeneratesXlsxFileForQuestions() {
         PermissionService permissionService = mock(PermissionService.class);
         ImportService importService = new ImportService(
                 mock(QuestionService.class),
                 mock(PaperService.class),
+                mock(HomeworkPaperService.class),
                 mock(ExamService.class),
+                mock(HomeworkAssessmentService.class),
                 mock(HomeworkService.class),
                 permissionService,
                 new ObjectMapper()
@@ -45,7 +75,9 @@ class ImportServiceTest {
         ImportService importService = new ImportService(
                 mock(QuestionService.class),
                 mock(PaperService.class),
+                mock(HomeworkPaperService.class),
                 mock(ExamService.class),
+                mock(HomeworkAssessmentService.class),
                 mock(HomeworkService.class),
                 mock(PermissionService.class),
                 new ObjectMapper()
@@ -61,7 +93,9 @@ class ImportServiceTest {
         ImportService importService = new ImportService(
                 mock(QuestionService.class),
                 mock(PaperService.class),
+                mock(HomeworkPaperService.class),
                 mock(ExamService.class),
+                mock(HomeworkAssessmentService.class),
                 mock(HomeworkService.class),
                 mock(PermissionService.class),
                 new ObjectMapper()
@@ -86,7 +120,9 @@ class ImportServiceTest {
         ImportService importService = new ImportService(
                 mock(QuestionService.class),
                 mock(PaperService.class),
+                mock(HomeworkPaperService.class),
                 mock(ExamService.class),
+                mock(HomeworkAssessmentService.class),
                 mock(HomeworkService.class),
                 permissionService,
                 new ObjectMapper()

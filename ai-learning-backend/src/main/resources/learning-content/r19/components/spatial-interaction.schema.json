@@ -1,0 +1,256 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://schemas.eduloop.invalid/interactive/v2/components/spatial-interaction.schema.json",
+  "title": "空间交互组件配置",
+  "description": "操作二维点和直线后观察分类或距离。引用、坐标和直线系数等采用语义校验。",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "viewport": {
+      "$ref": "#/$defs/viewport"
+    },
+    "points": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/point"
+      },
+      "minItems": 1,
+      "maxItems": 200
+    },
+    "lines": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/line"
+      },
+      "minItems": 0,
+      "maxItems": 30
+    },
+    "observations": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/observation"
+      },
+      "minItems": 1,
+      "maxItems": 8
+    }
+  },
+  "required": [
+    "viewport",
+    "points",
+    "observations"
+  ],
+  "$defs": {
+    "identifier": {
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9_-]{0,63}$"
+    },
+    "viewport": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "xMin": {
+          "type": "number"
+        },
+        "xMax": {
+          "type": "number"
+        },
+        "yMin": {
+          "type": "number"
+        },
+        "yMax": {
+          "type": "number"
+        },
+        "step": {
+          "type": "number",
+          "exclusiveMinimum": 0
+        }
+      },
+      "required": [
+        "xMin",
+        "xMax",
+        "yMin",
+        "yMax",
+        "step"
+      ]
+    },
+    "point": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/identifier"
+        },
+        "label": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "x": {
+          "type": "number"
+        },
+        "y": {
+          "type": "number"
+        },
+        "movable": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "id",
+        "label",
+        "x",
+        "y",
+        "movable"
+      ]
+    },
+    "offsetRange": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "min": {
+          "type": "number"
+        },
+        "max": {
+          "type": "number"
+        },
+        "step": {
+          "type": "number",
+          "exclusiveMinimum": 0
+        }
+      },
+      "required": [
+        "min",
+        "max",
+        "step"
+      ]
+    },
+    "line": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/identifier"
+        },
+        "label": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "a": {
+          "type": "number"
+        },
+        "b": {
+          "type": "number"
+        },
+        "c": {
+          "type": "number"
+        },
+        "movable": {
+          "type": "boolean"
+        },
+        "offsetRange": {
+          "$ref": "#/$defs/offsetRange"
+        }
+      },
+      "required": [
+        "id",
+        "label",
+        "a",
+        "b",
+        "c",
+        "movable"
+      ],
+      "description": "直线 a*x+b*y+c=0。移动时仅改变 c，使用 offsetRange 限制。",
+      "if": {
+        "properties": {
+          "movable": {
+            "const": true
+          }
+        },
+        "required": [
+          "movable"
+        ]
+      },
+      "then": {
+        "required": [
+          "offsetRange"
+        ]
+      },
+      "else": {
+        "not": {
+          "required": [
+            "offsetRange"
+          ]
+        }
+      }
+    },
+    "observation": {
+      "oneOf": [
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "type": {
+              "const": "side"
+            },
+            "pointId": {
+              "$ref": "#/$defs/identifier"
+            },
+            "lineId": {
+              "$ref": "#/$defs/identifier"
+            },
+            "negativeLabel": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 120
+            },
+            "onLabel": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 120
+            },
+            "positiveLabel": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 120
+            }
+          },
+          "required": [
+            "type",
+            "pointId",
+            "lineId",
+            "negativeLabel",
+            "onLabel",
+            "positiveLabel"
+          ]
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "type": {
+              "const": "distance"
+            },
+            "fromPointId": {
+              "$ref": "#/$defs/identifier"
+            },
+            "toPointId": {
+              "$ref": "#/$defs/identifier"
+            },
+            "label": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 120
+            }
+          },
+          "required": [
+            "type",
+            "fromPointId",
+            "toPointId",
+            "label"
+          ]
+        }
+      ]
+    }
+  }
+}

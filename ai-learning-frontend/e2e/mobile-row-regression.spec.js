@@ -6,8 +6,8 @@ const routes = [
   { path: '/courses', roles: ['teacher', 'admin'], identity: '浏览器测试课程', actions: ['课程详情', '发布', '删除'], adminActions: ['编辑信息', '调整教学班', '删除'] },
   { path: '/users', roles: ['admin'], identity: 'fixture-user', actions: ['编辑', '删除'] },
   { path: '/categories', roles: ['admin'], identity: '测试分类', actions: ['编辑', '删除'] },
-  { path: '/questions', roles: ['teacher', 'admin'], identity: '验收题目内容', actions: ['编辑', '删除'], teacherFixture: true },
-  { path: '/papers', roles: ['teacher', 'admin'], identity: '验收试卷名称', actions: ['编辑', '启用', '删除', '拷贝'], teacherFixture: true },
+  { path: '/questions', roles: ['teacher', 'admin'], identity: '验收题目内容', actions: ['编辑', '删除题目'], teacherFixture: true },
+  { path: '/papers', roles: ['teacher', 'admin'], identity: '验收试卷名称', actions: ['编辑', '启用', '删除', '另存新版'], teacherFixture: true },
 ]
 
 async function expectReadable(locator) {
@@ -83,9 +83,8 @@ for (const width of [375, 768]) {
           const actions = role === 'admin' ? item.adminActions || item.actions : item.actions
           for (const action of actions) await expectActionReachable(page, row, action)
           if (width === 375 && item.path === '/questions' && role === 'teacher' && theme === 'light') {
-            const trigger = row.getByRole('button', { name: /的操作$/ })
+            const trigger = row.getByRole('button', { name: '编辑', exact: true })
             await trigger.click()
-            await page.locator('.row-action-sheet:visible').getByRole('button', { name: '编辑', exact: true }).click()
             const dialog = page.getByRole('dialog', { name: '编辑题目' })
             await expect(dialog).toBeVisible()
             await expect(page.locator('.row-action-sheet:visible')).toHaveCount(0)

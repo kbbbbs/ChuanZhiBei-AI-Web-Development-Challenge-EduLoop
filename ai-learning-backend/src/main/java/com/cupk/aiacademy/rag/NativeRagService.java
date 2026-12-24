@@ -483,7 +483,7 @@ public class NativeRagService {
             String documentId = text(row, "document_id");
             int version = ((Number)row.get("document_version")).intValue();
             authorization.requireCourseDocumentRead(actor, courseId, documentId, version, false);
-            RagSearchHit source = hit(row, 0);
+            RagSearchHit source = withCourseVisuals(hit(row, 0), actor.userId(), courseId);
             authorization.requireCourseDocumentRead(actor, courseId, documentId, version, false);
             return source;
         });
@@ -556,7 +556,13 @@ public class NativeRagService {
                 if(!before.equals(courseSnapshot(courseId)))throw new RagAccessException("409","资料索引已改变，请重新检索");
             };
             var baseline=rank(query,limit,rows,stillAuthorized,null);
-            return enrichCourse(courseId,query,limit,rows,baseline,stillAuthorized,null);
+            var enriched = enrichCourse(courseId,query,limit,rows,baseline,stillAuthorized,null);
+            var withImages = enriched.hits().stream().map(source -> withCourseVisuals(source,userId,courseId)).toList();
+            var paths = enriched.graphPaths().stream().map(path -> path.retainCitations(withImages))
+                    .filter(java.util.Objects::nonNull).toList();
+            stillAuthorized.run();
+            return new RagSearchResponse(withImages,enriched.mode(),enriched.warning(),enriched.actualMode(),
+                    enriched.degradedReason(),enriched.indexVersions(),paths);
         });
     }
 
@@ -581,12 +587,18 @@ public class NativeRagService {
         });
     }
 
+    private RagSearchHit withCourseVisuals(RagSearchHit hit, int actor, int course) {
+        return new RagSearchHit(hit.chunkId(),hit.documentId(),hit.kbId(),hit.title(),hit.content(),hit.page(),
+                hit.ordinal(),hit.score(),hit.citation(),visuals.forHit(hit,actor,course),
+                hit.indexVersion(),hit.documentVersion(),hit.parseRevision());
+    }
+
     private RagSearchResponse enrichCourse(Integer courseId,String query,int limit,List<Map<String,Object>> rows,
             RagSearchResponse baseline,Runnable stillAuthorized,Integer visualActor) {
         if(courseGraphs==null)return baseline;
         Map<String, Object> graph;
         try {
-            graph = courseGraphs.read(courseId);
+            graph = courseGraphs.readForRetrieval(courseId);
         } catch (RagAccessException unavailable) {
             if (!"503".equals(unavailable.code())) throw unavailable;
             stillAuthorized.run();

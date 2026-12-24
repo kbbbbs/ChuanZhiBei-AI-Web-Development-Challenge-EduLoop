@@ -7,19 +7,15 @@ import com.cupk.aiacademy.common.ExamStatus;
 import com.cupk.aiacademy.common.JudgeStatus;
 import com.cupk.aiacademy.common.QuestionType;
 import com.cupk.aiacademy.common.SubmissionStatus;
-import com.cupk.aiacademy.dto.QuestionResponseDTO;
 import com.cupk.aiacademy.dto.StudentSubmissionResponseDTO;
 import com.cupk.aiacademy.dto.SubmissionRequestsDTO;
 import com.cupk.aiacademy.dto.SubmissionResponseDTO;
 import com.cupk.aiacademy.mapper.ExamAnswerMapper;
-import com.cupk.aiacademy.mapper.ExamPaperQuestionMapper;
 import com.cupk.aiacademy.mapper.ExamRecordMapper;
 import com.cupk.aiacademy.mapper.ExamSessionMapper;
 import com.cupk.aiacademy.pojo.ExamAnswer;
-import com.cupk.aiacademy.pojo.ExamPaperQuestion;
 import com.cupk.aiacademy.pojo.ExamRecord;
 import com.cupk.aiacademy.pojo.ExamSession;
-import com.cupk.aiacademy.pojo.Question;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.springframework.stereotype.Service;
 import org.springframework.dao.DuplicateKeyException;
@@ -37,28 +33,25 @@ import java.util.stream.Collectors;
 @Service
 public class SubmissionService {
     private final ExamService examService;
-    private final QuestionService questionService;
+    private final PaperVersions versions;
     private final ExamSessionMapper examSessionMapper;
     private final ExamRecordMapper recordMapper;
     private final ExamAnswerMapper answerMapper;
-    private final ExamPaperQuestionMapper paperQuestionMapper;
     private final PermissionService permissionService;
     private final ObjectMapper objectMapper;
 
     public SubmissionService(ExamService examService,
-                             QuestionService questionService,
+                             PaperVersions versions,
                              ExamSessionMapper examSessionMapper,
                              ExamRecordMapper recordMapper,
                              ExamAnswerMapper answerMapper,
-                             ExamPaperQuestionMapper paperQuestionMapper,
                              PermissionService permissionService,
                              ObjectMapper objectMapper) {
         this.examService = examService;
-        this.questionService = questionService;
+        this.versions = versions;
         this.examSessionMapper = examSessionMapper;
         this.recordMapper = recordMapper;
         this.answerMapper = answerMapper;
-        this.paperQuestionMapper = paperQuestionMapper;
         this.permissionService = permissionService;
         this.objectMapper = objectMapper;
     }
@@ -93,6 +86,8 @@ public class SubmissionService {
         if (existing != null) {
             SubmissionStatus status = SubmissionStatus.fromCode(existing.getStatus());
             if (status == SubmissionStatus.IN_PROGRESS) {
+                requireStudentRecord(existing);
+                checkDuration(existing, true);
                 return toResponse(existing);
             }
             throw new BusinessException("您已经完成该考试，不能重复参加");
@@ -116,19 +111,24 @@ public class SubmissionService {
         } catch (DuplicateKeyException duplicate) {
             ExamRecord concurrentRecord = findExistingRecord(exam.getId(), candidateId, studentId);
             if (concurrentRecord != null && SubmissionStatus.fromCode(concurrentRecord.getStatus()) == SubmissionStatus.IN_PROGRESS) {
+                requireStudentRecord(concurrentRecord);
+                checkDuration(concurrentRecord, true);
                 return toResponse(concurrentRecord);
             }
             throw duplicate;
         }
 
-        for (ExamPaperQuestion paperQuestion : listPaperQuestions(exam.getPaperId())) {
-            Question question = questionService.getEntityById(paperQuestion.getQuestionId().longValue());
+        for (var part : versions.frozen(PaperVersions.Kind.EXAM,exam.getPaperId())) {
             ExamAnswer answer = new ExamAnswer();
             answer.setExamRecordId(record.getId());
-            answer.setPaperQuestionId(paperQuestion.getId());
-            answer.setQuestionId(paperQuestion.getQuestionId());
-            answer.setCorrectAnswer(joinStandardAnswers(question));
-            answer.setQuestionSnapshot(snapshotOf(question, paperQuestion));
+            answer.setPaperQuestionId(part.linkId());
+            answer.setQuestionId(part.questionId());
+            answer.setCorrectAnswer(String.join(",",part.content().correctAnswers()));
+            try {
+                answer.setQuestionSnapshot(objectMapper.writeValueAsString(part.content()));
+            } catch (com.fasterxml.jackson.core.JsonProcessingException invalid) {
+                throw new BusinessException("无法保存个人答卷快照");
+            }
             answer.setScore(BigDecimal.ZERO);
             answer.setGradeStatus(JudgeStatus.NOT_ANSWERED.getCode());
             answerMapper.insert(answer);
@@ -506,68 +506,15 @@ public class SubmissionService {
         return snapshot.questionType() == QuestionType.SHORT_ANSWER || snapshot.questionType() == QuestionType.FILE_UPLOAD;
     }
 
-    private String snapshotOf(Question question, ExamPaperQuestion paperQuestion) {
-        QuestionSnapshot snapshot = new QuestionSnapshot(
-                QuestionType.fromStorageValue(question.getQuestionType()),
-                question.getTitle(),
-                questionService.parseOptions(question).stream()
-                        .sorted(Comparator.comparing(QuestionResponseDTO.OptionResponse::getSortOrder))
-                        .map(option -> new SnapshotOption(option.getOptionKey(), option.getOptionContent(), option.getSortOrder()))
-                        .toList(),
-                question.getAnalysis(),
-                scoreOf(paperQuestion),
-                questionService.parseAnswers(question).stream()
-                        .sorted(Comparator.comparing(QuestionResponseDTO.AnswerResponse::getSortOrder))
-                        .map(QuestionResponseDTO.AnswerResponse::getAnswerContent)
-                        .toList(),
-                paperQuestion.getSortOrder(),
-                paperQuestion.getRequiredAnswer() == null || paperQuestion.getRequiredAnswer() == 1
-        );
-        try {
-            return objectMapper.writeValueAsString(snapshot);
-        } catch (Exception exception) {
-            throw new BusinessException("无法创建题目快照: " + exception.getMessage());
-        }
-    }
-
     private QuestionSnapshot snapshotOf(ExamAnswer answer) {
         if (isBlank(answer.getQuestionSnapshot())) {
-            return legacySnapshotOf(answer);
+            return versions.historical(PaperVersions.Kind.EXAM,answer.getPaperQuestionId(),answer.getQuestionId());
         }
         try {
             return objectMapper.readValue(answer.getQuestionSnapshot(), QuestionSnapshot.class);
         } catch (Exception exception) {
             throw new BusinessException("答题记录的题目快照无效: " + answer.getId());
         }
-    }
-
-    /**
-     * Historical answer rows predate immutable question snapshots. Build a read-only
-     * compatibility view from the remaining question and paper-question records.
-     */
-    private QuestionSnapshot legacySnapshotOf(ExamAnswer answer) {
-        Question question = questionService.getEntityById(toLong(answer.getQuestionId()));
-        ExamPaperQuestion paperQuestion = answer.getPaperQuestionId() == null
-                ? null
-                : paperQuestionMapper.selectById(answer.getPaperQuestionId());
-        return new QuestionSnapshot(
-                QuestionType.fromStorageValue(question.getQuestionType()),
-                question.getTitle(),
-                questionService.parseOptions(question).stream()
-                        .sorted(Comparator.comparing(QuestionResponseDTO.OptionResponse::getSortOrder))
-                        .map(option -> new SnapshotOption(option.getOptionKey(), option.getOptionContent(), option.getSortOrder()))
-                        .toList(),
-                question.getAnalysis(),
-                paperQuestion == null
-                        ? (question.getScore() == null ? BigDecimal.ZERO : question.getScore())
-                        : scoreOf(paperQuestion),
-                questionService.parseAnswers(question).stream()
-                        .sorted(Comparator.comparing(QuestionResponseDTO.AnswerResponse::getSortOrder))
-                        .map(QuestionResponseDTO.AnswerResponse::getAnswerContent)
-                        .toList(),
-                paperQuestion == null ? null : paperQuestion.getSortOrder(),
-                paperQuestion == null || paperQuestion.getRequiredAnswer() == null || paperQuestion.getRequiredAnswer() == 1
-        );
     }
 
     private ExamRecord findExistingRecord(Integer examId, String candidateId, Long studentId) {
@@ -582,12 +529,6 @@ public class SubmissionService {
         }
         query.orderByDesc("id").last("limit 1");
         return recordMapper.selectOne(query);
-    }
-
-    private List<ExamPaperQuestion> listPaperQuestions(Integer paperId) {
-        QueryWrapper<ExamPaperQuestion> query = new QueryWrapper<>();
-        query.eq("paper_id", paperId).orderByAsc("sort_order").orderByAsc("id");
-        return paperQuestionMapper.selectList(query);
     }
 
     private List<ExamAnswer> listAnswers(Integer recordId) {
@@ -635,35 +576,12 @@ public class SubmissionService {
         };
     }
 
-    private String joinStandardAnswers(Question question) {
-        return questionService.parseAnswers(question).stream()
-                .sorted(Comparator.comparing(QuestionResponseDTO.AnswerResponse::getSortOrder))
-                .map(QuestionResponseDTO.AnswerResponse::getAnswerContent)
-                .collect(Collectors.joining(","));
-    }
-
     private boolean checkDuration(ExamRecord record, boolean rejectOnTimeout) {
         ExamSession exam = examSessionMapper.selectById(record.getExamSessionId());
-        if (record.getStartTime() == null || exam == null || exam.getDuration() == null || exam.getDuration() <= 0) {
-            return false;
-        }
-        if (ExamStatus.fromCode(exam.getStatus()) != ExamStatus.PUBLISHED) {
-            if (rejectOnTimeout) {
-                throw new BusinessException("考试已结束，无法继续作答或交卷");
-            }
-            return true;
-        }
-        LocalDateTime now = LocalDateTime.now();
-        LocalDateTime durationCutoff = record.getStartTime().plusMinutes(exam.getDuration());
-        LocalDateTime cutoff = exam.getEndTime() == null || durationCutoff.isBefore(exam.getEndTime())
-                ? durationCutoff
-                : exam.getEndTime();
-        Duration elapsed = Duration.between(record.getStartTime(), now);
-        boolean timeout = !now.isBefore(cutoff);
-        if (timeout && rejectOnTimeout) {
-            throw new BusinessException("考试时间已截止，无法保存答案。截止时间：" + cutoff + "，当前时间：" + now);
-        }
-        return timeout;
+        if (exam == null || exam.getClassId() == null) throw new BusinessException("无法核对场次或教学班");
+        permissionService.requireStudentInClass(exam.getClassId(), record.getStudentId());
+        return SubmissionWindow.expired("考试", exam.getStatus(), exam.getStartTime(), exam.getEndTime(),
+                record.getStartTime(), exam.getDuration(), rejectOnTimeout);
     }
 
     private String timeoutComment(ExamRecord record, LocalDateTime now) {
@@ -714,27 +632,8 @@ public class SubmissionService {
                 .collect(Collectors.joining(","));
     }
 
-    private BigDecimal scoreOf(ExamPaperQuestion paperQuestion) {
-        return paperQuestion == null || paperQuestion.getScore() == null ? BigDecimal.ZERO : paperQuestion.getScore();
-    }
-
     private boolean isBlank(String value) {
         return value == null || value.trim().isEmpty();
-    }
-
-    private record QuestionSnapshot(
-            QuestionType questionType,
-            String stem,
-            List<SnapshotOption> options,
-            String analysis,
-            BigDecimal maxScore,
-            List<String> correctAnswers,
-            Integer sortOrder,
-            boolean requiredAnswer
-    ) {
-    }
-
-    private record SnapshotOption(String optionKey, String optionContent, Integer sortOrder) {
     }
 
     private Integer toNullableInt(Long value, String fieldName) {

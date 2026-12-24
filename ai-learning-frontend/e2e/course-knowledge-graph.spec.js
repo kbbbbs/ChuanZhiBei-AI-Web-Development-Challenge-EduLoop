@@ -58,6 +58,56 @@ const readyGraph = {
   },
 };
 
+test("chapter graph selection sends only the chosen chapter documents and survives reload", async ({
+  page,
+}) => {
+  const calls = await fixture(page, { empty: true });
+  await page.route(
+    "**/backend/api/courses/41/knowledge-graph/scope-options",
+    (route) =>
+      route.fulfill({
+        json: {
+          code: "200",
+          data: {
+            chapters: [{ id: 101, title: "第一章" }],
+            documents: [
+              { id: "chapter-file", title: "第一章教材.pdf", chunks: 12 },
+              { id: "other-file", title: "第二章教材.pdf", chunks: 20 },
+            ],
+          },
+        },
+      }),
+  );
+  await page.goto("/courses/41?tab=graph");
+  await page.locator(".graph-scope .el-select").first().click();
+  await page.getByRole("option", { name: "第一章", exact: true }).click();
+  await expect(page).toHaveURL(/graphChapter=101/);
+  await page.locator(".graph-scope .el-select").nth(1).click();
+  await page
+    .getByRole("option", { name: "第一章教材.pdf · 12 个片段", exact: true })
+    .click();
+  await page.getByRole("heading", { name: "知识图谱", exact: true }).click();
+  await page.getByRole("button", { name: "生成知识图谱", exact: true }).click();
+  await expect
+    .poll(
+      () =>
+        calls.find((call) => call.path.endsWith("/generate"))?.body.chapterId,
+    )
+    .toBe(101);
+  expect(
+    calls.find((call) => call.path.endsWith("/generate")).body.documentIds,
+  ).toEqual(["chapter-file"]);
+  await page.reload();
+  await expect(page.locator(".graph-scope .el-select").first()).toContainText(
+    "第一章",
+  );
+  expect(
+    calls
+      .filter((call) => call.path === "/api/courses/41/knowledge-graph")
+      .some((call) => call.query.chapterId === "101"),
+  ).toBeTruthy();
+});
+
 async function expectCanvasNode(page, name) {
   const network = page.getByTestId("knowledge-network");
   await expect(network).toBeVisible();
@@ -71,6 +121,166 @@ async function expectCanvasNode(page, name) {
     )
     .toBe(true);
 }
+
+test("growing graph recomputes its layout instead of leaving new nodes on overlapping rings", async ({
+  page,
+}) => {
+  await fixture(page);
+  let reads = 0;
+  const nodes = Array.from({ length: 64 }, (_, index) => ({
+    id: `growing-${index}`,
+    label: `知识概念${index}`,
+    citations: [],
+  }));
+  const relations = nodes.slice(1).map((node, index) => ({
+    id: `growing-edge-${index}`,
+    source: "growing-0",
+    target: node.id,
+    label: "相关",
+    citations: [],
+  }));
+  await page.route("**/backend/api/courses/41/knowledge-graph", (route) => {
+    const growing = ++reads === 1;
+    return route.fulfill({
+      json: {
+        code: "200",
+        data: {
+          ...readyGraph,
+          nodes: growing ? nodes.slice(0, 2) : nodes,
+          relations: growing ? relations.slice(0, 1) : relations,
+          partial: growing,
+          job: { id: "growing", status: growing ? "RUNNING" : "COMPLETED" },
+        },
+      },
+    });
+  });
+  await page.goto("/courses/41?tab=graph");
+  const network = page.getByTestId("knowledge-network");
+  await expect
+    .poll(() =>
+      network.evaluate((element) => element._cyreg?.cy.nodes().length),
+    )
+    .toBe(64);
+  await expect(page.getByTestId("graph-stage")).toHaveAttribute(
+    "data-layout-state",
+    "ready",
+  );
+  await expect
+    .poll(() =>
+      network.evaluate((element) => {
+        const nodes = element._cyreg.cy.nodes();
+        let overlaps = 0;
+        for (let i = 0; i < nodes.length; i++) {
+          for (let j = i + 1; j < nodes.length; j++) {
+            const a = nodes[i].position(),
+              b = nodes[j].position();
+            if (Math.hypot(a.x - b.x, a.y - b.y) < nodes[i].width() * 0.85)
+              overlaps++;
+          }
+        }
+        return overlaps;
+      }),
+    )
+    .toBe(0);
+});
+
+test("unchanged graph polling preserves node coordinates and the viewport", async ({
+  page,
+}) => {
+  await fixture(page);
+  let reads = 0;
+  await page.route("**/backend/api/courses/41/knowledge-graph", (route) => {
+    reads++;
+    return route.fulfill({
+      json: {
+        code: "200",
+        data: {
+          ...readyGraph,
+          partial: true,
+          job: { id: "same-data", status: "RUNNING" },
+        },
+      },
+    });
+  });
+  await page.goto("/courses/41?tab=graph");
+  const network = page.getByTestId("knowledge-network");
+  await expect(page.getByTestId("graph-stage")).toHaveAttribute(
+    "data-layout-state",
+    "ready",
+  );
+  await expect
+    .poll(() =>
+      network.evaluate((element) => element._cyreg?.cy.nodes().length),
+    )
+    .toBe(2);
+  await expect(page.getByTestId("graph-stage")).toHaveAttribute(
+    "data-layout-state",
+    "ready",
+  );
+  const before = await network.evaluate((element) => {
+    const cy = element._cyreg.cy;
+    cy.nodes()[0].position({ x: 1234, y: 567 });
+    cy.zoom(1.1);
+    cy.pan({ x: 70, y: 80 });
+    return {
+      position: { ...cy.nodes()[0].position() },
+      zoom: cy.zoom(),
+      pan: { ...cy.pan() },
+    };
+  });
+  await expect.poll(() => reads).toBeGreaterThanOrEqual(3);
+  const after = await network.evaluate((element) => {
+    const cy = element._cyreg.cy;
+    return {
+      position: { ...cy.nodes()[0].position() },
+      zoom: cy.zoom(),
+      pan: { ...cy.pan() },
+    };
+  });
+  expect(after).toEqual(before);
+});
+
+test("saved partial graph shows its retry error together with cache progress", async ({
+  page,
+}) => {
+  await fixture(page);
+  await page.route("**/backend/api/courses/41/knowledge-graph", (route) =>
+    route.fulfill({
+      json: {
+        code: "200",
+        data: {
+          ...readyGraph,
+          partial: true,
+          job: {
+            id: "partial-job",
+            status: "FAILED",
+            savedChunks: 3,
+            currentChunk: 3,
+            totalChunks: 8,
+            reusedChunks: 2,
+            error: "模型响应超时，已保存完成进度，可继续生成。",
+          },
+        },
+      },
+    }),
+  );
+  await page.goto("/courses/41?tab=graph");
+  await expect(
+    page.getByText("当前展示已完成部分", { exact: false }),
+  ).toBeVisible();
+  await expect(page.getByText("已复用 2 个片段的抽取结果。")).toBeVisible();
+  await expect(
+    page.getByText("模型响应超时，已保存完成进度，可继续生成。", {
+      exact: true,
+    }),
+  ).toBeVisible();
+  await expect(
+    page.getByRole("button", { name: "继续生成", exact: true }),
+  ).toBeVisible();
+  await expect(
+    page.getByRole("button", { name: "查找关联路径", exact: true }),
+  ).toBeDisabled();
+});
 async function clickCanvasNode(page, name) {
   await expectCanvasNode(page, name);
   await expect(page.getByTestId("graph-stage")).toHaveAttribute(
@@ -262,7 +472,7 @@ async function fixture(
           citations: [],
         },
       ]);
-    if (path === "/api/rag/courses/41/knowledge-base")
+    if (path === "/api/rag/courses/41/knowledge-base/current")
       return ok({ id: "course-base", name: course.title, owner_id: 7 });
     if (path === "/api/rag/search")
       return ok({ hits: [citation], mode: "bm25", graphPaths });

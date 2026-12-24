@@ -12,8 +12,14 @@ import java.util.List;
 @Setter
 public class PaperResponseDTO {
     private Long id;
+    private Long sourcePaperId;
+    private String snapshotStatus;
+    private String snapshotMessage;
     private Long courseId;
     private Long teacherId;
+
+    @com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL)
+    private String teacherName;
     private String name;
     private String description;
     private BigDecimal totalScore;
@@ -27,7 +33,9 @@ public class PaperResponseDTO {
     @Setter
     public static class PaperQuestionResponse {
         private Long id;
+        private Long sourcePaperQuestionId;
         private Long questionId;
+        private com.cupk.aiacademy.common.QuestionType questionType;
         private String questionContent;
         private Integer sortOrder;
         private BigDecimal score;

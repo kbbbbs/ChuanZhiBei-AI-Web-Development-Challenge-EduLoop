@@ -1,0 +1,29 @@
+.role-dashboard {
+  display:grid; grid-template-columns:minmax(0,1fr); gap:24px;
+  width:100%; max-width:1460px; box-sizing:border-box; margin:auto;
+  background:var(--surface-base); color:var(--text-body); font-size:14px;
+  padding:clamp(18px,2.2vw,34px); border:1px solid var(--line-subtle); border-radius:9px;
+  line-height:1.65; overflow-wrap:anywhere
+}
+h1,h2,h3 {margin:0; color:var(--text-strong); line-height:1.45; font-weight:600}
+h1 {font-size:clamp(22px,1.9vw,28px)}
+h2 {font-size:18px}
+h3 {font-size:16px}
+header,nav {display:flex; align-items:center; gap:8px 16px; flex-wrap:wrap}
+header {justify-content:space-between}
+header>nav {margin-left:auto}
+p,small,.quiet {color:var(--text-subtle)}
+p {margin:4px 0}
+a,button:not(.el-button) {
+  display:inline-flex; align-items:center; gap:6px; text-decoration:none; color:var(--accent);
+  padding:4px 0; font:inherit; background:none; border:none; cursor:pointer
+}
+a:hover,button:not(.el-button):hover {text-decoration:underline}
+button:disabled {cursor:default}
+[role="alert"] {color:var(--caution)}
+@media(max-width:640px){
+  .role-dashboard {gap:18px;padding:15px}
+  header,nav {gap:6px 12px}
+  header.overview-title>nav {margin-left:0}
+  h2 {font-size:17px}
+}

@@ -7,20 +7,42 @@
 }
 
 .dashboard-hero {
-  display: flex;
-  align-items: flex-end;
-  justify-content: space-between;
-  gap: var(--space-6);
-  flex-wrap: wrap;
-  padding: var(--space-6);
-  background: var(--surface-base);
-  border: 1px solid var(--line-subtle);
+  position: relative;
+  isolation: isolate;
+  display: grid;
+  justify-items: start;
+  gap: var(--space-5);
+  padding: 26px clamp(22px, 3vw, 42px);
+  background: radial-gradient(ellipse at 94% 0, #156788, transparent 45%), linear-gradient(110deg, #132e5d, #204db1);
   border-radius: var(--radius-xl);
-  box-shadow: var(--shadow-1);
+  box-shadow: var(--shadow-2);
+  overflow: hidden;
 }
-
+.dashboard-art {
+  position: absolute;
+  z-index: -1;
+  width: 43%;
+  max-width: 520px;
+  right: 1%;
+  top: 50%;
+  transform: translateY(-50%);
+}
+.dashboard-hero .eyebrow { color: #9cf1df; letter-spacing: .04em; }
+.dashboard-hero h1 { color: white; }
+.dashboard-hero .hero-copy > p:last-child { color: #e3ecff; }
+.dashboard-hero .hero-actions :deep(.el-button:not(.el-button--primary)) {
+  color: white;
+  background: rgb(11 30 71 / 24%);
+  border-color: rgb(255 255 255 / 36%);
+}
+.dashboard-hero .hero-actions :deep(.el-button.el-button--primary:not(.is-link):not(.is-text):not(.is-plain)) {
+  color: #12326b;
+  background: white;
+  border-color: white;
+}
+.dashboard-hero .hero-actions :deep(.el-button:hover) { filter: brightness(.92); }
 .hero-copy {
-  flex: 1 1 360px;
+  max-width: 58%;
   min-width: 0;
 }
 
@@ -521,6 +543,14 @@
   border-color: var(--line-default);
 }
 
+.course-launch { display: flex; align-items: center; gap: 16px; padding-block: 14px; }
+.course-launch + .course-launch { border-top: 1px solid var(--line-subtle); }
+.course-launch:last-child { padding-bottom: 0; }
+.course-launch a { flex: 1; min-width: 0; color: var(--text-strong); text-decoration: none; }
+.course-launch strong { display: block; font-size: 15px; line-height: 1.5; overflow-wrap: anywhere; }
+.course-launch a:hover { color: var(--accent); }
+.course-launch small { display: block; margin-top: 4px; color: var(--text-subtle); font-size: var(--text-sm); }
+.teaching-courses .panel-header { align-items: center; margin-bottom: 2px; }
 @media (max-width: 1240px) {
   .stat-grid {
     grid-template-columns: repeat(3, minmax(0, 1fr));
@@ -536,6 +566,10 @@
 }
 
 @media (max-width: 760px) {
+  .dashboard-hero .hero-copy { max-width: none; }
+  .dashboard-art { opacity: .25; width: 290px; top: 12%; right: -88px; }
+  .course-launch { gap: 9px; }
+  .course-launch .course-art { width: 46px; }
   .dashboard-hero {
     padding: var(--space-5);
   }

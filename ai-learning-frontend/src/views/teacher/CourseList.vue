@@ -1,10 +1,6 @@
 <template>
   <div class="course-list workspace-page">
-    <PageHeader
-      eyebrow="课程与教学"
-      :title="isDraftBox ? '草稿箱' : '课程管理'"
-      :description="isDraftBox ? '继续未完成的课程准备。' : isAdmin ? '维护课程基本信息与教学班开放范围。' : '从课程资料到教学内容，组织每一门课。'"
-    >
+    <PageHeader :title="isDraftBox ? '草稿箱' : '课程管理'">
       <template #actions>
         <el-button v-if="isDraftBox" @click="router.push('/courses')">返回课程管理</el-button>
         <el-button v-else-if="!isAdmin" @click="router.push('/courses/drafts')">草稿箱</el-button>
@@ -12,10 +8,7 @@
       </template>
     </PageHeader>
 
-    <el-alert v-if="isDraftBox && localDraft" type="info" show-icon :closable="false" class="local-draft" data-testid="local-course-draft">
-      <template #title>还有一门没填完的新课程「{{ localDraft }}」只暂存在本浏览器中，填写课程名称和分类后才会保存为草稿。</template>
-      <el-button size="small" type="primary" @click="router.push('/courses/create')">继续填写</el-button>
-    </el-alert>
+    <p v-if="isDraftBox" class="draft-help">这里是创建中的课程。已建课程的备课稿可在<router-link to="/lesson-preparation">智能备课</router-link>中继续编辑。</p>
     <section class="table-panel course-list-panel" aria-label="课程列表" data-testid="course-list-panel">
       <section class="course-toolbar" aria-label="筛选课程">
         <el-form :inline="true" :model="searchForm" @submit.prevent>
@@ -41,55 +34,60 @@
         :busy="loading"
         @retry="loadCourses"
       />
-      <el-table v-else :data="courses" v-loading="loading" class="course-table">
-        <el-table-column prop="title" label="课程名称" min-width="270">
+      <el-table v-else :data="courses" v-loading="loading" class="course-table" :class="{ compact: narrow }">
+        <el-table-column prop="title" label="课程名称" :min-width="narrow ? 160 : 220">
           <template #default="{ row }">
             <div class="course-identity">
-              <span class="course-monogram" aria-hidden="true">{{ row.title?.slice(0, 1) || '课' }}</span>
+              <img v-if="row.coverUrl && !narrow" class="course-cover" :src="row.coverUrl" alt="" loading="lazy" />
               <div class="course-identity-copy">
                 <span class="row-title">{{ row.title }}</span>
-                <span class="course-metadata">{{ categoryLabel(row) }}<span v-if="row.difficulty"> · {{ difficultyLabel(row.difficulty) }}</span></span>
+                <TeacherOwner v-if="isAdmin && narrow" :row="row" inline />
+                <span v-if="narrow" class="course-metadata">{{ isDraftBox ? stageLabel(row.setupStage) : courseStatus(row) + ' · ' + (row.studentCount ?? 0) + ' 人' }}</span>
+                <span v-else class="course-metadata">{{ categoryLabel(row) }}<span v-if="row.difficulty"> · {{ difficultyLabel(row.difficulty) }}</span></span>
               </div>
             </div>
           </template>
         </el-table-column>
-        <el-table-column v-if="isDraftBox" label="当前步骤" min-width="150">
+        <el-table-column v-if="isAdmin && !narrow" label="所属教师" min-width="142">
+          <template #default="{row}"><TeacherOwner :row="row" /></template>
+        </el-table-column>
+        <el-table-column v-if="isDraftBox && !narrow" label="当前步骤" min-width="120">
           <template #default="{ row }">{{ stageLabel(row.setupStage) }}</template>
         </el-table-column>
-        <el-table-column v-if="isDraftBox" prop="updatedAt" label="最近修改" min-width="180" />
-        <template v-else>
-          <el-table-column label="状态" width="120">
-            <template #default="{ row }">
-              <el-tag :type="row.status === 1 ? 'success' : 'info'">{{ row.status === 1 ? '已发布' : row.setupStage === 'COMPLETED' ? '未发布' : '创建中' }}</el-tag>
-            </template>
+        <el-table-column v-if="isDraftBox && !narrow" label="最近修改" min-width="164">
+          <template #default="{ row }">{{ row.updatedAt?.replace('T', ' ').slice(0,16) || '—' }}</template>
+        </el-table-column>
+        <template v-if="!isDraftBox && !narrow">
+          <el-table-column label="状态" width="100">
+            <template #default="{ row }"><span :class="{ published: row.status === 1 }">{{ courseStatus(row) }}</span></template>
           </el-table-column>
-          <el-table-column label="学习学生" width="130">
+          <el-table-column label="学习学生" width="104">
             <template #default="{ row }"><span class="course-students">{{ row.studentCount ?? 0 }} 人</span></template>
           </el-table-column>
         </template>
-        <el-table-column label="操作" :width="narrow ? ROW_SHEET_COLUMN_WIDTH : isAdmin || isDraftBox ? 320 : 270" fixed="right">
+        <el-table-column label="操作" :width="narrow ? ROW_SHEET_COLUMN_WIDTH : isAdmin || isDraftBox ? 278 : 244" fixed="right">
           <template #default="{ row }">
             <RowActions :label="row.title">
-              <el-button v-if="isDraftBox" size="small" link type="primary" @click="router.push(`/courses/${row.id}`)">继续编辑</el-button>
-              <el-button v-else-if="!isAdmin" size="small" link type="primary" @click="router.push(`/courses/${row.id}`)">课程详情</el-button>
+              <el-button v-if="isDraftBox" size="small" link type="primary" @click="router.push(`/courses/${row.id}`)">继续创建</el-button>
+              <el-button v-else-if="!isAdmin" size="small" link type="primary" @click="openCourse(row)">课程详情</el-button>
               <el-button v-if="isAdmin || isDraftBox" size="small" link type="primary" @click="handleEdit(row)">编辑信息</el-button>
               <el-button v-if="isAdmin" size="small" link type="primary" @click="openPublication(row)">调整教学班</el-button>
               <el-button v-else-if="!isDraftBox" size="small" link type="primary" @click="openPublication(row)">
-                {{ row.status === 1 ? '发布范围' : '发布' }}
+                {{ row.status === 1 ? '开放范围' : '发布' }}
               </el-button>
-              <el-button size="small" link type="danger" :loading="deletingId === row.id" @click="handleDelete(row)">删除</el-button>
+              <el-button size="small" link class="remove-course" :disabled="deletingId !== null" :loading="deletingId === row.id" @click="handleDelete(row)">删除</el-button>
             </RowActions>
           </template>
         </el-table-column>
-        <template #empty><AppEmpty /></template>
+        <template #empty><AppEmpty :description="route.query.title || route.query.categoryId ? '没有符合条件的课程' : isDraftBox ? '没有创建中的课程' : '暂无课程'" /></template>
       </el-table>
       <el-pagination
-        v-if="!loadFailed"
+        v-if="!loadFailed && pagination.total > pagination.pageSize"
         v-model:current-page="pagination.pageNum"
         v-model:page-size="pagination.pageSize"
         :total="pagination.total"
         :page-sizes="[5, 10, 20, 50]"
-        layout="total, sizes, prev, pager, next, jumper"
+        :pager-count="5" :layout="narrow ? 'prev, pager, next' : 'total, sizes, prev, pager, next, jumper'"
         @current-change="writeListQuery"
         @size-change="handleSizeChange"
       />
@@ -106,6 +104,7 @@
 </template>
 
 <script setup>
+import TeacherOwner from '@/components/teaching/TeacherOwner.vue'
 import { computed, ref, reactive, onMounted, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
@@ -138,14 +137,7 @@ const { loading, loadFailed, guarded } = useGuardedLoad(() => {
   pagination.total = 0
 })
 
-// CourseForm keeps an unfinished new course in this browser only; the server list cannot show it.
-const localDraft = computed(() => {
-  if (!isDraftBox.value) return ''
-  try {
-    const saved = JSON.parse(localStorage.getItem(`eduloop:course-create:${userStore.userId}`) || 'null')
-    return saved?.form?.title?.trim() || (saved?.form ? '未命名课程' : '')
-  } catch { return '' }
-})
+const courseStatus = row => row.status === 1 ? '已发布' : row.setupStage && row.setupStage !== 'COMPLETED' ? '创建中' : '未发布'
 const stageLabel = stage => ({ BASIC: '基本信息', MATERIALS: '课程资料', CONTENT: '课程内容' }[stage] || '基本信息')
 const categoryLabel = course => course.categoryName || categories.value.find(category => Number(category.id) === Number(course.categoryId))?.name || '未分类'
 const difficultyLabel = value => ({ beginner: '入门', intermediate: '基础', advanced: '进阶' }[value] || value)
@@ -153,7 +145,7 @@ const difficultyLabel = value => ({ beginner: '入门', intermediate: '基础', 
 const loadCourses = () => guarded(async isCurrent => {
   const res = requireSuccess(await getCourses({
     ...searchForm, pageNum: pagination.pageNum, pageSize: pagination.pageSize,
-    ...(!isAdmin.value ? { box: isDraftBox.value ? 'drafts' : 'completed' } : {}),
+    box: isAdmin.value ? 'all' : isDraftBox.value ? 'drafts' : 'completed',
   }))
   if (!isCurrent()) return
   courses.value = getRecords(res.data)
@@ -185,6 +177,9 @@ function handleReset() {
   searchForm.categoryId = null
   handleSearch()
 }
+function openCourse(row) {
+  router.push({ name: 'CourseDetail', params: { id: row.id }, query: route.fullPath === '/courses' ? {} : { returnTo: route.fullPath } })
+}
 function handleEdit(row) {
   router.push({ name: 'CourseCreate', query: { id: row.id, returnTo: route.fullPath } })
 }
@@ -194,9 +189,10 @@ function openPublication(row) {
 }
 
 async function handleDelete(row) {
-  if (deletingId.value !== null || !await confirmDelete('确认删除此课程？')) return
+  if (deletingId.value !== null) return
   deletingId.value = row.id
   try {
+    if (!await confirmDelete(`删除“${row.title}”后将无法从课程列表恢复。确定删除？`, { confirmButtonText: '删除课程' })) return
     requireSuccess(await deleteCourse(row.id))
     ElMessage.success('删除成功')
     await loadCourses()
@@ -205,6 +201,7 @@ async function handleDelete(row) {
 }
 
 watch(() => route.fullPath, () => {
+  if (!['/courses', '/courses/drafts'].includes(route.path)) return
   searchForm.title = typeof route.query.title === 'string' ? route.query.title : ''
   searchForm.categoryId = Number(route.query.categoryId) || null
   pagination.pageNum = Math.max(1, Number(route.query.pageNum) || 1)
@@ -217,32 +214,14 @@ onMounted(async () => {
 </script>
 
 <style scoped>
-.course-list {
-  gap: var(--space-6);
-}
-
-.course-list :deep(.workspace-page-header h1) {
-  font-size: var(--text-3xl);
-  font-weight: 650;
-  letter-spacing: -.025em;
-}
-
-.course-list :deep(.header-eyebrow) {
-  color: var(--text-subtle);
-  font-weight: 500;
-}
-
-.course-list :deep(.header-description) {
-  font-size: var(--text-sm);
-}
-
-.course-list-panel {
-  border-radius: var(--radius-xl);
-  box-shadow: 0 3px 12px rgb(30 49 94 / 2%);
-}
-
+.course-list { gap: var(--space-4); }
+.course-list-panel { box-shadow: none; border-radius: var(--radius-md); }
+.draft-help { margin: 0; color: var(--text-subtle); font-size: var(--list-meta); }
+.draft-help a { color: var(--accent); }
+.published { color: var(--el-color-success); }
+.remove-course:hover { color: var(--el-color-danger); }
 .course-toolbar {
-  padding: var(--space-5) var(--space-6);
+  padding: 14px 16px;
   border-bottom: 1px solid var(--line-subtle);
 }
 
@@ -276,19 +255,21 @@ onMounted(async () => {
 }
 
 .course-table :deep(th.el-table__cell) {
-  padding-block: var(--space-4);
-  background: var(--surface-base);
+  padding-block: 9px;
+  background: var(--surface-canvas);
   color: var(--text-subtle);
-  font-size: var(--text-xs);
-  font-weight: 500;
+  font-size: var(--text-sm);
+  font-weight: 600;
 }
 
 .course-table :deep(td.el-table__cell) {
-  padding-block: var(--space-5);
+  height: var(--list-row-height);
+  padding-block: 6px;
+  font-size: var(--list-body);
 }
 
 .course-table :deep(.el-table__cell:first-child .cell) {
-  padding-left: var(--space-6);
+  padding-left: var(--space-4);
 }
 
 .course-identity {
@@ -298,28 +279,20 @@ onMounted(async () => {
   min-width: 0;
 }
 
-.course-monogram {
-  display: grid;
-  place-items: center;
-  flex: 0 0 42px;
-  height: 48px;
-  border-radius: var(--radius-md);
-  background: linear-gradient(145deg, var(--surface-accent), var(--surface-accent-strong));
-  color: var(--accent);
-  font-size: var(--text-lg);
-  font-weight: 650;
-}
+.course-cover { width: 56px; height: 40px; object-fit: cover; border-radius: 4px; }
+.course-identity-copy .row-title { font-size: 15px; }
 
 .course-identity-copy {
   display: grid;
-  gap: var(--space-1);
+  line-height: 1.45;
+  overflow-wrap: anywhere;
   min-width: 0;
 }
 
 .course-metadata,
 .course-students {
   color: var(--text-subtle);
-  font-size: var(--text-xs);
+  font-size: var(--list-meta);
 }
 
 .course-metadata {
@@ -330,11 +303,8 @@ onMounted(async () => {
 
 .course-table :deep(.row-actions > .el-button) {
   margin-left: 0;
-  padding-inline: var(--space-2);
-}
-
-.local-draft {
-  margin: 0;
+  padding-inline: var(--space-1);
+  font-size: 14px;
 }
 
 @media (max-width: 720px) {
@@ -354,8 +324,9 @@ onMounted(async () => {
     padding-left: var(--space-4);
   }
 
-  .course-monogram {
-    display: none;
-  }
+  .course-table :deep(.el-button) { min-height: 44px; }
+  .course-toolbar :deep(.el-input__wrapper), .course-toolbar :deep(.el-select__wrapper) { min-height: 44px; }
+  .course-list-panel :deep(.el-pagination) { justify-content: center; padding-inline: 0; }
+  .course-list-panel :deep(.el-pagination.is-background .number) { margin: 0; }
 }
 </style>

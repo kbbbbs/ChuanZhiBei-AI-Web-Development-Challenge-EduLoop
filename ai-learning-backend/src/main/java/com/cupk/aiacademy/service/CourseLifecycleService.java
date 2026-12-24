@@ -14,6 +14,8 @@ import java.util.*;
 @Service
 @DependsOn("courseLifecycleSchema")
 public class CourseLifecycleService {
+    @org.springframework.beans.factory.annotation.Autowired
+    private com.cupk.aiacademy.learning.r19.R19ReleaseStore r19Releases;
     public record SetupRequest(String setupStage,String contentMode,Long preparationId,Long workflowVersion) {}
     public record VersionRequest(Long workflowVersion) {}
     public record PublishRequest(List<Integer> classIds,Long workflowVersion) {}
@@ -109,8 +111,8 @@ public class CourseLifecycleService {
     }
     public Map<String,Object> publication(Integer id) {
         permissions.requireCourseTeacher(id);
-        var course=jdbc.queryForMap("SELECT status,workflow_version FROM t_course WHERE id=?",id);
-        var classes=jdbc.queryForList("SELECT c.id,c.class_name,c.semester,c.status,c.course_open,COUNT(DISTINCT CASE WHEN s.status=1 THEN s.student_id ELSE NULL END) AS student_count FROM t_teaching_class c LEFT JOIN t_class_student s ON s.class_id=c.id WHERE c.course_id=? AND c.status=1 GROUP BY c.id,c.class_name,c.semester,c.status,c.course_open ORDER BY c.id",id);
+        var course=jdbc.queryForMap("SELECT status,workflow_version,teacher_id FROM t_course WHERE id=?",id);
+        var classes=jdbc.queryForList("SELECT c.id,c.class_name,c.semester,c.status,c.course_open,COUNT(DISTINCT CASE WHEN s.status=1 THEN s.student_id ELSE NULL END) AS student_count FROM t_teaching_class c LEFT JOIN t_class_student s ON s.class_id=c.id WHERE (c.course_id=? OR (c.course_id IS NULL AND c.teacher_id=?)) AND c.status=1 GROUP BY c.id,c.class_name,c.semester,c.status,c.course_open ORDER BY c.id",id,course.get("teacher_id"));
         var rows=new ArrayList<Map<String,Object>>();
         for(var item:classes) {
             var row=new LinkedHashMap<String,Object>();
@@ -136,13 +138,32 @@ public class CourseLifecycleService {
         if (publish && !Integer.valueOf(1).equals(current.get("status")) && jdbc.queryForObject(
                 "SELECT COUNT(*) FROM t_lesson l JOIN t_chapter c ON c.id=l.chapter_id WHERE c.course_id=? AND c.status=1 AND COALESCE(l.status,1)=1",Integer.class,id)==0)
             throw problem("400","课程还没有课时，学生进入后会看到空课程。请先在课程内容中添加课时再发布");
-        var classes=jdbc.queryForList("SELECT id,status,teacher_id FROM t_teaching_class WHERE course_id=? ORDER BY id FOR UPDATE",id);
-        for (Integer classId:ids) if(classes.stream().noneMatch(row -> classId!=null && ((Number)row.get("id")).intValue()==classId && Integer.valueOf(1).equals(row.get("status")) && Objects.equals(row.get("teacher_id"),current.get("teacher_id"))))
-            throw problem("400","教学班已变更或不属于本课程，请重新加载");
+        var parameters = new ArrayList<Object>();
+        parameters.add(id);
+        parameters.addAll(ids);
+        String selectedClasses = ids.isEmpty() ? ""
+                : " OR id IN (" + String.join(",",Collections.nCopies(ids.size(),"?")) + ")";
+        // Both existing and requested waiting classes share the same lock order.
+        var classes = jdbc.queryForList("SELECT id,status,teacher_id,course_id FROM t_teaching_class WHERE course_id=?"
+                + selectedClasses + " ORDER BY id FOR UPDATE",parameters.toArray());
+        for (Integer classId : ids) {
+            boolean eligible = classes.stream().anyMatch(row -> ((Number)row.get("id")).intValue() == classId
+                    && Integer.valueOf(1).equals(row.get("status"))
+                    && Objects.equals(row.get("teacher_id"),current.get("teacher_id"))
+                    && (row.get("course_id") == null || Objects.equals(row.get("course_id"),id)));
+            if (!eligible) throw problem("400","教学班已变更或不属于本课程，请重新加载");
+        }
         if (ids.equals(openClasses(id)) && (!publish || Integer.valueOf(1).equals(current.get("status")))) return publication(id);
         version(current,request.workflowVersion());
+        if (r19Releases != null && r19Releases.managed(id)) {
+            var alreadyOpen = openClasses(id);
+            if (ids.stream().anyMatch(classId -> !alreadyOpen.contains(classId))) {
+                throw problem("409","此课程使用互动课件版本，请从版本发布入口开放新的教学班");
+            }
+            for (int classId : alreadyOpen) if (!ids.contains(classId)) r19Releases.closeAdmission(id, classId);
+        }
         jdbc.update("UPDATE t_teaching_class SET course_open=FALSE WHERE course_id=?",id);
-        for(Integer classId:ids) jdbc.update("UPDATE t_teaching_class SET course_open=TRUE WHERE id=?",classId);
+        for(Integer classId:ids) jdbc.update("UPDATE t_teaching_class SET course_id=?,course_open=TRUE WHERE id=?",id,classId);
         Integer count=studentCount(id);
         jdbc.update("UPDATE t_course SET status=?,student_count=?,workflow_version=workflow_version+1,updated_at=CURRENT_TIMESTAMP WHERE id=?",publish?1:current.get("status"),count,id);
         return publication(id);

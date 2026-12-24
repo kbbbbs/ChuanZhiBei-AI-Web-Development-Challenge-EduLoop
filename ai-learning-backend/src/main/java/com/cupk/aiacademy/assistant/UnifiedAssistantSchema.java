@@ -200,7 +200,7 @@ public class UnifiedAssistantSchema {
                 var rs =
                         connection
                                 .getMetaData()
-                                .getTables(null, null, null, new String[] {"TABLE"})) {
+                                .getTables(connection.getCatalog(), null, null, new String[] {"TABLE"})) {
             while (rs.next()) if (table.equalsIgnoreCase(rs.getString("TABLE_NAME"))) return true;
             return false;
         } catch (Exception e) {
@@ -210,7 +210,7 @@ public class UnifiedAssistantSchema {
 
     private void addColumn(String table, String column, String type) {
         try (var connection = Objects.requireNonNull(db.getDataSource()).getConnection();
-                var rs = connection.getMetaData().getColumns(null, null, null, null)) {
+                var rs = connection.getMetaData().getColumns(connection.getCatalog(), null, null, null)) {
             while (rs.next())
                 if (table.equalsIgnoreCase(rs.getString("TABLE_NAME"))
                         && column.equalsIgnoreCase(rs.getString("COLUMN_NAME"))) return;

@@ -6,10 +6,12 @@
   "scripts": {
     "dev": "vite",
     "build": "vite build",
-    "preview": "vite preview"
+    "preview": "vite preview",
+    "test:navigation": "playwright test --config playwright.navigation.config.js"
   },
   "dependencies": {
     "@element-plus/icons-vue": "^2.3.2",
+    "@fontsource-variable/noto-sans-sc": "5.3.2",
     "@vue-flow/core": "^1.48.2",
     "axios": "^1.18.1",
     "echarts": "^6.1.0",

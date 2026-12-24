@@ -21,22 +21,22 @@
             <em>都通向新的发现</em>
           </h1>
           <p class="hero-subtitle">
-            从课程与习题推荐，到科研论文、互动实验与智能备课，EduLoop 把学习、探索和创造组织在同一条路径里。
+            选一门课程，读讲解、做实验，随时向助教提问。
           </p>
 
           <div class="hero-actions">
             <el-button type="primary" size="large" class="primary-action" @click="handleGetStarted">
-              {{ userStore.isLoggedIn ? '进入我的工作台' : '开启控制台' }}
+              {{ userStore.isLoggedIn ? '进入我的工作台' : '登录' }}
               <el-icon><ArrowRight /></el-icon>
             </el-button>
             <button type="button" class="text-action" @click="scrollToSection('home-learning-recommendation')">
-              探索首页能力 <span aria-hidden="true">↓</span>
+              浏览课程 <span aria-hidden="true">↓</span>
             </button>
           </div>
 
           <div class="agent-composer">
             <div class="composer-heading">
-              <strong>向 Agent 说出你的目标</strong>
+              <strong>向助教提问</strong>
               <span>{{ userStore.isLoggedIn ? '发送后在侧边助手中继续' : '登录后继续' }}</span>
             </div>
             <el-input
@@ -167,9 +167,9 @@
         <header class="section-heading">
           <div>
             <span class="section-index">01 · 学习</span>
-            <h2>精选课程，为下一段学习打开方向</h2>
+            <h2>精选课程</h2>
           </div>
-          <p>结合管理员精选与个性化推荐，按优先级展示适合继续学习的课程，点击卡片即可进入课程详情。</p>
+
         </header>
 
         <section v-loading="recommendationLoading" class="course-recommendation-board" data-testid="course-recommendations">
@@ -202,7 +202,7 @@
           <div v-else class="course-grid-empty" data-testid="course-readiness">
             <span><el-icon><Reading /></el-icon></span>
             <h3>{{ recommendationStatusText('course') }}</h3>
-            <p>管理员可在“首页推荐课程”中配置内容，登录后也会根据学习画像自动补足推荐。</p>
+            <p>登录后可查看适合你的课程。</p>
           </div>
         </section>
       </div>
@@ -212,8 +212,8 @@
       <div class="section-shell research-layout">
         <div class="research-copy">
           <span class="section-index">02 · 科研</span>
-          <h2>从最近所学出发，发现值得追问的论文</h2>
-          <p>系统根据课程方向、近期学习与薄弱主题组织论文推荐；你也可以直接输入问题或关键词开始检索。</p>
+          <h2>论文检索</h2>
+          <p>输入问题、论文标题或关键词。</p>
 
           <div class="paper-search-box">
             <el-input
@@ -273,8 +273,8 @@
       <div class="section-shell interactive-layout">
         <div class="interactive-copy">
           <span class="section-index">03 · 实验</span>
-          <h2>知识不只用来看，更要亲手改变它</h2>
-          <p>互动 JSON 将实验参数、可视化和课时内容组合在一起。拖动学习率，直接观察梯度下降从收敛到震荡的变化。</p>
+          <h2>学习率实验</h2>
+          <p>改变学习率，观察参数如何收敛或振荡。</p>
           <div class="interactive-facts">
             <span><strong>0.01—1.20</strong><small>学习率范围</small></span>
             <span><strong>18</strong><small>轨迹步骤</small></span>
@@ -300,10 +300,10 @@
         <header class="section-heading">
           <div>
             <span class="section-index">04 · 备课</span>
-            <h2>把资料交给 Agent，把判断留给教师</h2>
+            <h2>备课与出题</h2>
           </div>
           <div class="prep-intro">
-            <p>自然语言、PPT 与课程文件进入同一个备课工作流，生成内容可继续编辑并导入对应教学模块。</p>
+            <p>选择课程资料，生成可编辑的讲义、实验和题目。</p>
             <el-button type="primary" size="large" @click="openPath('/resource-gen')">
               打开智能备课 <el-icon><ArrowRight /></el-icon>
             </el-button>
@@ -334,12 +334,12 @@
 
     <section class="closing-section" data-reveal>
       <div class="section-shell closing-shell">
-        <h2>学习、研究、实验与创造，在一处自然衔接。</h2>
+        <h2>进入智教云环</h2>
         <div class="closing-actions">
           <el-button type="primary" size="large" @click="handleGetStarted">
             {{ userStore.isLoggedIn ? '返回工作台' : '现在开始' }} <el-icon><ArrowRight /></el-icon>
           </el-button>
-          <el-button size="large" @click="handleAgentPrompt">与 Agent 对话</el-button>
+          <el-button size="large" @click="handleAgentPrompt">向助教提问</el-button>
         </div>
       </div>
     </section>

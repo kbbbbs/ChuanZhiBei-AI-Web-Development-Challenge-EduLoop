@@ -32,8 +32,17 @@ public class TeacherApplicationController {
         return Result.success(service.list(status, keyword, pageNum, pageSize));
     }
 
+    @GetMapping("/{id}")
+    public Result detail(@PathVariable Integer id) {
+        return Result.success(service.detail(id));
+    }
+
     @PostMapping("/{id}/review")
     public Result review(@PathVariable Integer id, @Valid @RequestBody TeacherApplicationReviewRequest request) {
-        return Result.success(service.review(id, request));
+        try {
+            return Result.success(service.review(id, request));
+        } catch (TeacherApplicationService.AlreadyReviewed conflict) {
+            return Result.error("409", conflict.getMessage());
+        }
     }
 }

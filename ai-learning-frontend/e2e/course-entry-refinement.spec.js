@@ -39,7 +39,7 @@ async function setup(page, { stage = 'CONTENT', mode = null, prepared = false, r
     if (path === '/courses/41' || path === '/courses/41/setup') return ok(course)
     if (path === '/courses' && request.method() === 'POST') { course={...course,...body,setupStage:'MATERIALS'};return ok(course) }
     if (path === '/categories') return ok([{ id: 1, name: '人工智能' }])
-    if (path === '/api/rag/courses/41/knowledge-base') return ok({ id: 'kb', course_id: 41, owner_id: 7 })
+    if (path === '/api/rag/courses/41/knowledge-base/current') return ok({ id: 'kb', course_id: 41, owner_id: 7 })
     if (path.endsWith('/documents')) return ok([{ id: 'file', file_name: '课件.pdf', page_count: 2, parse_status: 'success' }])
     if (path === '/api/preparations') return ok([project()])
     if (path === '/api/preparations/21') return ok(project())
@@ -57,7 +57,7 @@ async function setup(page, { stage = 'CONTENT', mode = null, prepared = false, r
 
 test('creation basic step has only Exit and Next and saves a draft on exit',async({page})=>{
  const calls=await setup(page,{stage:'BASIC'});await page.goto('/courses/41')
- await expect(page.locator('.form-actions').getByRole('button')).toHaveText(['退出','下一步'])
+ await expect(page.locator('.form-actions').getByRole('button')).toHaveText(['退出','下一步，上传课程资料'])
  await page.getByRole('button',{name:'退出',exact:true}).click();await expect(page).toHaveURL(/courses\/drafts$/)
  expect(calls.some(c=>c.path==='/courses/41'&&c.method==='PUT')).toBe(true)
 })
@@ -74,17 +74,16 @@ test('materials next opens generation directly and cancelling skips to explicit 
  expect(calls.some(c=>c.body?.contentMode==='MANUAL')).toBe(true)
 })
 
-test('new course has two actions and Exit saves valid fields as a server draft',async({page})=>{
+test('Exit before Next leaves valid fields unsaved',async({page})=>{
  const calls=await setup(page);await page.goto('/courses/create')
- await expect(page.locator('.form-actions').getByRole('button')).toHaveText(['退出','下一步'])
+ await expect(page.locator('.form-actions').getByRole('button')).toHaveText(['退出','下一步，上传课程资料'])
  await page.getByPlaceholder('请输入课程名称').fill('退出保存测试')
  await page.locator('.el-form-item').filter({hasText:'课程分类'}).locator('.el-select__wrapper').click();await page.getByRole('option',{name:'人工智能',exact:true}).click()
  await page.getByRole('button',{name:'退出',exact:true}).click();await expect(page).toHaveURL(/courses\/drafts$/)
- expect(calls.filter(c=>c.path==='/courses'&&c.method==='POST')).toHaveLength(1)
- expect(calls.find(c=>c.path==='/courses'&&c.method==='POST').body.status).toBe(2)
+ expect(calls.filter(c=>c.path==='/courses'&&c.method==='POST')).toHaveLength(0)
 })
-test('exiting an unfinished form keeps local fields and allows leaving',async({page})=>{
+test('exiting an unfinished form leaves no browser draft',async({page})=>{
  await setup(page);await page.goto('/courses/create');await page.getByPlaceholder('请输入课程名称').fill('尚未选择分类')
  await page.getByRole('button',{name:'退出',exact:true}).click();await expect(page).toHaveURL(/courses\/drafts$/)
- await page.goto('/courses/create');await expect(page.getByPlaceholder('请输入课程名称')).toHaveValue('尚未选择分类')
+ await page.goto('/courses/create');await expect(page.getByPlaceholder('请输入课程名称')).toHaveValue('')
 })

@@ -21,8 +21,10 @@ import java.util.function.Supplier;
 /** Explicit probes use only generated test text, never course files or credentials in output. */
 @Service
 public class RuntimeModelCapabilityService {
+    private static final List<String> ROLES = List.of("generation","planning","embedding","ocr");
     public record ModelStatus(String role, String configuration, String model,
-                              int declaredContextWindowTokens, boolean adapterImplemented) {}
+                              int declaredContextWindowTokens, boolean adapterImplemented,
+                              Boolean inheritsGeneration) {}
     public record Check(String name, String status, String detail, long latencyMs, int testedCharacters) {}
     public record ProbeReport(String role, String status, List<Check> checks) {}
     private final RuntimeModelProperties properties;
@@ -41,11 +43,25 @@ public class RuntimeModelCapabilityService {
 
     /** No network activity and no endpoint/key field. Configuration does not establish capability. */
     public List<ModelStatus> status() {
-        return List.of("generation","planning","embedding","ocr").stream().map(role -> {
+        return ROLES.stream().map(role -> {
             var endpoint=properties.endpoint(role);
-            return new ModelStatus(role,RuntimeModelPolicy.status(endpoint),endpoint.getModel(),
-                    endpoint.getContextWindowTokens(),true);
+            return new ModelStatus(role,RuntimeModelPolicy.status(endpoint),displayName(endpoint.getModel()),
+                    endpoint.getContextWindowTokens(),true,
+                    "planning".equals(role) ? properties.getPlanningInheritsGeneration() : null);
         }).toList();
+    }
+
+    // A pasted URL or credential in the model-name field must not appear on the overview.
+    private String displayName(String name) {
+        if (name.isBlank() || name.length() > 200 || name.contains("://")
+                || name.indexOf('?') >= 0 || name.indexOf('@') >= 0) return "";
+        for (String role : ROLES) {
+            var endpoint = properties.endpoint(role);
+            String key = endpoint.getApiKey();
+            if (!key.isBlank() && (name.equals(key) || key.length() >= 8 && name.contains(key))) return "";
+            if (name.equals(endpoint.getBaseUrl())) return "";
+        }
+        return name;
     }
 
     public ProbeReport probe(String role) {
@@ -119,7 +135,8 @@ public class RuntimeModelCapabilityService {
         long started=System.nanoTime();
         String state="PASS",detail="OBSERVED_AT_TESTED_SIZE_ONLY";
         try { if(!run.get()) {state="FAIL";detail="UNEXPECTED_RESPONSE";} }
-        catch(Exception e) {state="FAIL";detail=e instanceof ModelConfigurationException config?config.code():
+        catch(Exception e) {state="FAIL";detail=e instanceof RagEmbeddingClient.ProviderFailure provider?provider.code():
+                e instanceof ModelConfigurationException config?config.code():
                 e instanceof ModelInvocationException invocation?invocation.code():"MODEL_CALL_FAILED";}
         return new Check(name,state,detail,Duration.ofNanos(System.nanoTime()-started).toMillis(),characters);
     }

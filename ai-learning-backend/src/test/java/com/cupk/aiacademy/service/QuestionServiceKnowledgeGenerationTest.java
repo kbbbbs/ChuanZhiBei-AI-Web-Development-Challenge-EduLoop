@@ -9,8 +9,7 @@ import com.cupk.aiacademy.common.Result;
 import com.cupk.aiacademy.dto.GenerateQuestionsFromKbRequest;
 import com.cupk.aiacademy.dto.QuestionRequestDTO;
 import com.cupk.aiacademy.mapper.AgentDefinitionMapper;
-import com.cupk.aiacademy.mapper.ExamAnswerMapper;
-import com.cupk.aiacademy.mapper.ExamPaperQuestionMapper;
+import org.springframework.jdbc.core.JdbcTemplate;
 import com.cupk.aiacademy.mapper.QuestionMapper;
 import com.cupk.aiacademy.preparation.PreparationModelGateway;
 import com.cupk.aiacademy.pojo.AgentDefinition;
@@ -38,7 +37,7 @@ class QuestionServiceKnowledgeGenerationTest {
     private final QuestionService service = new QuestionService(
             mock(QuestionMapper.class), new ObjectMapper(), rag, permissions,
             mock(AgentChatService.class), definitions,
-            mock(ExamPaperQuestionMapper.class), mock(ExamAnswerMapper.class), chatModel, modelGateway);
+            mock(JdbcTemplate.class), chatModel, modelGateway);
 
     @Test
     void usesNativeSourceChunksAndPersistsActualGenerationReferences() {

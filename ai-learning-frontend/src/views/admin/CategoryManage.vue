@@ -1,11 +1,12 @@
 <template>
-  <div class="category-manage workspace-page workspace-page--narrow">
-    <PageHeader eyebrow="教学运营" title="分类管理" description="维护课程分类。分类被课程引用时，删除结果以服务端返回为准。">
+  <div class="category-manage workspace-page operations-page workspace-page--narrow">
+    <PageHeader title="分类管理">
       <template #actions>
         <el-button type="primary" @click="handleCreate">新增分类</el-button>
       </template>
     </PageHeader>
 
+    <p v-if="removeError" role="alert" class="operation-error">{{ removeError }}</p>
     <section class="filter-panel" aria-label="筛选分类">
       <el-form :inline="true" :model="searchForm" @submit.prevent>
         <el-form-item label="关键词">
@@ -28,11 +29,19 @@
     />
 
     <section v-else class="table-panel" aria-label="分类列表">
-      <el-table :data="categories" stripe v-loading="loading">
+      <el-table :data="categories" v-loading="loading">
         <template #empty><AppEmpty /></template>
-        <el-table-column prop="id" label="ID" width="80" />
-        <el-table-column prop="name" label="分类名称" min-width="160" />
-        <el-table-column prop="description" label="描述" min-width="220" />
+        <el-table-column v-if="narrow" label="分类名称">
+          <template #default="{ row }">
+            <span class="row-title">{{ row.name }}</span>
+            <small class="row-hint">{{ row.description }}</small>
+          </template>
+        </el-table-column>
+        <template v-else>
+          <el-table-column prop="id" label="ID" width="80" />
+          <el-table-column prop="name" label="分类名称" min-width="160" />
+          <el-table-column prop="description" label="描述" min-width="220" />
+        </template>
         <el-table-column label="操作" :width="narrow ? ROW_SHEET_COLUMN_WIDTH : 200" fixed="right">
           <template #default="{ row }">
             <RowActions :label="row.name || `分类 ${row.id}`">
@@ -44,11 +53,12 @@
       </el-table>
 
       <el-pagination
+        v-if="pagination.pageNum > 1 || filteredCategories.length > pagination.pageSize"
         v-model:current-page="pagination.pageNum"
         v-model:page-size="pagination.pageSize"
         :total="filteredCategories.length"
         :page-sizes="[5, 10, 20, 50]"
-        layout="total, sizes, prev, pager, next, jumper"
+        :layout="narrow ? 'total, prev, pager, next' : 'total, sizes, prev, pager, next, jumper'"
         @size-change="handleSizeChange"
       />
     </section>
@@ -192,19 +202,21 @@ const handleSubmit = async () => {
   }
 }
 
+const removeError = ref('')
 const handleDelete = async (row) => {
-  const confirmed = await confirmDelete('确认删除此分类？')
+  removeError.value = ''
+  const confirmed = await confirmDelete(`删除课程分类「${row.name}」？删除后无法恢复。`, {confirmButtonText:'删除分类'})
   if (!confirmed) return
 
   loading.value = true
   try {
-    const res = await request.delete(`/categories/${row.id}`)
+    const res = requireSuccess(await request.delete(`/categories/${row.id}`))
     if (res.code === '200') {
       ElMessage.success('删除成功')
       loadCategories()
     }
   } catch (err) {
-    // 全局已提示
+    removeError.value = err?.message || '分类未删除，请核对关联课程后重试。'
   } finally {
     loading.value = false
   }

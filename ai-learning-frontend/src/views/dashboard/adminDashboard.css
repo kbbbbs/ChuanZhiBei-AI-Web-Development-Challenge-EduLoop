@@ -1,0 +1,50 @@
+.admin-dashboard {gap:22px}
+.admin-dashboard section,.group {min-width:0}
+ul {list-style:none;margin:0;padding:0}
+.service-note,.warning {display:flex;align-items:center;flex-wrap:wrap;gap:4px 12px;margin:6px 0}
+.service-note strong {color:var(--text-strong);font-weight:500}
+.service-note .attention,.attention {color:var(--caution);font-weight:600}
+.services,.metrics {display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:1px;margin-top:14px}
+.services {border-top:1px solid var(--line-subtle);padding:16px 0 4px;gap:12px 0}
+.services li,.metrics>div {padding-inline:clamp(12px,1.4vw,20px)}
+.services li+li,.metrics>div+div {border-left:1px solid var(--line-default)}
+.services h3 {font-size:15px;margin-bottom:3px}
+small {font-size:13px}
+.services small {display:inline-block;margin-left:8px}
+.reviews {border-block:1px solid var(--line-subtle);padding:16px 0}
+.reviews:has(.empty) {padding:9px 0}
+.empty {flex-wrap:nowrap;gap:6px}
+.empty a {flex:none}
+.empty span {color:var(--text-subtle)}
+.applicants {margin-top:8px}
+.applicants li+li {border-top:1px solid var(--line-subtle)}
+.applicants a {width:100%;padding:10px 0;gap:18px}
+.applicants strong {color:var(--text-strong);font-weight:500}
+.applicants span {margin-left:auto;flex:none}
+.count {margin-left:4px;font-variant-numeric:tabular-nums}
+.metrics>div {display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.metrics>div:first-child {padding-left:0}
+.metrics a {display:grid;gap:2px;color:var(--text-subtle);line-height:1.5}
+.metrics strong {font-size:24px;font-weight:600;font-variant-numeric:tabular-nums;color:var(--text-strong)}
+.resources {display:grid;grid-template-columns:minmax(0,1fr);gap:0}
+.group {display:grid;grid-template-columns:122px minmax(0,1fr);gap:14px;border-top:1px solid var(--line-subtle);padding:12px 0;align-items:baseline}
+.group h3 {font-size:15px;font-weight:500}
+.actions {display:flex;gap:3px 22px;flex-wrap:wrap}
+.actions a {color:var(--text-body)}
+.actions a:hover {color:var(--accent)}
+@media(max-width:920px) {
+  .services,.metrics {grid-template-columns:repeat(2,minmax(0,1fr));row-gap:12px}
+  .services li:nth-child(odd),.metrics>div:nth-child(odd) {border:none}
+  .metrics>div:nth-child(odd) {padding-left:0}
+  .metrics>div:nth-child(even) {padding-right:0}
+}
+@media(max-width:640px) {
+  .admin-dashboard {gap:18px}
+  .services li {padding-inline:12px}
+  .services small {margin-left:0;display:block}
+  .group {grid-template-columns:minmax(0,1fr);gap:4px}
+  .actions {gap:3px 16px}
+  .applicants a {gap:10px}
+  .applicants small {font-size:12px}
+  .metrics a,.empty span,.empty a {font-size:13px}
+}

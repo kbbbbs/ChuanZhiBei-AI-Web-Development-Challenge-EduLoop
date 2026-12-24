@@ -34,54 +34,16 @@
     </header>
 
     <div class="app-body">
-      <aside
-        v-if="showSidebar"
-        class="app-sidebar"
-        :class="{ 'is-rail': sidebarCollapsed }"
-        aria-label="工作台导航"
-      >
+      <div class="app-stage">
         <WorkspaceNav
+          v-if="hasNavigation && !hideChrome && !isPublicHome && !inExam"
+          :key="userStore.roleCode + ':' + userStore.userId"
           :groups="navigationGroups"
           :active-path="activePath"
-          :rail="sidebarCollapsed"
-          collapsible
-          @toggle-rail="toggleSidebar"
+          :breadcrumbs="breadcrumbs"
+          :focused="isFocusedPage"
+          @navigate="focusMain"
         />
-      </aside>
-
-      <div class="app-stage">
-        <header v-if="showTopbar" class="app-topbar">
-          <div class="topbar-start">
-            <button
-              v-if="hasNavigation && !showSidebar"
-              type="button"
-              class="menu-button"
-              aria-label="打开导航菜单"
-              @click="navigationDrawerOpen = true"
-            >
-              <el-icon :size="20" aria-hidden="true"><MenuIcon /></el-icon>
-            </button>
-            <button
-              v-if="!showSidebar"
-              type="button"
-              class="topbar-brand"
-              aria-label="EduLoop 智教云环"
-              @click="handleBrandEntry"
-            >
-              <BrandMark :compact="isCompact" :size="30" />
-            </button>
-            <nav v-if="breadcrumbs.length" class="breadcrumbs" aria-label="当前位置">
-              <ol>
-                <li v-for="(crumb, index) in breadcrumbs" :key="crumb.title">
-                  <router-link v-if="crumb.path && index < breadcrumbs.length - 1" :to="crumb.path">{{ crumb.title }}</router-link>
-                  <span v-else :aria-current="index === breadcrumbs.length - 1 ? 'page' : undefined">{{ crumb.title }}</span>
-                </li>
-              </ol>
-            </nav>
-          </div>
-          <HeaderActions />
-        </header>
-
         <main
           id="main-content"
           ref="layoutMainRef"
@@ -92,27 +54,16 @@
           @wheel.passive="cancelHomeScroll"
           @touchstart.passive="cancelHomeScroll"
         >
-          <router-view />
+          <div v-if="showScopeNotice" class="scope-notice" role="status">
+            <span>{{ teaching.error || '链接中的课程或教学班不可用，请重新选择。' }}</span>
+            <router-link to="/console">重新选择教学范围</router-link>
+          </div>
+          <router-view :key="userStore.roleCode + ':' + userStore.userId" />
         </main>
       </div>
     </div>
 
-    <el-drawer
-      v-model="navigationDrawerOpen"
-      direction="ltr"
-      title="导航菜单"
-      size="min(296px, 88vw)"
-      :with-header="false"
-      class="navigation-drawer"
-    >
-      <WorkspaceNav
-        :groups="navigationGroups"
-        :active-path="activePath"
-        @navigate="navigationDrawerOpen = false"
-      />
-    </el-drawer>
-
-    <AgentFloatingAssistant />
+    <AgentFloatingAssistant v-if="!inExam" :key="userStore.roleCode + ':' + userStore.userId" />
   </div>
 </template>
 
@@ -121,47 +72,52 @@ import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRouter, useRoute } from 'vue-router'
 import { useUserStore } from '@/store/user'
 import { layoutChildren } from '@/router'
-import { buildNavigation, findNavigationEntry, resolveActivePath } from '@/layout/navigation'
+import { buildNavigation, navigationTarget, navigationCrumbs, resolveActivePath } from '@/layout/navigation'
+import { useTeachingContext, resetTeachingContext } from '@/composables/useTeachingContext'
 import AgentFloatingAssistant from '@/components/agent/AgentFloatingAssistant.vue'
 import BrandMark from '@/components/ui/BrandMark.vue'
 import HeaderActions from '@/layout/HeaderActions.vue'
 import WorkspaceNav from '@/layout/WorkspaceNav.vue'
-import { Menu as MenuIcon } from '@element-plus/icons-vue'
-
 const router = useRouter()
 const route = useRoute()
 const userStore = useUserStore()
-
-const COMPACT_QUERY = '(max-width: 1023px)'
-const compactMedia = window.matchMedia(COMPACT_QUERY)
-const isCompact = ref(compactMedia.matches)
-const sidebarCollapsed = ref(localStorage.getItem('layout-sidebar-collapsed') === 'true')
-const navigationDrawerOpen = ref(false)
 
 const hideChrome = computed(() => Boolean(route.meta?.hideChrome))
 const isPublicHome = computed(() => Boolean(route.meta?.publicHome))
 const isFocusedPage = computed(() => ['CourseLearn', 'ExamTaking'].includes(route.name) || Boolean(route.meta?.fullWidth))
 
-const navigationGroups = computed(() => (userStore.isLoggedIn ? buildNavigation(userStore.roleCode, layoutChildren) : []))
-const hasNavigation = computed(() => navigationGroups.value.length > 0)
-const activePath = computed(() => resolveActivePath(route))
-
-const showSidebar = computed(() => hasNavigation.value
-  && !hideChrome.value
-  && !isPublicHome.value
-  && !isFocusedPage.value
-  && !isCompact.value)
-const showTopbar = computed(() => !hideChrome.value && !isPublicHome.value)
-
-const breadcrumbs = computed(() => {
-  const entry = findNavigationEntry(navigationGroups.value, activePath.value)
-  const crumbs = []
-  if (entry && entry.group.id !== 'overview') crumbs.push({ title: entry.group.title })
-  if (entry) crumbs.push({ title: entry.item.title, path: entry.item.path })
-  const pageTitle = route.name === 'KnowledgeBase' && !userStore.isStudent ? '智能助手' : route.meta?.title
-  if (pageTitle && pageTitle !== entry?.item.title) crumbs.push({ title: pageTitle })
-  return crumbs
+const teaching = useTeachingContext()
+const showScopeNotice = computed(() => userStore.isTeacher && (teaching.invalidLink || teaching.error) &&
+  ['ExamList', 'HomeworkList', 'PaperList', 'HomeworkPaperList', 'QuestionList'].includes(route.name))
+watch(
+  () => [userStore.userId, userStore.roleCode, userStore.isLoggedIn, route.name,
+    route.params.id, route.params.classId, route.query.courseId, route.query.classId],
+  () => {
+    if (!userStore.isLoggedIn || !userStore.isTeacher) return resetTeachingContext()
+    if (hideChrome.value || isPublicHome.value) return
+    const courseId = route.name === 'CourseDetail' ? route.params.id : route.query.courseId
+    const classId = route.name === 'TeachingClassDetail' ? route.params.classId : route.query.classId
+    // Do not load every course and class on unrelated pages in a fresh tab.
+    if (courseId == null && classId == null && !teaching.ready && !teaching.loading &&
+      !['Home', 'LessonPreparation', 'CourseLibraries'].includes(route.name) && !teaching.hasSavedSelection(userStore)) return
+    void teaching.sync(userStore, { courseId, classId, courseOnly: route.name === 'Home' })
+  }, { immediate: true },
+)
+const navigationGroups = computed(() => {
+  if (!userStore.isLoggedIn) return []
+  return buildNavigation(userStore.roleCode, layoutChildren).map(group => ({
+    ...group, items: group.items.map(item => ({
+      ...item, to: navigationTarget(item.path, userStore.roleCode, teaching, route),
+    })),
+  }))
 })
+const hasNavigation = computed(() => navigationGroups.value.length > 0)
+const activePath = computed(() => resolveActivePath(route, userStore.roleCode))
+
+// The shared answer route is also used for homework, which keeps its menu.
+const inExam = computed(() => route.name === 'ExamTaking' && route.query.assessmentType !== 'HOMEWORK')
+
+const breadcrumbs = computed(() => navigationCrumbs(navigationGroups.value, route, userStore.roleCode))
 
 const activeHomeSection = ref('home-top')
 const homeNavItems = [
@@ -182,10 +138,6 @@ function focusMain() {
   layoutMainRef.value?.focus()
 }
 
-function handleCompactChange(event) {
-  isCompact.value = event.matches
-}
-
 function setHomeNavButtonRef(element, id) {
   if (element) homeNavButtonRefs.set(id, element)
   else homeNavButtonRefs.delete(id)
@@ -203,15 +155,6 @@ function updateHomeNavIndicator() {
     transform: `translateX(${button.offsetLeft}px)`,
     opacity: 1,
   }
-}
-
-function toggleSidebar() {
-  sidebarCollapsed.value = !sidebarCollapsed.value
-  localStorage.setItem('layout-sidebar-collapsed', String(sidebarCollapsed.value))
-}
-
-function handleBrandEntry() {
-  router.push(userStore.isLoggedIn ? '/console' : '/home')
 }
 
 async function scrollToHomeSection(id) {
@@ -299,7 +242,6 @@ function handleMainScroll() {
 watch(
   () => route.fullPath,
   async () => {
-    navigationDrawerOpen.value = false
     if (!isPublicHome.value) {
       activeHomeSection.value = 'home-top'
       return
@@ -323,7 +265,6 @@ watch(activeHomeSection, async () => {
 })
 
 onMounted(async () => {
-  compactMedia.addEventListener('change', handleCompactChange)
   window.addEventListener('resize', updateHomeNavIndicator)
   await nextTick()
   updateHomeNavIndicator()
@@ -332,7 +273,6 @@ onMounted(async () => {
 onBeforeUnmount(() => {
   if (scrollFrame !== null) window.cancelAnimationFrame(scrollFrame)
   if (homeScrollFrame !== null) window.cancelAnimationFrame(homeScrollFrame)
-  compactMedia.removeEventListener('change', handleCompactChange)
   window.removeEventListener('resize', updateHomeNavIndicator)
 })
 </script>
@@ -369,122 +309,12 @@ onBeforeUnmount(() => {
   min-height: 0;
 }
 
-.app-sidebar {
-  flex: 0 0 var(--sidebar-width);
-  width: var(--sidebar-width);
-  min-height: 0;
-  border-right: 1px solid var(--line-subtle);
-  transition: width .18s var(--ease-standard), flex-basis .18s var(--ease-standard);
-}
-
-.app-sidebar.is-rail {
-  flex-basis: var(--sidebar-rail-width);
-  width: var(--sidebar-rail-width);
-}
-
 .app-stage {
   flex: 1 1 auto;
   display: flex;
   flex-direction: column;
   min-width: 0;
   min-height: 0;
-}
-
-.app-topbar {
-  flex: 0 0 var(--topbar-height);
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--space-3);
-  min-width: 0;
-  padding: 0 var(--space-6);
-  background: var(--surface-base);
-  border-bottom: 1px solid var(--line-subtle);
-}
-
-.topbar-start {
-  display: flex;
-  align-items: center;
-  gap: var(--space-2);
-  flex: 1 1 auto;
-  min-width: 0;
-}
-
-.menu-button,
-.topbar-brand {
-  flex: 0 0 auto;
-  display: inline-flex;
-  align-items: center;
-  background: transparent;
-  border: 0;
-  border-radius: var(--radius-md);
-  cursor: pointer;
-}
-
-.menu-button {
-  justify-content: center;
-  width: 36px;
-  height: 36px;
-  padding: 0;
-  color: var(--text-strong);
-}
-
-.menu-button:hover {
-  background: var(--surface-hover);
-}
-
-.topbar-brand {
-  padding: 2px;
-  margin-right: var(--space-2);
-}
-
-.breadcrumbs {
-  min-width: 0;
-  overflow: hidden;
-}
-
-.breadcrumbs ol {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  margin: 0;
-  padding: 0;
-  list-style: none;
-  font-size: var(--text-sm);
-  white-space: nowrap;
-}
-
-.breadcrumbs li {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  min-width: 0;
-  color: var(--text-subtle);
-}
-
-.breadcrumbs li + li::before {
-  content: '/';
-  color: var(--line-strong);
-}
-
-.breadcrumbs li:last-child {
-  overflow: hidden;
-}
-
-.breadcrumbs li:last-child span {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  color: var(--text-strong);
-  font-weight: 600;
-}
-
-.breadcrumbs a {
-  color: inherit;
-  text-decoration: none;
-}
-
-.breadcrumbs a:hover {
-  color: var(--accent);
 }
 
 .layout-main {
@@ -495,6 +325,17 @@ onBeforeUnmount(() => {
   overflow: hidden auto;
   background: var(--surface-canvas);
 }
+
+.scope-notice {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  padding: var(--space-3) var(--space-4);
+  margin-bottom: var(--space-4);
+  border-radius: var(--radius-md);
+  background: var(--surface-accent);
+}
+.scope-notice a { color: var(--accent); }
 
 .layout-main:focus {
   outline: none;
@@ -594,7 +435,6 @@ onBeforeUnmount(() => {
 }
 
 @media (max-width: 1023px) {
-  .app-topbar,
   .public-header {
     padding: 0 var(--space-4);
   }
@@ -611,7 +451,6 @@ onBeforeUnmount(() => {
 }
 
 @media (max-width: 760px) {
-  .app-topbar,
   .public-header {
     padding: 0 var(--space-3);
   }
@@ -623,14 +462,6 @@ onBeforeUnmount(() => {
 
   .layout-main.public-main {
     padding: 0;
-  }
-
-  .breadcrumbs li:not(:last-child) {
-    display: none;
-  }
-
-  .breadcrumbs li + li::before {
-    content: none;
   }
 
   .home-nav {
@@ -660,15 +491,8 @@ onBeforeUnmount(() => {
     animation: none;
   }
 
-  .home-nav-indicator,
-  .app-sidebar {
+  .home-nav-indicator {
     transition: none;
   }
-}
-</style>
-
-<style>
-.navigation-drawer .el-drawer__body {
-  padding: 0;
 }
 </style>

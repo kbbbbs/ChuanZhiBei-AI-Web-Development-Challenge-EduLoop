@@ -102,9 +102,7 @@ public class ClassStudentController {
             return Result.error("404", "教学班不存在");
         }
         permissionService.requireClassTeacher(classId);
-        QueryWrapper<ClassStudent> queryWrapper = new QueryWrapper<>();
-        queryWrapper.eq("class_id", classId).orderByDesc("id");
-        return Result.success(classStudentMapper.selectList(queryWrapper));
+        return Result.success(classStudentMapper.roster(classId));
     }
 
     @GetMapping("/student/{studentId}")
@@ -136,6 +134,46 @@ public class ClassStudentController {
         permissionService.requireAdmin();
         ClassStudent classStudent = request == null ? null : request.toEntity();
         if (classStudent != null) lockClassCourse(classStudent.getClassId());
+        return insertMembership(classStudent);
+    }
+
+    // Teacher actions bind both identities to the URL. The general admin APIs
+    // still own record edits, including reassignment between classes.
+    @PostMapping("/class/{classId}/students/{studentId}")
+    @org.springframework.transaction.annotation.Transactional
+    public Result enroll(@PathVariable Integer classId, @PathVariable Integer studentId) {
+        lockOwnedClass(classId);
+        var student = userMapper.selectById(studentId);
+        if (student == null || !Integer.valueOf(1).equals(student.getStatus())) {
+            return Result.error("404", "学生账号不存在或已停用");
+        }
+        var member = new ClassStudent();
+        member.setClassId(classId);
+        member.setStudentId(studentId);
+        member.setStatus(1);
+        return insertMembership(member);
+    }
+
+    @DeleteMapping("/class/{classId}/students/{studentId}")
+    @org.springframework.transaction.annotation.Transactional
+    public Result withdraw(@PathVariable Integer classId, @PathVariable Integer studentId,
+                           @RequestParam Integer membershipId) {
+        lockOwnedClass(classId);
+        var current = classStudentMapper.selectForUpdate(membershipId);
+        if (current == null || !classId.equals(current.getClassId()) || !studentId.equals(current.getStudentId())) {
+            return Result.error("409", "名单已变更，请刷新后重新确认");
+        }
+        if (classStudentMapper.deleteById(membershipId) != 1) return Result.error("409", "该学生已移出本班");
+        bumpClassCourse(classId);
+        return Result.success();
+    }
+
+    private void lockOwnedClass(Integer classId) {
+        permissionService.requireClassTeacher(classId);
+        permissionService.requireClassTeacher(lockClassCourses(classId).getFirst());
+    }
+
+    private Result insertMembership(ClassStudent classStudent) {
         Result checkResult = checkClassStudent(classStudent, null);
         if (checkResult != null) {
             return checkResult;
@@ -232,21 +270,22 @@ public class ClassStudentController {
         lockClassCourses(classId);
     }
 
-    private void lockClassCourses(Integer... classIds) {
-        var classes = java.util.Arrays.stream(classIds).distinct().map(permissionService::getTeachingClass).toList();
-        classes.stream().map(TeachingClass::getCourseId).distinct().sorted().forEach(courseId ->
+    private java.util.List<TeachingClass> lockClassCourses(Integer... classIds) {
+        var classes = java.util.Arrays.stream(classIds).distinct().sorted().map(permissionService::getTeachingClass).toList();
+        classes.stream().map(TeachingClass::getCourseId).filter(java.util.Objects::nonNull).distinct().sorted().forEach(courseId ->
                 jdbc.queryForObject("SELECT id FROM t_course WHERE id=? FOR UPDATE", Integer.class, courseId));
-        for (TeachingClass teachingClass : classes) {
+        return classes.stream().map(teachingClass -> {
             TeachingClass current = classMapper.selectForUpdate(teachingClass.getId());
             if (current == null || !java.util.Objects.equals(current.getCourseId(), teachingClass.getCourseId())) {
                 throw new com.cupk.aiacademy.common.BusinessException("教学班归属已更新，请刷新后重试");
             }
-        }
+            return current;
+        }).toList();
     }
 
     private void bumpClassCourse(Integer classId) {
         TeachingClass teachingClass = classMapper.selectById(classId);
-        jdbc.update("UPDATE t_course SET workflow_version=COALESCE(workflow_version,0)+1 WHERE id=?", teachingClass.getCourseId());
+        if (teachingClass.getCourseId() != null) jdbc.update("UPDATE t_course SET workflow_version=COALESCE(workflow_version,0)+1 WHERE id=?", teachingClass.getCourseId());
     }
 
     private void checkReadPermission(ClassStudent classStudent) {

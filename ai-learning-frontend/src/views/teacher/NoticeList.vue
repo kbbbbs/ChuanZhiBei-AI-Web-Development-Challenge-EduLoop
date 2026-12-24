@@ -1,10 +1,7 @@
 ﻿<template>
-  <div class="notice-list workspace-page">
+  <div class="notice-list workspace-page operations-page">
     <PageHeader
-      :eyebrow="canEdit ? '通知与记录' : '校园事务'"
-      :title="canEdit ? '通知管理' : '通知公告'"
-      :description="canEdit ? '发布全站或教学班通知，撤回后学生不再看到。' : '查看全站和所在教学班的通知。'"
-    >
+      :title="canEdit ? '通知管理' : '通知公告'">
       <template v-if="canEdit" #actions>
         <el-button type="primary" @click="handleCreate">发布通知</el-button>
       </template>
@@ -41,30 +38,39 @@
     />
 
     <section v-else class="table-panel" aria-label="通知列表">
-      <el-table :data="noticeList" stripe v-loading="loading">
-        <el-table-column prop="id" label="ID" width="80" />
-        <el-table-column prop="title" label="通知标题" min-width="180" show-overflow-tooltip />
-        <el-table-column prop="noticeType" label="类型" width="110">
+      <el-table :data="noticeList" v-loading="loading">
+        <el-table-column v-if="narrow" label="通知标题">
           <template #default="{ row }">
-            {{ noticeTypeLabel(row.noticeType) }}
+            <span class="row-title">{{ row.title }}</span>
+            <small class="row-hint">{{ [audience(row.classId),noticeTypeLabel(row.noticeType),row.status === 1 ? '已发布' : '已撤回'].join(' · ') }}</small>
+            <small class="row-hint">{{ formatLocalDateTime(row.createTime) }}</small>
           </template>
         </el-table-column>
-        <el-table-column label="教学班" width="120">
-          <template #default="{ row }">
-            {{ row.classId ? row.classId : '全站' }}
-          </template>
-        </el-table-column>
-        <el-table-column label="发布时间" width="180">
-          <template #default="{ row }">
-            {{ formatLocalDateTime(row.createTime) }}
-          </template>
-        </el-table-column>
-        <el-table-column label="状态" width="100">
-          <template #default="{ row }">
-            <el-tag v-if="row.status === 1" type="success">已发布</el-tag>
-            <el-tag v-else type="info">已撤回</el-tag>
-          </template>
-        </el-table-column>
+        <template v-else>
+          <el-table-column prop="id" label="ID" width="80" />
+          <el-table-column prop="title" label="通知标题" min-width="180" show-overflow-tooltip />
+          <el-table-column prop="noticeType" label="类型" width="110">
+            <template #default="{ row }">
+              {{ noticeTypeLabel(row.noticeType) }}
+            </template>
+          </el-table-column>
+          <el-table-column label="教学班" width="120">
+            <template #default="{ row }">
+              {{ audience(row.classId) }}
+            </template>
+          </el-table-column>
+          <el-table-column label="发布时间" width="180">
+            <template #default="{ row }">
+              {{ formatLocalDateTime(row.createTime) }}
+            </template>
+          </el-table-column>
+          <el-table-column label="状态" width="100">
+            <template #default="{ row }">
+              <el-tag v-if="row.status === 1" type="success">已发布</el-tag>
+              <el-tag v-else type="info">已撤回</el-tag>
+            </template>
+          </el-table-column>
+        </template>
         <el-table-column label="操作" :width="narrow ? ROW_SHEET_COLUMN_WIDTH : canEdit ? 260 : 120" fixed="right">
           <template #default="{ row }">
             <RowActions :label="row.title || `通知 ${row.id}`">
@@ -80,11 +86,12 @@
       </el-table>
 
       <el-pagination
+        v-if="pagination.pageNum > 1 || pagination.total > pagination.pageSize"
         v-model:current-page="pagination.pageNum"
         v-model:page-size="pagination.pageSize"
         :total="pagination.total"
         :page-sizes="[5, 10, 20, 50]"
-        layout="total, sizes, prev, pager, next, jumper"
+        :layout="narrow ? 'total, prev, pager, next' : 'total, sizes, prev, pager, next, jumper'"
         @current-change="loadNotices"
         @size-change="handleSizeChange"
       />
@@ -123,7 +130,7 @@
           </el-select>
         </el-form-item>
         <el-form-item label="教学班">
-          <el-select v-model="form.classId" placeholder="不选表示全站通知" clearable>
+          <el-select v-model="form.classId" placeholder="全站（所有班级）" clearable>
             <el-option v-for="cls in classList" :key="cls.id" :label="cls.className" :value="cls.id" />
           </el-select>
         </el-form-item>
@@ -132,7 +139,7 @@
         </el-form-item>
         <el-form-item label="状态">
           <el-radio-group v-model="form.status">
-            <el-radio :label="1">已发布</el-radio>
+            <el-radio :value="1">已发布</el-radio>
             <el-radio v-if="form.id" :label="0">已撤回</el-radio>
           </el-radio-group>
         </el-form-item>
@@ -161,7 +168,7 @@ import { getTeachingClasses } from '@/api/teachingClass'
 import { formatLocalDateTime, getRecords, getTotal, requireSuccess, scopedTeacherParams } from '@/utils/apiHelpers'
 
 const userStore = useUserStore()
-const { confirmDelete } = useConfirm()
+const { confirmDelete, confirmSubmit } = useConfirm()
 const formRef = ref(null)
 const narrow = useNarrowScreen()
 
@@ -270,6 +277,11 @@ const handleView = async (row) => {
   }
 }
 
+function audience(id) {
+  if (!id) return '全站'
+  return classList.value.find(entry => String(entry.id) === String(id))?.className || '教学班 #' + id
+}
+
 const resetForm = () => {
   form.id = null
   form.classId = null
@@ -298,9 +310,9 @@ const handleEdit = (row) => {
 }
 
 const handleSubmit = async () => {
-  if (!formRef.value) return
+  if (!formRef.value || submitLoading.value) return
   await formRef.value.validate(async (valid) => {
-    if (!valid) return
+    if (!valid || submitLoading.value) return
     submitLoading.value = true
     try {
       const payload = {
@@ -310,9 +322,20 @@ const handleSubmit = async () => {
         classId: form.classId || null,
         status: form.status
       }
+      const withdrawing = payload.status === 0
+      const scope = audience(payload.classId)
+      if (withdrawing || !payload.classId) {
+        const message = withdrawing ? `撤回「${payload.title}」？${scope}将不再看到这条通知。`
+          : `向全站发布「${payload.title}」？所有班级都能看到这条通知。`
+        if (!await confirmSubmit(message, {
+          title: withdrawing ? '撤回通知' : '全站通知',
+          confirmButtonText: withdrawing ? '确认撤回' : '确认发布',
+          type: 'warning'
+        })) return
+      }
       const res = form.id ? await updateNotice(form.id, payload) : await createNotice(payload)
       if (res.code === '200') {
-        ElMessage.success(form.id ? '通知已修改' : '通知已发布')
+        ElMessage.success(withdrawing ? '通知已撤回' : form.id ? '通知已修改' : '通知已发布')
         dialogVisible.value = false
         resetAndLoad()
       }
@@ -325,17 +348,20 @@ const handleSubmit = async () => {
 }
 
 const handleDelete = async (row) => {
-  await confirmDelete(`确定删除通知「${row.title}」吗？`, async () => {
-    try {
-      const res = await deleteNotice(row.id)
-      if (res.code === '200') {
-        ElMessage.success('通知已删除')
-        resetAndLoad()
-      }
-    } catch (e) {
-      // 全局已提示
-    }
-  })
+  if (submitLoading.value || !canEdit.value) return
+  submitLoading.value = true
+  try {
+    const ok = await confirmDelete(`删除${audience(row.classId)}通知「${row.title}」？删除后无法恢复。`,
+      { confirmButtonText: '删除通知' })
+    if (!ok) return
+    requireSuccess(await deleteNotice(row.id))
+    ElMessage.success('通知已删除')
+    resetAndLoad()
+  } catch {
+    // 失败保留当前列表，错误由请求层显示。
+  } finally {
+    submitLoading.value = false
+  }
 }
 
 onMounted(async () => {

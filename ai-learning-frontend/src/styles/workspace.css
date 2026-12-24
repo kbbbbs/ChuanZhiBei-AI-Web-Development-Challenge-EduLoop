@@ -16,6 +16,21 @@
   margin-bottom: 0;
 }
 
+/* Students and teachers share the same text scale in lesson and preview views. */
+.lesson-main-col .lesson-main-card .lesson-header h1 {
+  font-size: var(--reading-title);
+}
+
+.lesson-main-card .lesson-header .lesson-context {
+  font-size: var(--reading-meta);
+}
+
+.lesson-main-card .lesson-blocks .reading,
+.lesson-main-card .lesson-page .markdown-body {
+  font-family: var(--font-reading);
+  font-size: var(--reading-body);
+}
+
 /* Filter strip above a result set. */
 .filter-panel {
   padding: var(--space-4) var(--space-5);
@@ -154,7 +169,7 @@
   display: block;
   margin-top: 2px;
   color: var(--text-subtle);
-  font-size: var(--text-xs);
+  font-size: var(--list-meta);
   line-height: 1.5;
   overflow-wrap: anywhere;
 }
@@ -356,4 +371,71 @@
   .table-panel > .pagination {
     justify-content: center;
   }
+}
+
+/* List pages share a single work surface. Keep filters visually attached to their results. */
+.operations-page .filter-panel,
+.operations-page .table-panel,
+.operations-page .surface-card {
+  padding: 0;
+  box-shadow: none;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+}
+.operations-page .surface-card {
+  border-top: 1px solid var(--line-subtle);
+  padding-block: var(--space-4);
+}
+.operations-page > .filter-panel {
+  padding-block: 2px;
+}
+.operations-page .table-panel .el-table {
+  --el-table-header-bg-color: var(--surface-sunken);
+  --el-table-row-hover-bg-color: var(--surface-hover);
+  font-size: var(--list-body);
+}
+.operations-page .table-panel .el-table td.el-table__cell {
+  height: var(--list-row-height);
+  border-bottom: 1px solid var(--line-subtle);
+}
+.operations-page .table-panel .el-table th.el-table__cell {
+  font-size: var(--list-meta);
+  font-weight: 550;
+  color: var(--text-subtle);
+}
+.operations-page .table-panel .el-table .el-button:not(:disabled) {
+  background: transparent;
+  border: 0;
+  padding-inline: 6px;
+  color: var(--accent);
+  font-size: 14px;
+  box-shadow: none;
+}
+.operations-page .table-panel .el-table .el-button.el-button--danger { color: var(--critical); }
+.operations-page .table-panel .el-table .el-button:hover { text-decoration: underline; }
+.operations-page .operation-error { margin: 0; color: var(--critical); }
+.el-message-box__message p { white-space: pre-line; overflow-wrap: anywhere; }
+@media (max-width: 720px) {
+  .operations-page .table-panel .el-table .el-button { min-height: 44px; min-width: 44px; }
+  .operations-page .filter-panel .el-form--inline { gap: 10px; }
+  .operations-page .filter-panel .el-form--inline .el-form-item__content { min-width: 0; }
+}
+
+.operations-page .row-title,
+.operations-page .row-hint {
+  display: block;
+  overflow-wrap: anywhere;
+  white-space: normal;
+}
+.operations-page .row-title { color: var(--text-strong); font-weight: 550; }
+.operations-page .row-hint { font-size: var(--list-meta); color: var(--text-subtle); line-height: 1.65; }
+.operations-page .row-hint:empty { display: none; }
+@media (max-width: 720px) {
+  .operations-page > .workspace-page-header .header-copy { flex: 1 1 auto; }
+  .operations-page > .workspace-page-header .el-button,
+  .operations-page .filter-panel .el-button,
+  .operations-page .filter-panel .el-select__wrapper,
+  .operations-page .filter-panel .el-input__wrapper { min-height: 40px; }
+  .operations-page .filter-panel input { font-size: 16px; }
 }

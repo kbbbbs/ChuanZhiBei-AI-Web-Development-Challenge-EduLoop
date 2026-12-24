@@ -14,6 +14,8 @@ public class RuntimeModelProperties {
     private Endpoint planning = new Endpoint();
     private Endpoint embedding = new Endpoint();
     private Endpoint ocr = new Endpoint();
+    // Null for direct launches without provenance from the installation worker.
+    private Boolean planningInheritsGeneration;
 
     public Endpoint endpoint(String role) {
         return switch (role) {

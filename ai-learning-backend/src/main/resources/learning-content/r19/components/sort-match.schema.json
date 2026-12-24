@@ -1,0 +1,170 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://schemas.eduloop.invalid/interactive/v2/components/sort-match.schema.json",
+  "title": "Sort, match and classify configuration",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "mode",
+    "items",
+    "grading"
+  ],
+  "properties": {
+    "mode": {
+      "enum": [
+        "order",
+        "match",
+        "classify"
+      ]
+    },
+    "items": {
+      "type": "array",
+      "minItems": 2,
+      "maxItems": 12,
+      "uniqueItems": true,
+      "items": {
+        "$ref": "#/$defs/labeledItem"
+      }
+    },
+    "targets": {
+      "type": "array",
+      "minItems": 2,
+      "maxItems": 12,
+      "uniqueItems": true,
+      "items": {
+        "$ref": "#/$defs/labeledItem"
+      }
+    },
+    "grading": {
+      "oneOf": [
+        {
+          "$ref": "#/$defs/orderGrading"
+        },
+        {
+          "$ref": "#/$defs/targetGrading"
+        }
+      ]
+    }
+  },
+  "if": {
+    "properties": {
+      "mode": {
+        "const": "order"
+      }
+    },
+    "required": [
+      "mode"
+    ]
+  },
+  "then": {
+    "not": {
+      "required": [
+        "targets"
+      ]
+    },
+    "properties": {
+      "grading": {
+        "$ref": "#/$defs/orderGrading"
+      }
+    }
+  },
+  "else": {
+    "required": [
+      "targets"
+    ],
+    "properties": {
+      "grading": {
+        "$ref": "#/$defs/targetGrading"
+      }
+    }
+  },
+  "$defs": {
+    "id": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 64,
+      "pattern": "^[a-z][a-z0-9]*(?:[-_][a-z0-9]+)*$"
+    },
+    "label": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 120
+    },
+    "text": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 1200
+    },
+    "labeledItem": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "label"
+      ],
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/id"
+        },
+        "label": {
+          "$ref": "#/$defs/label"
+        }
+      }
+    },
+    "orderGrading": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "correctOrder",
+        "correctFeedback",
+        "incorrectFeedback"
+      ],
+      "properties": {
+        "correctOrder": {
+          "type": "array",
+          "minItems": 2,
+          "maxItems": 12,
+          "uniqueItems": true,
+          "items": {
+            "$ref": "#/$defs/id"
+          }
+        },
+        "correctFeedback": {
+          "$ref": "#/$defs/text"
+        },
+        "incorrectFeedback": {
+          "$ref": "#/$defs/text"
+        }
+      }
+    },
+    "targetGrading": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "correctTargets",
+        "correctFeedback",
+        "incorrectFeedback"
+      ],
+      "properties": {
+        "correctTargets": {
+          "type": "object",
+          "minProperties": 2,
+          "maxProperties": 12,
+          "propertyNames": {
+            "$ref": "#/$defs/id"
+          },
+          "additionalProperties": {
+            "$ref": "#/$defs/id"
+          }
+        },
+        "correctFeedback": {
+          "$ref": "#/$defs/text"
+        },
+        "incorrectFeedback": {
+          "$ref": "#/$defs/text"
+        }
+      }
+    }
+  }
+}
+

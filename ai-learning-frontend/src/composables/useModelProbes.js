@@ -39,6 +39,9 @@ export function useModelProbes() {
 
   function cancelAllProbes() {
     Object.values(probeControllers).forEach(controller => controller.abort())
+    // A previous revision or a late reply may not qualify a newly loaded model.
+    for (const role of Object.keys(probeControllers)) delete probeControllers[role]
+    for (const role of Object.keys(probes)) delete probes[role]
   }
 
   return { probes, probeControllers, runProbe, cancelProbe, invalidateDraftProbe, cancelAllProbes }

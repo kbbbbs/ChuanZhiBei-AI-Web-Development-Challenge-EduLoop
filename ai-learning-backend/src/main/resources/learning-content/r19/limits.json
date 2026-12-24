@@ -1,0 +1,29 @@
+{
+  "schemaVersion": 2,
+  "baseline": "R19-Q2",
+  "generation": {
+    "activityTimeoutMs": 120000,
+    "maxAutomaticRetries": 1
+  },
+  "runtime": {
+    "feedbackTargetMs": 200,
+    "interactionTimeoutMs": 1000
+  },
+  "layout": {
+    "maxWidthPercent": 100,
+    "desktopChartHeightPx": 480,
+    "mobileChartHeightPx": 360,
+    "minViewportCssPx": 375
+  },
+  "content": {
+    "maxAdjustableVariables": 8,
+    "maxChartPoints": 200,
+    "maxSteps": 100,
+    "maxGraphNodes": 30,
+    "maxGraphEdges": 60,
+    "maxOptions": 6,
+    "maxSortObjects": 12,
+    "maxActivityConfigUtf8Bytes": 100000
+  }
+}
+

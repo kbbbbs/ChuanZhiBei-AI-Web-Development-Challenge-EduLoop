@@ -1,6 +1,6 @@
 <template>
-  <div class="user-manage workspace-page">
-    <PageHeader eyebrow="系统配置" title="用户管理" description="查询平台账号，维护角色与启用状态。角色决定账号能进入的任务区。">
+  <div class="user-manage workspace-page operations-page">
+    <PageHeader title="用户管理">
       <template #actions>
         <el-button type="primary" @click="handleCreate">新增用户</el-button>
       </template>
@@ -35,25 +35,34 @@
     />
 
     <section v-else class="table-panel" aria-label="用户列表">
-      <el-table :data="users" stripe v-loading="loading">
+      <el-table :data="users" v-loading="loading">
         <template #empty><AppEmpty /></template>
-        <el-table-column prop="id" label="ID" width="80" />
-        <el-table-column prop="username" label="用户名" min-width="140" />
-        <el-table-column prop="nickname" label="昵称" min-width="140" />
-        <el-table-column prop="email" label="邮箱" min-width="200" />
-        <el-table-column prop="roleCode" label="角色" width="100">
+        <el-table-column v-if="narrow" label="账号">
           <template #default="{ row }">
-            <el-tag v-if="row.roleCode === 'admin'" type="danger">管理员</el-tag>
-            <el-tag v-else-if="row.roleCode === 'teacher'" type="success">教师</el-tag>
-            <el-tag v-else type="info">学生</el-tag>
+            <span class="row-title">{{ row.username }}</span>
+            <small class="row-hint">{{ [row.nickname, roleName[row.roleCode], row.status === 1 ? '正常' : '禁用'].filter(Boolean).join(' · ') }}</small>
+            <small class="row-hint">{{ row.email }}</small>
           </template>
         </el-table-column>
-        <el-table-column label="状态" width="100">
-          <template #default="{ row }">
-            <el-tag v-if="row.status === 1" type="success">正常</el-tag>
-            <el-tag v-else type="danger">禁用</el-tag>
-          </template>
-        </el-table-column>
+        <template v-else>
+          <el-table-column prop="id" label="ID" width="80" />
+          <el-table-column prop="username" label="用户名" min-width="140" />
+          <el-table-column prop="nickname" label="昵称" min-width="140" />
+          <el-table-column prop="email" label="邮箱" min-width="200" />
+          <el-table-column prop="roleCode" label="角色" width="100">
+            <template #default="{ row }">
+              <el-tag v-if="row.roleCode === 'admin'" type="danger">管理员</el-tag>
+              <el-tag v-else-if="row.roleCode === 'teacher'" type="success">教师</el-tag>
+              <el-tag v-else type="info">学生</el-tag>
+            </template>
+          </el-table-column>
+          <el-table-column label="状态" width="100">
+            <template #default="{ row }">
+              <el-tag v-if="row.status === 1" type="success">正常</el-tag>
+              <el-tag v-else type="danger">禁用</el-tag>
+            </template>
+          </el-table-column>
+        </template>
         <el-table-column label="操作" :width="narrow ? ROW_SHEET_COLUMN_WIDTH : 200" fixed="right">
           <template #default="{ row }">
             <RowActions :label="row.nickname || row.username || `用户 ${row.id}`">
@@ -65,18 +74,19 @@
       </el-table>
 
       <el-pagination
+        v-if="pagination.pageNum > 1 || pagination.total > pagination.pageSize"
         v-model:current-page="pagination.pageNum"
         v-model:page-size="pagination.pageSize"
         :total="pagination.total"
         :page-sizes="[5, 10, 20, 50]"
-        layout="total, sizes, prev, pager, next, jumper"
+        :layout="narrow ? 'total, prev, pager, next' : 'total, sizes, prev, pager, next, jumper'"
         @current-change="loadUsers"
         @size-change="handleSizeChange"
       />
     </section>
 
     <!-- Form Dialog -->
-    <el-dialog v-model="dialogVisible" :title="form.id ? '编辑用户' : '新增用户'" width="500px">
+    <el-dialog v-model="dialogVisible" :title="form.id ? '编辑用户' : '新增用户'" width="500px" @closed="form.password = ''">
       <el-form :model="form" :rules="rules" ref="formRef" label-position="top">
         <el-form-item label="用户名" prop="username">
           <el-input v-model="form.username" :disabled="!!form.id" />
@@ -99,14 +109,14 @@
         </el-form-item>
         <el-form-item label="状态">
           <el-radio-group v-model="form.status">
-            <el-radio :label="1">正常</el-radio>
-            <el-radio :label="0">禁用</el-radio>
+            <el-radio :value="1">正常</el-radio>
+            <el-radio :value="0">禁用</el-radio>
           </el-radio-group>
         </el-form-item>
       </el-form>
       <template #footer>
         <el-button @click="dialogVisible = false">取消</el-button>
-        <el-button type="primary" :loading="loading" @click="handleSubmit">保存</el-button>
+        <el-button type="primary" :loading="saving" @click="handleSubmit">保存</el-button>
       </template>
     </el-dialog>
   </div>
@@ -125,7 +135,10 @@ import { useGuardedLoad } from '@/composables/useGuardedLoad'
 import { ROW_SHEET_COLUMN_WIDTH, useNarrowScreen } from '@/composables/useNarrowScreen'
 import { getRecords, getTotal, requireSuccess } from '@/utils/apiHelpers'
 
-const { confirmDelete } = useConfirm()
+const { confirmDelete, confirmSubmit } = useConfirm()
+const original = ref(null)
+const saving = ref(false)
+const roleName = { admin:'管理员', teacher:'教师', student:'学生' }
 
 const formRef = ref(null)
 const narrow = useNarrowScreen()
@@ -189,6 +202,7 @@ const handleSearch = () => {
 }
 
 const handleCreate = () => {
+  original.value = null
   Object.assign(form, {
     id: null,
     username: '',
@@ -202,21 +216,32 @@ const handleCreate = () => {
 }
 
 const handleEdit = (row) => {
-  Object.assign(form, row)
+  original.value = { roleCode:row.roleCode, status:row.status }
+  Object.assign(form, {
+    id:row.id, username:row.username, nickname:row.nickname, email:row.email ?? '',
+    roleCode:row.roleCode, status:row.status, password:''
+  })
   dialogVisible.value = true
 }
 
 const handleSubmit = async () => {
-  await formRef.value.validate()
-
-  loading.value = true
+  if (saving.value) return
+  saving.value = true
   try {
-    let res
-    if (form.id) {
-      res = await request.put(`/users/${form.id}`, form)
-    } else {
-      res = await request.post('/users', form)
-    }
+    if (!await formRef.value.validate().catch(() => false)) return
+    const before = original.value
+    const changes = []
+    if (before && before.roleCode !== form.roleCode)
+      changes.push(`角色：${roleName[before.roleCode]} → ${roleName[form.roleCode]}`)
+    if (before && before.status !== form.status)
+      changes.push(before.status === 1 ? '正常 → 禁用，账号将无法登录' : '禁用 → 正常，账号可重新登录')
+    if (!before && form.roleCode === 'admin') changes.push('新账号将拥有管理员权限')
+    if (changes.length && !await confirmSubmit(`账号「${form.username}」\n${changes.join('\n')}`, {
+      title:'确认账号权限', type:'warning', confirmButtonText:'确认保存'
+    })) return
+    const payload = { ...form }
+    if (form.id) delete payload.password
+    const res = form.id ? await request.put(`/users/${form.id}`, payload) : await request.post('/users', payload)
 
     if (res.code === '200') {
       ElMessage.success('保存成功')
@@ -226,12 +251,12 @@ const handleSubmit = async () => {
   } catch (err) {
     // 全局已提示
   } finally {
-    loading.value = false
+    saving.value = false
   }
 }
 
 const handleDelete = async (row) => {
-  const confirmed = await confirmDelete('确认删除此用户？')
+  const confirmed = await confirmDelete(`删除账号「${row.username}」？该用户将无法再登录。`, { confirmButtonText:'删除账号' })
   if (!confirmed) return
 
   loading.value = true

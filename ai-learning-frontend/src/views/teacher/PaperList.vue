@@ -1,32 +1,36 @@
 <template>
   <div class="paper-list workspace-page">
-    <PageHeader
-      eyebrow="作业与考试"
-      :title="isHomeworkPaper ? '作业题卷' : '试卷管理'"
-      :description="isHomeworkPaper ? '从题库组成作业题卷，发布作业时选用。' : '从题库组成试卷，发布考试时选用。已发布的试卷不能直接修改，可拷贝副本。'"
-    >
+    <PageHeader :title="paperLabel + '管理'">
       <template #actions>
-        <el-button @click="importDialogVisible = true">导入</el-button>
-        <el-button :loading="exporting" @click="handleExport('xlsx')">导出Excel</el-button>
-        <el-button :loading="exporting" @click="handleExport('csv')">导出CSV</el-button>
+        <el-dropdown trigger="click" placement="bottom-end">
+          <el-button :loading="exporting">更多<el-icon><ArrowDown /></el-icon></el-button>
+          <template #dropdown>
+            <el-dropdown-menu>
+              <el-dropdown-item @click="importDialogVisible = true">导入</el-dropdown-item>
+              <el-dropdown-item :disabled="exporting" @click="handleExport('xlsx')">导出 Excel</el-dropdown-item>
+              <el-dropdown-item :disabled="exporting" @click="handleExport('csv')">导出 CSV</el-dropdown-item>
+            </el-dropdown-menu>
+          </template>
+        </el-dropdown>
         <el-button type="primary" @click="handleCreate">创建{{ paperLabel }}</el-button>
       </template>
     </PageHeader>
 
+    <AssessmentTabs v-if="userStore.isAdmin" />
     <section class="filter-panel" :aria-label="`筛选${paperLabel}`">
-      <el-form :inline="true" :model="searchForm" @submit.prevent>
-        <el-form-item :label="`${paperLabel}名称`">
-          <el-input v-model="searchForm.keyword" :placeholder="`请输入${paperLabel}名称`" clearable @keyup.enter="handleSearch" />
-        </el-form-item>
+      <el-form :model="searchForm" @submit.prevent="handleSearch">
         <el-form-item label="课程">
-          <el-select v-model="searchForm.courseId" placeholder="请选择课程" clearable>
+          <el-select v-model="searchForm.courseId" aria-label="课程" placeholder="全部课程" clearable>
             <el-option v-for="course in courses" :key="course.id" :label="course.title" :value="course.id" />
           </el-select>
         </el-form-item>
-        <el-form-item>
-          <el-button type="primary" @click="handleSearch">查询</el-button>
-          <el-button @click="handleReset">重置</el-button>
+        <el-form-item :label="`${paperLabel}名称`">
+          <el-input v-model="searchForm.keyword" :aria-label="`${paperLabel}名称`" :placeholder="`请输入${paperLabel}名称`" clearable />
         </el-form-item>
+        <div class="filter-actions">
+          <el-button plain type="primary" native-type="submit">查询</el-button>
+          <el-button @click="handleReset">重置</el-button>
+        </div>
       </el-form>
     </section>
 
@@ -40,45 +44,81 @@
     />
 
     <section v-else class="table-panel" :aria-label="`${paperLabel}列表`">
-      <el-table :data="papers" stripe v-loading="loading">
-        <el-table-column prop="id" label="ID" width="80" />
-        <el-table-column prop="title" :label="`${paperLabel}名称`" min-width="200" />
-        <el-table-column prop="totalScore" label="总分" width="100" />
-        <el-table-column prop="duration" label="时长(分钟)" width="120" />
-        <el-table-column label="状态" width="100">
+      <el-table :data="papers" row-key="id" v-loading="loading">
+        <el-table-column prop="title" :label="`${paperLabel}名称`" min-width="124">
           <template #default="{ row }">
-            <el-tag v-if="row.status === 1" type="success">启用</el-tag>
-            <el-tag v-else type="info">草稿</el-tag>
+            <span class="paper-name">{{ row.title }}</span>
+            <small class="paper-meta">
+              <span>#{{ row.id }}<template v-if="row.sourcePaperId"> · 源自 #{{ row.sourcePaperId }}</template></span>
+              <span v-if="row.courseId">{{ courseTitle(row.courseId) }}</span>
+            </small>
+            <small v-if="narrow" class="paper-meta">
+              <span>{{ row.totalScore }} 分</span>
+              <span>{{ row.duration }} 分钟</span>
+              <span :class="stateClass(row)" :title="row.snapshotMessage">{{ stateLabel(row) }}</span>
+            </small>
+            <TeacherOwner v-if="narrow && userStore.isAdmin" :row="row" inline />
           </template>
         </el-table-column>
-        <el-table-column label="操作" :width="narrow ? ROW_SHEET_COLUMN_WIDTH : 270" fixed="right">
+        <el-table-column v-if="userStore.isAdmin && !narrow" label="所属教师" width="98">
+          <template #default="{ row }"><TeacherOwner :row="row" /></template>
+        </el-table-column>
+        <el-table-column v-if="!narrow" prop="totalScore" label="总分" width="68" align="right" />
+        <el-table-column v-if="!narrow" prop="duration" label="时长" width="92" align="right">
+          <template #default="{ row }">{{ row.duration }} 分钟</template>
+        </el-table-column>
+        <el-table-column v-if="!narrow" label="状态" width="78" align="center">
+          <template #default="{ row }">
+            <span :class="stateClass(row)" :title="row.snapshotMessage">{{ stateLabel(row) }}</span>
+          </template>
+        </el-table-column>
+        <el-table-column label="操作" :width="narrow ? 72 : 218" align="right">
           <template #default="{ row }">
             <RowActions :label="row.title || `${paperLabel} ${row.id}`">
-              <el-button size="small" type="primary" @click="handleEdit(row)">编辑</el-button>
-              <el-button v-if="row.status === 0" size="small" type="success" @click="handleEnable(row)">启用</el-button>
-              <el-button size="small" type="danger" @click="handleDelete(row)">删除</el-button>
-              <el-button size="small" type="success" @click="handleCopy(row)">拷贝</el-button>
+              <template v-if="editable(row)">
+                <el-button :link="!narrow" :type="narrow ? 'default' : 'primary'" @click="handleEdit(row)">编辑</el-button>
+                <el-button :link="!narrow" type="primary" :disabled="submitLoading" @click="handleEnable(row)">启用</el-button>
+              </template>
+              <el-button v-else :link="!narrow" type="primary" @click="viewPaper(row)">查看</el-button>
+              <el-button v-if="row.snapshotStatus !== 'REVIEW_REQUIRED' && row.status !== 2" :link="!narrow" :type="narrow ? 'default' : 'primary'" :disabled="copying" @click="handleCopy(row)">另存新版</el-button>
+              <el-button v-if="row.snapshotStatus === 'FROZEN'" :link="!narrow" :type="narrow ? 'default' : 'primary'" :disabled="exporting" @click="handleExport('xlsx', row)">导出本卷</el-button>
+              <el-button v-if="editable(row)" :link="!narrow" type="danger" :disabled="deleteLoading" @click="handleDelete(row)">删除</el-button>
             </RowActions>
           </template>
         </el-table-column>
         <template #empty>
-          <AppEmpty />
+          <AppEmpty v-if="!loading && !scopeBlocked" :description="emptyText">
+            <el-button v-if="appliedKeyword" @click="clearKeyword">清除关键词</el-button>
+          </AppEmpty>
         </template>
       </el-table>
 
       <el-pagination
+        v-if="pagination.total > pagination.pageSize || pagination.pageSize !== 10"
         v-model:current-page="pagination.pageNum"
         v-model:page-size="pagination.pageSize"
         :total="pagination.total"
         :page-sizes="[5, 10, 20, 50]"
-        layout="total, sizes, prev, pager, next, jumper"
+        :layout="narrow ? 'prev, pager, next' : 'total, sizes, prev, pager, next, jumper'"
+        :pager-count="narrow ? 5 : 7"
         @current-change="loadPapers"
         @size-change="handleSizeChange"
       />
     </section>
 
     <!-- Form Dialog -->
-    <el-dialog v-model="dialogVisible" :title="form.id ? `编辑${paperLabel}` : `创建${paperLabel}`" width="980px">
+    <el-dialog v-model="viewOpen" :title="paperLabel+' #'+(viewed?.id || '')" width="min(680px,96vw)">
+      <template v-if="viewed">
+        <h3>{{ viewed.name }}</h3>
+        <p>{{ viewed.description }}</p>
+        <p v-if="viewed.snapshotStatus==='REVIEW_REQUIRED'" role="alert">{{ viewed.snapshotMessage || '原卷内容待核对，暂不可复用。' }}</p>
+        <ol v-else class="paper-snapshot">
+          <li v-for="item in viewed.paperQuestions" :key="item.id">{{ item.questionContent }} <strong>（{{ item.score }} 分）</strong></li>
+        </ol>
+      </template>
+    </el-dialog>
+    <el-dialog v-model="dialogVisible" :title="form.id ? `编辑${paperLabel}` : `创建${paperLabel}`" width="980px"
+      :show-close="!submitLoading" :close-on-click-modal="!submitLoading" :close-on-press-escape="!submitLoading">
       <el-form :model="form" :rules="rules" ref="formRef" label-width="110px">
         <div class="wizard-dialog">
           <div class="wizard-steps">
@@ -108,8 +148,8 @@
               </el-form-item>
               <el-form-item label="状态">
                 <el-radio-group v-model="form.status">
-                  <el-radio :label="0">草稿</el-radio>
-                  <el-radio :label="1">启用</el-radio>
+                  <el-radio :value="0">草稿</el-radio>
+                  <el-radio :value="1">启用</el-radio>
                 </el-radio-group>
               </el-form-item>
             </template>
@@ -127,7 +167,7 @@
                     <el-option label="简答题" value="short_answer" />
                     <el-option label="文件上传题" value="file_upload" />
                   </el-select>
-                  <el-table :data="filteredQuestions" size="small" height="300" @row-click="addQuestionToPaper">
+                  <el-table :data="filteredQuestions" size="small" :max-height="narrow ? 190 : 300" @row-click="addQuestionToPaper">
                     <el-table-column prop="questionText" label="题目" min-width="180" show-overflow-tooltip />
                     <el-table-column label="类型" width="80">
                       <template #default="{ row }">
@@ -142,24 +182,30 @@
 
                 <div class="pool-side">
                   <div class="pool-title">
-                    已选题目 ({{ form.selectedQuestions.length }}) 总分: {{ totalScore }}
-                    <el-button size="small" type="primary" :disabled="!form.courseId" @click="openCustomQuestionDialog">
+                    已选 {{ form.selectedQuestions.length }} 题 · {{ totalScore }} 分
+                    <el-button size="small" :disabled="!form.courseId" @click="openCustomQuestionDialog">
                       添加自定义题目
                     </el-button>
                   </div>
-                  <el-table :data="form.selectedQuestions" size="small" height="350">
-                    <el-table-column prop="questionText" label="题目" min-width="160" show-overflow-tooltip />
-                    <el-table-column label="类型" width="80">
+                  <el-table :data="form.selectedQuestions" size="small" :max-height="narrow ? 240 : 350">
+                    <el-table-column label="题目" min-width="88">
                       <template #default="{ row }">
-                        {{ getTypeShort(row.questionType) }}
+                        <span class="selected-question">{{ row.questionText }}</span>
+                        <small class="paper-meta">{{ getTypeShort(row.questionType) }}</small>
+                        <div v-if="narrow" class="mobile-score">
+                          <label>分值
+                            <el-input-number v-model="row.score" :min="0.01" :precision="2" :step="1" controls-position="right" />
+                          </label>
+                          <el-button link type="danger" @click="removeQuestion(row)">移除</el-button>
+                        </div>
                       </template>
                     </el-table-column>
-                    <el-table-column label="分值" width="132">
+                    <el-table-column v-if="!narrow" label="分值" width="132">
                       <template #default="{ row }">
-                        <el-input-number v-model="row.score" :min="0.01" :precision="2" :step="1" controls-position="right" />
+                        <el-input-number v-model="row.score" aria-label="分值" :min="0.01" :precision="2" :step="1" controls-position="right" />
                       </template>
                     </el-table-column>
-                    <el-table-column label="操作" width="80">
+                    <el-table-column v-if="!narrow" label="操作" width="68">
                       <template #default="{ row }">
                         <el-button size="small" type="danger" @click="removeQuestion(row)">移除</el-button>
                       </template>
@@ -173,7 +219,7 @@
             </template>
 
             <template v-else>
-              <el-descriptions :column="2" border>
+              <el-descriptions :column="narrow ? 1 : 2" border>
                 <el-descriptions-item :label="`${paperLabel}名称`">{{ form.title || '-' }}</el-descriptions-item>
                 <el-descriptions-item label="课程">{{ selectedCourseTitle }}</el-descriptions-item>
                 <el-descriptions-item label="时长">{{ form.duration }} 分钟</el-descriptions-item>
@@ -187,10 +233,10 @@
         </div>
       </el-form>
       <template #footer>
-        <el-button @click="dialogVisible = false">取消</el-button>
-        <el-button v-if="paperStep > 0" @click="paperStep -= 1">上一步</el-button>
+        <el-button :disabled="submitLoading" @click="dialogVisible = false">取消</el-button>
+        <el-button v-if="paperStep > 0" :disabled="submitLoading" @click="paperStep -= 1">上一步</el-button>
         <el-button v-if="paperStep < 2" type="primary" @click="nextPaperStep">下一步</el-button>
-        <el-button v-else type="primary" :loading="submitLoading" @click="handleSubmit">保存</el-button>
+        <el-button v-else type="primary" :loading="submitLoading" @click="handleSubmit">{{ form.status === 1 ? '保存并启用' : '保存' }}</el-button>
       </template>
     </el-dialog>
 
@@ -223,7 +269,7 @@
         </el-form-item>
         <el-form-item v-if="customQuestion.questionType === 'multiple_choice'" label="正确答案" prop="correctAnswers" required>
           <el-checkbox-group v-model="customQuestion.correctAnswers">
-            <el-checkbox v-for="(option, index) in customQuestion.options" :key="index" :label="index">{{ option.text }}</el-checkbox>
+            <el-checkbox v-for="(option, index) in customQuestion.options" :key="index" :value="index">{{ option.text }}</el-checkbox>
           </el-checkbox-group>
         </el-form-item>
         <el-form-item v-if="customQuestion.questionType === 'fill_blank'" label="正确答案" prop="referenceAnswer" required>
@@ -255,20 +301,28 @@
       </template>
     </el-dialog>
 
-    <el-dialog v-model="warningDialogVisible" title="组卷检查" width="520px" append-to-body :close-on-click-modal="false">
-      <el-alert type="warning" :closable="false" show-icon title="以下问题不会阻止保存，但需要明确确认。" />
-      <ul class="preflight-warning-list">
-        <li v-for="warning in preflightWarnings" :key="warning.code || warning">{{ formatPreflightWarning(warning) }}</li>
+    <el-dialog v-model="confirmationOpen" :title="confirmation?.enable ? '启用' + paperLabel : '组卷检查'"
+      width="480px" append-to-body :close-on-click-modal="false" :show-close="!submitLoading" :close-on-press-escape="!submitLoading">
+      <div v-if="confirmation?.enable" class="enable-summary">
+        <strong>{{ confirmation.title }}<template v-if="confirmation.id"> #{{ confirmation.id }}</template></strong>
+        <p>{{ courseTitle(confirmation.courseId) }} · {{ confirmation.score }} 分</p>
+        <p>启用后，题目和分值将固定。如需修改，请另存新版。</p>
+      </div>
+      <ul v-if="confirmation?.warnings.length" class="preflight-warning-list">
+        <li v-for="(warning, i) in confirmation.warnings" :key="i">{{ formatPreflightWarning(warning) }}</li>
       </ul>
       <template #footer>
-        <el-button @click="warningDialogVisible = false">返回修改</el-button>
-        <el-button type="warning" :loading="submitLoading" @click="savePaper(true)">忽略问题并保存</el-button>
+        <el-button :disabled="submitLoading" @click="confirmationOpen = false">{{ confirmation?.enable ? '取消' : '返回修改' }}</el-button>
+        <el-button :type="confirmation?.enable ? 'primary' : 'warning'" :loading="submitLoading" @click="confirmPaper">
+          {{ confirmation?.enable ? '确认启用' : '忽略问题并保存' }}
+        </el-button>
       </template>
     </el-dialog>
 
     <ImportDialog
+      :key="importType"
       v-model="importDialogVisible"
-      type="papers"
+      :type="importType"
       :title="`${paperLabel}导入`"
       :courses="courses"
       @imported="loadPapers"
@@ -277,8 +331,10 @@
 </template>
 
 <script setup>
-import { ref, reactive, computed, onMounted, watch } from 'vue'
-import { useRoute } from 'vue-router'
+import TeacherOwner from '@/components/teaching/TeacherOwner.vue'
+import { ref, reactive, computed, onMounted, onBeforeUnmount } from 'vue'
+import { ArrowDown } from '@element-plus/icons-vue'
+import { useRoute, useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
 import { useUserStore } from '@/store/user'
 import { useConfirm } from '@/composables/useConfirm'
@@ -286,9 +342,12 @@ import AppEmpty from '@/components/AppEmpty.vue'
 import ImportDialog from '@/components/ImportDialog.vue'
 import ErrorNotice from '@/components/ui/ErrorNotice.vue'
 import PageHeader from '@/components/ui/PageHeader.vue'
+import AssessmentTabs from '@/components/teaching/AssessmentTabs.vue'
+import { useAssessmentScope } from '@/composables/useAssessmentScope'
+import { readTeachingPages } from '@/composables/teachingContext'
 import RowActions from '@/components/ui/RowActions.vue'
 import { useGuardedLoad } from '@/composables/useGuardedLoad'
-import { ROW_SHEET_COLUMN_WIDTH, useNarrowScreen } from '@/composables/useNarrowScreen'
+import { useNarrowScreen } from '@/composables/useNarrowScreen'
 import { exportImportData } from '@/api/imports'
 import { getCourses } from '@/utils/course'
 import { currentUserId, enumName, getRecords, getTotal, normalizeStatus, paginateRecords, requireSuccess, scopedTeacherParams } from '@/utils/apiHelpers'
@@ -296,12 +355,13 @@ import request from '@/utils/request'
 
 const userStore = useUserStore()
 const route = useRoute()
+const router = useRouter()
 const { confirmDelete } = useConfirm()
 const formRef = ref(null)
 const customQuestionFormRef = ref(null)
 const narrow = useNarrowScreen()
 
-const { loading, loadFailed, guarded } = useGuardedLoad(() => {
+const { loading, loadFailed, guarded, reset } = useGuardedLoad(() => {
   papers.value = []
   pagination.total = 0
 })
@@ -328,14 +388,28 @@ const dialogVisible = ref(false)
 const importDialogVisible = ref(false)
 const paperStep = ref(0)
 const customQuestionDialogVisible = ref(false)
-const warningDialogVisible = ref(false)
-const preflightWarnings = ref([])
-const preflightSummary = ref(null)
+const confirmationOpen = ref(false)
+const confirmation = ref(null)
+const appliedKeyword = ref('')
+const scopeBlocked = ref(false)
+let scopeVersion = 0
+let detailRequest = 0
+let bankRequest = 0
 let customQuestionSequence = 0
 
 const isHomeworkPaper = computed(() => route.meta.assessmentType === 'HOMEWORK')
-const paperLabel = computed(() => isHomeworkPaper.value ? '作业题卷' : '试卷')
-const paperApi =computed(() => isHomeworkPaper.value ? '/api/homework-papers' : '/api/papers')
+const paperLabel = computed(() => isHomeworkPaper.value ? '作业卷' : '考试卷')
+const importType = computed(() => isHomeworkPaper.value ? 'homework-papers' : 'papers')
+const paperApi = computed(() => isHomeworkPaper.value ? '/api/homework-papers' : '/api/papers')
+const emptyText = computed(() => appliedKeyword.value
+  ? '没有符合筛选条件的' + paperLabel.value
+  : (searchForm.courseId ? '本课程暂无' : '暂无') + paperLabel.value)
+const courseTitle = id => courses.value.find(course => course.id === id)?.title || (id ? '课程 #' + id : '未关联课程')
+const editable = row => row.status === 0 && !['FROZEN', 'REVIEW_REQUIRED'].includes(row.snapshotStatus)
+const stateLabel = row => row.snapshotStatus === 'REVIEW_REQUIRED' ? '待核对'
+  : row.status === 2 ? '已归档' : editable(row) ? '草稿' : '启用'
+const stateClass = row => row.snapshotStatus === 'REVIEW_REQUIRED' ? 'needs-review'
+  : row.status === 1 ? 'enabled' : 'inactive'
 
 const form = reactive({
   id: null,
@@ -427,11 +501,15 @@ const getTypeShort = (type) => {
 // ---- 响应适配：将后端 PaperResponseDTO 映射为前端表格行 ----
 const mapPaperForDisplay = (p) => ({
   id: p.id,
+  sourcePaperId: p.sourcePaperId,
+  snapshotStatus: p.snapshotStatus,
+  snapshotMessage: p.snapshotMessage,
   title: p.name || p.title || '',
   totalScore: p.totalScore,
   duration: p.durationMinutes ?? p.duration ?? 0,
   status: normalizeStatus(p.status, ENUM_TO_STATUS, 0),
   teacherId: p.teacherId,
+  teacherName: p.teacherName,
   courseId: p.courseId
 })
 
@@ -444,6 +522,7 @@ const mapQuestionForBank = (q) => ({
 
 // ---- 数据加载 ----
 const loadPapers = () => guarded(async (isCurrent) => {
+  if (scopeBlocked.value || (userStore.isTeacher && route.query.courseId != null && !searchForm.courseId)) return
   const params = scopedTeacherParams(userStore)
   if (searchForm.keyword && searchForm.keyword.trim()) {
     params.keyword = searchForm.keyword.trim()
@@ -454,11 +533,16 @@ const loadPapers = () => guarded(async (isCurrent) => {
   const res = requireSuccess(await request.get(paperApi.value, { params }))
   if (!isCurrent()) return
   const records = getRecords(res.data).map(mapPaperForDisplay)
-  papers.value = paginateRecords(records, pagination.pageNum, pagination.pageSize)
+  appliedKeyword.value = params.keyword || ''
   pagination.total = getTotal(records)
+  pagination.pageNum = Math.min(pagination.pageNum, Math.max(1, Math.ceil(pagination.total / pagination.pageSize)))
+  papers.value = paginateRecords(records, pagination.pageNum, pagination.pageSize)
 })
 
 const handleSearch = () => {
+  if (userStore.isTeacher && String(searchForm.courseId || '') !== (route.query.courseId || '')) {
+    return router.replace({query:{courseId:searchForm.courseId || undefined}})
+  }
   pagination.pageNum = 1
   loadPapers()
 }
@@ -469,26 +553,26 @@ const handleSizeChange = () => {
 }
 
 const handleReset = () => {
-  searchForm.keyword = ''
   searchForm.courseId = null
-  pagination.pageNum = 1
-  loadPapers()
+  clearKeyword()
+}
+
+const clearKeyword = () => {
+  searchForm.keyword = ''
+  handleSearch()
 }
 
 const loadCourses = async () => {
   try {
-    const res = await getCourses(scopedTeacherParams(userStore, { pageSize: 100 }))
-    if (res.code === '200' && res.data) {
-      courses.value = getRecords(res.data)
-    } else {
-      courses.value = []
-    }
+    courses.value = await readTeachingPages(getCourses, scopedTeacherParams(userStore))
   } catch (e) {
     courses.value = []
   }
 }
 
-const handleExport = async (format) => {
+const handleExport = async (format, row) => {
+  if (exporting.value || scopeBlocked.value) return
+  const scope = scopeVersion
   exporting.value = true
   try {
     const params = scopedTeacherParams(userStore, { format })
@@ -498,13 +582,15 @@ const handleExport = async (format) => {
     if (searchForm.courseId) {
       params.courseId = searchForm.courseId
     }
-    const blob = await exportImportData('papers', params)
+    if (row) Object.assign(params, {paperId:row.id,courseId:row.courseId,keyword:undefined})
+    const blob = await exportImportData(importType.value, params)
+    if (scope !== scopeVersion) return
     downloadBlob(blob, `${paperLabel.value}_${new Date().toISOString().slice(0, 10)}.${format}`)
     ElMessage.success('导出成功')
   } catch (e) {
-    // 全局已提示
+    if (scope === scopeVersion) ElMessage.error('导出失败，请稍后重试')
   } finally {
-    exporting.value = false
+    if (scope === scopeVersion) exporting.value = false
   }
 }
 
@@ -520,34 +606,32 @@ const downloadBlob = (blob, fileName) => {
 }
 
 const handleCourseChange = async (courseId, resetSelected = true) => {
+  const current = ++bankRequest
+  questionBank.value = []
   if (resetSelected) {
     form.selectedQuestions = []
     questionTypeFilter.value = ''
   }
-  if (!courseId) {
-    questionBank.value = []
-    return
-  }
+  if (!courseId) return
   try {
     const res = await request.get('/api/questions', {
       params: { courseId, page: 0, size: 200 }
     })
+    if (current !== bankRequest) return
     if (res.code === '200' && res.data) {
       const pageData = res.data
       questionBank.value = getRecords(pageData).map(mapQuestionForBank)
       const questionsById = new Map(questionBank.value.map(question => [question.id, question]))
       form.selectedQuestions.forEach(question => {
         const bankQuestion = questionsById.get(question.id)
-        if (bankQuestion) {
+        if (bankQuestion && !question.sourcePaperQuestionId) {
           question.questionText = bankQuestion.questionText
           question.questionType = bankQuestion.questionType
         }
       })
-    } else {
-      questionBank.value = []
     }
   } catch (e) {
-    questionBank.value = []
+    // The previous course's questions were cleared before this request.
   }
 }
 
@@ -696,16 +780,18 @@ const addCustomQuestionToPaper = async () => {
 }
 
 const handleCreate = async () => {
+  const current = ++detailRequest
   if (!courses.value || courses.value.length === 0) {
     await loadCourses()
   }
+  if (current !== detailRequest) return
   if (!courses.value || courses.value.length === 0) {
     ElMessage.warning(`暂无课程数据，请先创建课程后再来创建${paperLabel.value}`)
     return
   }
   Object.assign(form, {
     id: null,
-    courseId: null,
+    courseId: searchForm.courseId,
     teacherId: currentUserId(userStore),
     title: '',
     description: '',
@@ -714,20 +800,28 @@ const handleCreate = async () => {
     status: 0,
     selectedQuestions: []
   })
-  questionBank.value = []
+  await handleCourseChange(form.courseId)
+  if (current !== detailRequest) return
   paperStep.value = 0
   dialogVisible.value = true
 }
 
-const handleEdit = async (row) => {
-  if (row.status === 1) {
-    ElMessage.warning(`已发布${paperLabel.value}不能直接修改，请拷贝副本`)
+const handleEdit = async (row, copied = null) => {
+  if (!editable(row)) {
+    ElMessage.warning(`已启用${paperLabel.value}不能直接修改，请另存新版`)
     return
   }
+  const current = ++detailRequest
   try {
-    const res = await request.get(`${paperApi.value}/${row.id}`)
+    const res = copied ? {code:'200',data:copied} : await request.get(`${paperApi.value}/${row.id}`)
+    if (current !== detailRequest) return
     if (res.code === '200' && res.data) {
       const data = res.data
+      if (!editable(mapPaperForDisplay(data))) {
+        ElMessage.warning('该卷已不可编辑，请重新查看')
+        loadPapers()
+        return
+      }
       Object.assign(form, {
         id: data.id,
         courseId: data.courseId,
@@ -741,12 +835,16 @@ const handleEdit = async (row) => {
           id: pq.questionId,
           selectionKey: `question-${pq.questionId}`,
           paperQuestionId: pq.id,
+          sourcePaperQuestionId: pq.sourcePaperQuestionId,
+          requiredAnswer: pq.requiredAnswer,
           questionText: pq.questionContent || '',
-          questionType: '',
+          questionType: ENUM_TO_TYPE[enumName(pq.questionType)] || '',
           score: pq.score
         }))
       })
+      questionTypeFilter.value = ''
       await handleCourseChange(data.courseId, false)
+      if (current !== detailRequest) return
       paperStep.value = 0
       dialogVisible.value = true
     }
@@ -810,9 +908,10 @@ const buildRequestDTO = (ignoreWarnings = false) => {
     ignoreWarnings,
     questions: form.selectedQuestions.map((question, index) => ({
       ...(question.inlineQuestion ? { inlineQuestion: question.inlineQuestion } : { questionId: question.id }),
+      sourcePaperQuestionId: question.sourcePaperQuestionId || undefined,
       sortOrder: index + 1,
       score: Number(question.score),
-      requiredAnswer: true
+      requiredAnswer: question.requiredAnswer ?? true
     }))
   }
 }
@@ -838,23 +937,28 @@ const formatPreflightWarning = (warning) => {
   if (typeof warning === 'object' && warning.message) return warning.message
   const code = typeof warning === 'string' ? warning : warning.code
   if (code === 'TOTAL_NOT_100') {
-    const score = warning.totalScore ?? preflightSummary.value?.totalScore ?? totalScore.value
+    const score = warning.totalScore ?? confirmation.value?.diagnostics?.totalScore ?? totalScore.value
     return `${paperLabel.value}总分为 ${score} 分，不是 100 分`
   }
   if (code === 'MISSING_TYPES') {
-    const missingTypes = warning.missingTypes || preflightSummary.value?.missingTypes || []
+    const missingTypes = warning.missingTypes || confirmation.value?.diagnostics?.missingTypes || []
     const labels = missingTypes.map(type => getTypeShort(ENUM_TO_TYPE[enumName(type)] || type))
     return `缺少题型：${labels.join('、') || '未指定'}`
   }
   return String(code || '存在需要确认的组卷问题')
 }
 
-const showPreflightWarnings = (payload) => {
-  const { warnings, diagnostics } = extractPreflightWarnings(payload)
-  preflightWarnings.value = warnings
-  preflightSummary.value = diagnostics
-  warningDialogVisible.value = warnings.length > 0
-  return warnings.length > 0
+function showConfirmation(details) {
+  confirmation.value = details
+  confirmationOpen.value = true
+}
+
+function handleEnable(row) {
+  if (!editable(row) || submitLoading.value) return
+  showConfirmation({
+    api: paperApi.value, id: row.id, title: row.title, courseId: row.courseId,
+    score: row.totalScore, enable: true, warnings: []
+  })
 }
 
 const errorMessage = (error, fallback) => {
@@ -863,156 +967,200 @@ const errorMessage = (error, fallback) => {
   return data?.msg || data?.message || responseData?.msg || responseData?.message || error?.message || fallback
 }
 
-const runPreflight = async () => {
-  const response = await request.post(`${paperApi.value}/preflight`, buildRequestDTO(), { silent: true })
-  if (response?.code !== '200') {
-    throw new Error(response?.msg || '组卷检查失败')
+async function handleSubmit() {
+  if (submitLoading.value || !validatePaperBasics() || !validateComposition()) return
+  // Bind preflight and save to the same request, even if the user navigates away.
+  const scope = scopeVersion
+  const data = buildRequestDTO()
+  const details = {
+    api: paperApi.value, id: form.id, title: data.name, courseId: data.courseId,
+    score: totalScore.value, enable: data.status === 'PUBLISHED', data
   }
-  return response
-}
-
-const handleSubmit = async () => {
-  if (!validatePaperBasics()) {
-    return
-  }
-
-  if (!validateComposition()) {
-    return
-  }
-
   submitLoading.value = true
   try {
-    const preflight = await runPreflight()
-    if (showPreflightWarnings(preflight)) {
+    const response = await request.post(details.api + '/preflight', data, { silent: true })
+    if (scope !== scopeVersion) return
+    const { warnings, diagnostics } = extractPreflightWarnings(response)
+    if (response?.code !== '200' && !warnings.length) throw new Error(response?.msg || '组卷检查失败')
+    if (details.enable || warnings.length) {
+      showConfirmation({ ...details, warnings, diagnostics })
       return
     }
-    await savePaper(false)
+    await savePaper(details, scope)
   } catch (error) {
-    const warningPayload = error?.response?.data
-    if (showPreflightWarnings(warningPayload)) {
-      return
-    }
-    ElMessage.error(errorMessage(error, '组卷检查失败，请稍后重试'))
+    if (scope !== scopeVersion) return
+    const { warnings, diagnostics } = extractPreflightWarnings(error?.response?.data)
+    if (warnings.length) showConfirmation({ ...details, warnings, diagnostics })
+    else ElMessage.error(errorMessage(error, '组卷检查失败，请稍后重试'))
   } finally {
-    submitLoading.value = false
+    if (scope === scopeVersion) submitLoading.value = false
   }
 }
 
-const savePaper = async (ignoreWarnings) => {
-  const data = buildRequestDTO(ignoreWarnings)
-  warningDialogVisible.value = false
+async function confirmPaper() {
+  if (!confirmationOpen.value || !confirmation.value || submitLoading.value) return
+  const scope = scopeVersion
+  const details = confirmation.value
   submitLoading.value = true
   try {
-    let res
-    if (form.id) {
-      res = await request.put(`${paperApi.value}/${form.id}`, data, { silent: true })
-    } else {
-      res = await request.post(paperApi.value, data, { silent: true })
-    }
-
-    if (res.code === '200') {
-      ElMessage.success('保存成功')
-      dialogVisible.value = false
-      loadPapers()
-      return
-    }
-    if (!ignoreWarnings && showPreflightWarnings(res)) return
-    ElMessage.error(res?.msg || '保存失败')
-  } catch (e) {
-    if (!ignoreWarnings && showPreflightWarnings(e?.response?.data)) return
-    ElMessage.error(errorMessage(e, '保存失败，请稍后重试'))
+    await savePaper(details, scope)
   } finally {
-    submitLoading.value = false
+    if (scope === scopeVersion) submitLoading.value = false
+  }
+}
+
+async function savePaper(details, scope) {
+  const { api, id, data, warnings = [] } = details
+  try {
+    let result
+    if (data) {
+      const payload = { ...data, ignoreWarnings: warnings.length > 0 }
+      result = id
+        ? await request.put(api + '/' + id, payload, { silent: true })
+        : await request.post(api, payload, { silent: true })
+    } else {
+      result = await request.post(api + '/' + id + '/publish', undefined, { silent: true })
+    }
+    if (scope !== scopeVersion) return
+    requireSuccess(result)
+    confirmationOpen.value = false
+    dialogVisible.value = false
+    ElMessage.success(details.enable ? paperLabel.value + '已启用' : '保存成功')
+    await loadPapers()
+  } catch (error) {
+    if (scope !== scopeVersion) return
+    ElMessage.error(errorMessage(error, details.enable ? '启用失败，请稍后重试' : '保存失败，请稍后重试'))
   }
 }
 
 const handleDelete = async (row) => {
-  if (row.status === 1) {
-    ElMessage.warning(`已发布${paperLabel.value}不能删除，请先停止相关${isHomeworkPaper.value ? '作业' : '考试'}或改为草稿后再删除`)
-    return
-  }
+  if (!editable(row) || deleteLoading.value) return
+  const scope = scopeVersion
   try {
-    const confirmed = await confirmDelete(`确认删除此${paperLabel.value}？`)
-    if (!confirmed) return
+    const confirmed = await confirmDelete(`确认删除${paperLabel.value}「${row.title}」？`)
+    if (!confirmed || scope !== scopeVersion) return
     deleteLoading.value = true
     const res = await request.delete(`${paperApi.value}/${row.id}`)
-    if (res.code === '200') {
+    if (scope === scopeVersion && res.code === '200') {
       ElMessage.success('删除成功')
       loadPapers()
     }
   } catch (e) {
     // 全局已提示
   } finally {
-    deleteLoading.value = false
+    if (scope === scopeVersion) deleteLoading.value = false
   }
 }
 
-const handleEnable = async (row) => {
+const viewed = ref(null)
+const viewOpen = ref(false)
+const copying = ref(false)
+async function viewPaper(row) {
+  const current = ++detailRequest
   try {
-    const res = await request.post(`${paperApi.value}/${row.id}/publish`)
-    if (res.code === '200') {
-      ElMessage.success(`${paperLabel.value}已启用`)
-      loadPapers()
-    }
-  } catch (e) {
+    const res = requireSuccess(await request.get(paperApi.value + '/' + row.id))
+    if (current !== detailRequest) return
+    viewed.value = res.data
+    viewOpen.value = true
+  } catch (error) {
     // 全局已提示
   }
 }
 
-const handleCopy = async (row) => {
+async function handleCopy(row) {
+  if (copying.value) return
+  copying.value = true
+  const scope = scopeVersion
+  const current = ++detailRequest
   try {
-    const res = await request.get(`${paperApi.value}/${row.id}`)
-    if (res.code === '200' && res.data) {
-      const data = res.data
-      // 填充表单（标题加副本后缀，状态设为草稿）
-      Object.assign(form, {
-        id: null,
-        courseId: data.courseId,
-        teacherId: data.teacherId || currentUserId(userStore),
-        title: (data.name || '') + ' - 副本',
-        description: data.description || '',
-        duration: data.durationMinutes ?? 60,
-        totalScore: data.totalScore ?? 0,
-        status: 0,
-        selectedQuestions: (data.paperQuestions || []).map(pq => ({
-          id: pq.questionId,
-          selectionKey: `question-${pq.questionId}`,
-          questionText: pq.questionContent || '',
-          score: pq.score
-        }))
-      })
-      if (!validateComposition()) {
-        return
-      }
-      const preflight = await runPreflight()
-      if (showPreflightWarnings(preflight)) {
-        return
-      }
-      await savePaper(false)
-    }
-  } catch (e) {
-    // 全局已提示
+    const { data } = requireSuccess(await request.post(paperApi.value + '/' + row.id + '/copy'))
+    if (scope !== scopeVersion) return
+    ElMessage.success('已另存为草稿 #' + data.id + '，原卷保持不变')
+    await loadPapers()
+    if (current === detailRequest) await handleEdit(mapPaperForDisplay(data), data)
+  } catch (error) {
+    if (scope === scopeVersion) ElMessage.error(errorMessage(error, '另存失败，请刷新卷库后重试'))
+  } finally {
+    if (scope === scopeVersion) copying.value = false
   }
 }
 
-onMounted(() => {
-  loadCourses()
-  loadPapers()
+function invalidatePending() {
+  scopeVersion++
+  detailRequest++
+  bankRequest++
+}
+
+onMounted(loadCourses)
+onBeforeUnmount(invalidatePending)
+let previousLibrary = paperApi.value
+useAssessmentScope(['PaperList', 'HomeworkPaperList'], 'courseId', (courseId, blocked) => {
+  invalidatePending()
+  reset()
+  if (previousLibrary !== paperApi.value) {
+    searchForm.keyword = ''
+    appliedKeyword.value = ''
+    previousLibrary = paperApi.value
+  }
+  viewOpen.value = false
+  dialogVisible.value = false
+  customQuestionDialogVisible.value = false
+  confirmationOpen.value = false
+  confirmation.value = null
+  importDialogVisible.value = false
+  submitLoading.value = deleteLoading.value = exporting.value = copying.value = false
+  papers.value = []
+  pagination.total = 0
+  pagination.pageNum = 1
+  scopeBlocked.value = Boolean(blocked)
+  searchForm.courseId = courseId
+  if (!blocked) loadPapers()
 })
-
-watch(
-  () => route.name,
-  (name) => {
-    // The instance also sees navigation away from both paper lists; that must load nothing.
-    if (!['PaperList', 'HomeworkPaperList'].includes(name)) return
-    papers.value = []
-    pagination.pageNum = 1
-    loadPapers()
-  }
-)
 </script>
 
 <style scoped>
+.paper-list {
+  gap: var(--space-4);
+}
+.paper-list :deep(.workspace-page-header h1) { font-size: var(--list-title); }
+.paper-list :deep(.header-copy) { flex-basis: auto; }
+.paper-list .filter-panel, .paper-list .table-panel {
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  box-shadow: none;
+}
+.filter-panel .el-form {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.4fr) auto;
+  gap: var(--space-4);
+  align-items: center;
+}
+.filter-panel .el-form-item { margin: 0; min-width: 0; }
+.filter-actions { display: flex; gap: 8px; }
+.filter-actions .el-button + .el-button { margin-left: 0; }
+.table-panel :deep(.el-table td.el-table__cell) { padding-block: 6px; }
+.table-panel :deep(.el-table__empty-text) { width: 100%; line-height: 1.6; }
+.table-panel :deep(.row-actions) { justify-content: flex-end; align-items: center; gap: 10px; }
+.table-panel :deep(.row-actions .el-button) { min-height: 34px; margin: 0; padding-inline: 2px; }
+.paper-name { display: block; color: var(--text-strong); font-weight: 500; overflow-wrap: anywhere; }
+.paper-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 12px;
+  font-size: var(--list-meta);
+  line-height: 19px;
+  color: var(--text-subtle);
+  overflow-wrap: anywhere;
+}
+.enabled { color: var(--positive); }
+.needs-review, .preflight-warning-list { color: var(--caution); }
+.inactive { color: var(--text-subtle); }
+.enable-summary { overflow-wrap: anywhere; line-height: 1.65; }
+.enable-summary strong { color: var(--text-strong); font-size: var(--list-body); }
+.enable-summary p { margin: var(--space-2) 0 0; }
+.enable-summary p:first-of-type { color: var(--text-subtle); }
+.paper-snapshot li { white-space:pre-line; overflow-wrap:anywhere; margin-bottom:14px; }
 .question-pool {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -1022,6 +1170,12 @@ watch(
 .pool-side {
   min-width: 0;
 }
+.pool-side :deep(.el-input-number) { width: 100%; }
+.selected-question { overflow-wrap: anywhere; }
+.mobile-score, .mobile-score label { display: flex; align-items: center; gap: 8px; }
+.mobile-score { justify-content: space-between; }
+.mobile-score :deep(.el-input-number) { width: 132px; }
+.mobile-score .el-button { min-width: 44px; min-height: 44px; }
 
 .pool-title {
   display: flex;
@@ -1077,6 +1231,7 @@ watch(
 }
 
 @media (max-width: 860px) {
+  .table-panel :deep(.cell) { padding-inline: 5px; }
   .wizard-dialog {
     min-height: 0;
   }
@@ -1092,5 +1247,25 @@ watch(
   .question-pool {
     grid-template-columns: minmax(0, 1fr);
   }
+}
+@media (max-width: 720px) {
+  .paper-list { gap: 14px; }
+  .paper-list :deep(.workspace-page-header h1) { font-size: 22px; }
+  .paper-list :deep(.workspace-page-header) { gap: 10px; }
+  .paper-list :deep(.header-actions) { gap: 6px; }
+  .paper-list :deep(.header-actions .el-button) { padding-inline: 8px; min-height: 40px; }
+  .filter-panel .el-form { grid-template-columns: minmax(0, 1fr) auto; gap: 10px; }
+  .filter-panel .el-form-item:first-child { grid-column: 1 / -1; }
+  .filter-panel :deep(.el-form-item__label) { display: none; }
+  .filter-panel :deep(.el-select__wrapper), .filter-panel :deep(.el-input__wrapper) { min-height: 40px; }
+  .filter-actions .el-button { padding-inline: 8px; min-height: 40px; }
+  .table-panel :deep(.cell) { padding-inline: 2px; }
+  .table-panel :deep(.el-table td.el-table__cell) { padding-block: 10px; }
+  .table-panel :deep(.el-pagination) { padding-inline: 0; }
+  .table-panel :deep(.el-button[aria-haspopup="dialog"]) { min-height: 44px; min-width: 60px; font-size: 14px; }
+  .paper-meta { gap: 0 8px; margin-top: 2px; }
+  .pool-side :deep(.el-table td.el-table__cell) { min-height: 44px; padding-block: 10px; }
+  .pool-title .el-button { min-height: 36px; }
+  .paper-list :deep(.el-dialog__footer .el-button) { padding-inline: 9px; min-height: 40px; }
 }
 </style>

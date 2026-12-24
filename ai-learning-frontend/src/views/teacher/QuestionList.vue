@@ -1,38 +1,48 @@
 <template>
   <div class="question-list workspace-page">
-    <PageHeader eyebrow="作业与考试" title="题库管理" description="按课程维护题目。作业题卷和考试试卷都从这里取题。">
+    <PageHeader :title="bankTitle">
       <template #actions>
-        <el-button @click="importDialogVisible = true">导入</el-button>
-        <el-button :loading="exporting" @click="handleExport('xlsx')">导出Excel</el-button>
-        <el-button :loading="exporting" @click="handleExport('csv')">导出CSV</el-button>
+        <el-dropdown trigger="click">
+          <el-button text :loading="exporting">导入 / 导出<el-icon><ArrowDown /></el-icon></el-button>
+          <template #dropdown>
+            <el-dropdown-menu>
+              <el-dropdown-item @click="importDialogVisible = true">导入题目</el-dropdown-item>
+              <el-dropdown-item :disabled="exporting || scopeBlocked" @click="handleExport('xlsx')">导出 Excel</el-dropdown-item>
+              <el-dropdown-item :disabled="exporting || scopeBlocked" @click="handleExport('csv')">导出 CSV</el-dropdown-item>
+            </el-dropdown-menu>
+          </template>
+        </el-dropdown>
+        <el-button v-if="userStore.isTeacher" @click="chooseGenerationCourse">AI 出题</el-button>
         <el-button type="primary" @click="handleCreate">新建题目</el-button>
       </template>
     </PageHeader>
 
+    <el-dialog v-if="userStore.isTeacher" v-model="chooseCourse" title="选择出题课程" width="min(440px, calc(100% - 32px))">
+      <p>使用课程知识库生成题目，或继续核对上次生成的题目。</p>
+      <el-select v-if="courses.length" v-model="pickedCourse" aria-label="出题课程" placeholder="请选择课程" filterable>
+        <el-option v-for="course in courses" :key="course.id" :value="course.id" :label="course.title" />
+      </el-select>
+      <p v-else>暂无可选课程，请先核对课程列表。</p>
+      <template #footer>
+        <el-button @click="chooseCourse=false">取消</el-button>
+        <el-button type="primary" :disabled="!pickedCourse" @click="openGenerator(pickedCourse)">进入出题</el-button>
+      </template>
+    </el-dialog>
+    <LocatedQuestion v-if="userStore.isTeacher && route.query.questionId" :course-id="searchForm.courseId" />
+
     <section class="filter-panel" aria-label="筛选题目">
-      <el-form :inline="true" :model="searchForm" @submit.prevent>
-        <el-form-item label="关键词">
-          <el-input v-model="searchForm.keyword" placeholder="请输入题目内容" clearable @keyup.enter="handleSearch" />
-        </el-form-item>
-        <el-form-item label="题目类型">
-          <el-select v-model="searchForm.questionType" placeholder="请选择" clearable>
-            <el-option label="单选题" value="single_choice" />
-            <el-option label="多选题" value="multiple_choice" />
-            <el-option label="判断题" value="true_false" />
-            <el-option label="填空题" value="fill_blank" />
-            <el-option label="简答题" value="short_answer" />
-            <el-option label="文件上传题" value="file_upload" />
-          </el-select>
-        </el-form-item>
-        <el-form-item label="课程">
-          <el-select v-model="searchForm.courseId" placeholder="请选择课程" clearable>
-            <el-option v-for="course in courses" :key="course.id" :label="course.title" :value="course.id" />
-          </el-select>
-        </el-form-item>
-        <el-form-item>
-          <el-button type="primary" @click="handleSearch">查询</el-button>
-          <el-button @click="handleReset">重置</el-button>
-        </el-form-item>
+      <el-form :model="searchForm" @submit.prevent="handleSearch">
+        <el-select v-model="searchForm.courseId" aria-label="课程" placeholder="全部课程" clearable>
+          <el-option v-for="course in courses" :key="course.id" :label="course.title" :value="course.id" />
+        </el-select>
+        <el-select v-model="searchForm.questionType" aria-label="题目类型" placeholder="全部题型" clearable>
+          <el-option v-for="(label, type) in typeLabels" :key="type" :label="label" :value="type" />
+        </el-select>
+        <el-input class="keyword" v-model="searchForm.keyword" aria-label="关键词" placeholder="请输入题目内容" clearable />
+        <div class="filter-actions">
+          <el-button plain type="primary" native-type="submit">查询</el-button>
+          <el-button text @click="handleReset">重置</el-button>
+        </div>
       </el-form>
     </section>
 
@@ -45,42 +55,59 @@
       @retry="loadQuestions"
     />
 
-    <section v-else class="table-panel" aria-label="题目列表">
-      <el-table :data="questions" stripe v-loading="loading">
-        <el-table-column prop="id" label="ID" width="80" />
-        <el-table-column prop="questionText" label="题目内容" min-width="280" show-overflow-tooltip />
-        <el-table-column label="类型" width="120">
+    <section v-else-if="!scopeBlocked" class="table-panel" aria-label="题目列表">
+      <el-table :data="questions" row-key="id" v-loading="loading">
+        <el-table-column v-if="!narrow" prop="id" label="题号" width="96" />
+        <el-table-column prop="questionText" label="题目内容" :min-width="narrow ? 130 : 156">
           <template #default="{ row }">
-            {{ getTypeLabel(row.questionType) }}
+            <span class="question-text">{{ row.questionText }}</span>
+            <small v-if="narrow" class="row-note">{{ row.id }} · {{ row.questionType }} · {{ row.difficulty }}</small>
+            <TeacherOwner v-if="narrow && userStore.isAdmin" :row="row" inline />
           </template>
         </el-table-column>
-        <el-table-column prop="difficulty" label="难度" width="100" />
-        <el-table-column label="操作" :width="narrow ? ROW_SHEET_COLUMN_WIDTH : 200" fixed="right">
+        <el-table-column v-if="userStore.isAdmin && !narrow" label="所属教师" min-width="120">
+          <template #default="{row}"><TeacherOwner :row="row" /></template>
+        </el-table-column>
+        <el-table-column v-if="!narrow" prop="questionType" label="类型" width="104" />
+        <el-table-column v-if="!narrow" prop="difficulty" label="难度" width="72" />
+        <el-table-column label="操作" :width="narrow ? 114 : 128" align="right">
           <template #default="{ row }">
-            <RowActions :label="row.questionText || `题目 ${row.id}`">
-              <el-button size="small" type="primary" @click="handleEdit(row)">编辑</el-button>
-              <el-button size="small" type="danger" @click="handleDelete(row)">删除</el-button>
-            </RowActions>
+            <div class="question-actions">
+              <el-button link type="primary" @click="handleEdit(row)">编辑</el-button>
+              <el-dropdown trigger="click" placement="bottom-end">
+                <el-button link :aria-label="'更多操作，题号 '+row.id">更多<el-icon><ArrowDown /></el-icon></el-button>
+                <template #dropdown>
+                  <el-dropdown-menu>
+                    <el-dropdown-item :disabled="deleteLoading" @click="handleDelete(row)">删除题目</el-dropdown-item>
+                  </el-dropdown-menu>
+                </template>
+              </el-dropdown>
+            </div>
           </template>
         </el-table-column>
         <template #empty>
-          <AppEmpty />
+          <AppEmpty v-if="!loading" :description="filtered ? '没有符合筛选条件的题目' : searchForm.courseId ? '本课程暂无题目' : '暂无题目'">
+            <el-button v-if="filtered" @click="clearFilters">清空筛选</el-button>
+          </AppEmpty>
         </template>
       </el-table>
 
       <el-pagination
+        v-if="pagination.total > pagination.pageSize"
         v-model:current-page="pagination.pageNum"
         v-model:page-size="pagination.pageSize"
         :total="pagination.total"
         :page-sizes="[5, 10, 20, 50]"
-        layout="total, sizes, prev, pager, next, jumper"
+        :layout="narrow ? 'prev, pager, next' : 'total, sizes, prev, pager, next, jumper'"
+        :pager-count="narrow ? 5 : 7"
+        :size="narrow ? 'small' : 'default'"
         @current-change="loadQuestions"
         @size-change="handleSizeChange"
       />
     </section>
 
     <!-- Form Dialog -->
-    <el-dialog v-model="dialogVisible" :title="form.id ? '编辑题目' : '新建题目'" width="700px">
+    <el-dialog v-model="dialogVisible" :title="form.id ? '编辑题目' : '新建题目'" width="min(700px, calc(100% - 24px))">
       <el-form :model="form" :rules="rules" ref="formRef" label-position="top">
         <el-form-item label="课程" prop="courseId">
           <el-select v-model="form.courseId" placeholder="请选择课程">
@@ -89,12 +116,7 @@
         </el-form-item>
         <el-form-item label="题目类型" prop="questionType">
           <el-select v-model="form.questionType" @change="handleTypeChange">
-            <el-option label="单选题" value="single_choice" />
-            <el-option label="多选题" value="multiple_choice" />
-            <el-option label="判断题" value="true_false" />
-            <el-option label="填空题" value="fill_blank" />
-            <el-option label="简答题" value="short_answer" />
-            <el-option label="文件上传题" value="file_upload" />
+            <el-option v-for="(label, type) in typeLabels" :key="type" :label="label" :value="type" />
           </el-select>
         </el-form-item>
         <el-form-item label="题目内容" prop="questionText">
@@ -118,7 +140,7 @@
 
         <el-form-item v-if="form.questionType === 'multiple_choice'" label="正确答案" prop="correctAnswers" required>
           <el-checkbox-group v-model="form.correctAnswers">
-            <el-checkbox v-for="(opt, idx) in form.options" :key="idx" :label="idx">{{ opt.text }}</el-checkbox>
+            <el-checkbox v-for="(opt, idx) in form.options" :key="idx" :value="idx">{{ opt.text }}</el-checkbox>
           </el-checkbox-group>
         </el-form-item>
 
@@ -159,7 +181,10 @@
 </template>
 
 <script setup>
-import { ref, reactive, onMounted } from 'vue'
+import TeacherOwner from '@/components/teaching/TeacherOwner.vue'
+import { ref, reactive, computed, onMounted } from 'vue'
+import { useRoute, useRouter } from 'vue-router'
+import LocatedQuestion from '@/components/knowledge/LocatedQuestion.vue'
 import { ElMessage } from 'element-plus'
 import { useUserStore } from '@/store/user'
 import { useConfirm } from '@/composables/useConfirm'
@@ -167,20 +192,26 @@ import AppEmpty from '@/components/AppEmpty.vue'
 import ImportDialog from '@/components/ImportDialog.vue'
 import ErrorNotice from '@/components/ui/ErrorNotice.vue'
 import PageHeader from '@/components/ui/PageHeader.vue'
-import RowActions from '@/components/ui/RowActions.vue'
+import { useAssessmentScope } from '@/composables/useAssessmentScope'
+import { readTeachingPages } from '@/composables/teachingContext'
+import { ArrowDown } from '@element-plus/icons-vue'
 import { useGuardedLoad } from '@/composables/useGuardedLoad'
-import { ROW_SHEET_COLUMN_WIDTH, useNarrowScreen } from '@/composables/useNarrowScreen'
+import { useNarrowScreen } from '@/composables/useNarrowScreen'
 import { exportImportData } from '@/api/imports'
 import { getCourses } from '@/utils/course'
 import { currentUserId, enumName, getRecords, getTotal, requireSuccess, scopedTeacherParams } from '@/utils/apiHelpers'
 import request from '@/utils/request'
 
 const userStore = useUserStore()
+const route = useRoute()
+const router = useRouter()
+const chooseCourse = ref(false)
+const pickedCourse = ref(null)
 const { confirmDelete } = useConfirm()
 const formRef = ref(null)
 const narrow = useNarrowScreen()
 
-const { loading, loadFailed, guarded } = useGuardedLoad(() => {
+const { loading, loadFailed, guarded, reset } = useGuardedLoad(() => {
   questions.value = []
   pagination.total = 0
 })
@@ -189,6 +220,12 @@ const deleteLoading = ref(false)
 const exporting = ref(false)
 const questions = ref([])
 const courses = ref([])
+const filtered = ref(false)
+const scopeBlocked = ref(false)
+const bankTitle = computed(() => {
+  const active = userStore.isTeacher && courses.value.find(course => String(course.id) === route.query.courseId)
+  return active?.title ? active.title + ' · 题库' : '题库管理'
+})
 
 const searchForm = reactive({
   keyword: '',
@@ -251,30 +288,26 @@ const ENUM_TO_DIFFICULTY = Object.fromEntries(
   Object.entries(DIFFICULTY_TO_ENUM).map(([k, v]) => [v, k])
 )
 
-const getTypeLabel = (type) => {
-  const map = {
-    single_choice: '单选题',
-    multiple_choice: '多选题',
-    true_false: '判断题',
-    fill_blank: '填空题',
-    short_answer: '简答题',
-    file_upload: '文件上传题'
-  }
-  return map[type] || map[ENUM_TO_TYPE[enumName(type)]] || type
+const typeLabels = {
+  single_choice: '单选题', multiple_choice: '多选题', true_false: '判断题',
+  fill_blank: '填空题', short_answer: '简答题', file_upload: '文件上传题'
 }
+const difficultyLabels = { easy: '简单', medium: '中等', hard: '困难' }
 
 // ---- 响应适配：将后端 QuestionResponseDTO 映射为前端表格行 ----
 const mapQuestionForDisplay = (q) => ({
   id: q.id,
+  teacherId: q.teacherId,
+  teacherName: q.teacherName,
   questionText: q.content || q.title || '',
-  questionType: ENUM_TO_TYPE[enumName(q.type)] || 'short_answer',
-  difficulty: ENUM_TO_DIFFICULTY[enumName(q.difficulty)] || 'medium'
+  questionType: typeLabels[ENUM_TO_TYPE[enumName(q.type).toUpperCase()]] || '未标注',
+  difficulty: difficultyLabels[ENUM_TO_DIFFICULTY[enumName(q.difficulty).toUpperCase()]] || '未标注'
 })
 
 // ---- 响应适配：将后端 QuestionResponseDTO 映射为前端表单数据 ----
 const parseResponseToForm = (data) => {
-  const type = ENUM_TO_TYPE[enumName(data.type)] || 'short_answer'
-  const difficulty = ENUM_TO_DIFFICULTY[enumName(data.difficulty)] || 'medium'
+  const type = ENUM_TO_TYPE[enumName(data.type).toUpperCase()] || 'short_answer'
+  const difficulty = ENUM_TO_DIFFICULTY[enumName(data.difficulty).toUpperCase()] || 'medium'
 
   const formData = {
     id: data.id,
@@ -368,41 +401,64 @@ const buildRequestDTO = () => {
 }
 
 // ---- 数据加载 ----
+function questionParams(options) {
+  const params = scopedTeacherParams(userStore, options)
+  if (searchForm.questionType) params.type = TYPE_TO_ENUM[searchForm.questionType]
+  if (searchForm.courseId) params.courseId = searchForm.courseId
+  if (searchForm.keyword?.trim()) params.keyword = searchForm.keyword.trim()
+  return params
+}
+
 const loadQuestions = () => guarded(async (isCurrent) => {
-  const params = scopedTeacherParams(userStore, {
-    page: pagination.pageNum - 1,
-    size: pagination.pageSize
-  })
-  if (searchForm.questionType) {
-    params.type = TYPE_TO_ENUM[searchForm.questionType]
-  }
-  if (searchForm.courseId) {
-    params.courseId = searchForm.courseId
-  }
-  if (searchForm.keyword && searchForm.keyword.trim()) {
-    params.keyword = searchForm.keyword.trim()
-  }
+  if (scopeBlocked.value || (userStore.isTeacher && route.query.courseId != null && !searchForm.courseId)) return
+  const params = questionParams({ page: pagination.pageNum - 1, size: pagination.pageSize })
   const res = requireSuccess(await request.get('/api/questions', { params }))
   if (!isCurrent()) return
   const pageData = res.data
+  filtered.value = Boolean(params.keyword || params.type)
   questions.value = getRecords(pageData).map(mapQuestionForDisplay)
   pagination.total = getTotal(pageData)
+  // A deletion while reviewing questions may invalidate the last page.
+  const lastPage = Math.max(1, Math.ceil(pagination.total / pagination.pageSize))
+  if (pagination.pageNum > lastPage) {
+    pagination.pageNum = lastPage
+    return loadQuestions()
+  }
 })
 
 const loadCourses = async () => {
   try {
-    const res = await getCourses(scopedTeacherParams(userStore, { pageSize: 100 }))
-    if (res.code === '200' && res.data) {
-      courses.value = getRecords(res.data)
-    } else {
-      courses.value = []
-    }
+    courses.value = await readTeachingPages(getCourses, scopedTeacherParams(userStore))
   } catch (e) {
     courses.value = []
   }
 }
 
+function openGenerator(id) {
+  if (!userStore.isTeacher || !id) return
+  // Store the teacher's query with this history entry only, outside URLs and model requests.
+  const questionBank = {
+    teacher: String(userStore.userId), course: String(id),
+    keyword: searchForm.keyword, questionType: searchForm.questionType,
+    pageNum: searchForm.courseId === id ? pagination.pageNum : 1, pageSize: pagination.pageSize
+  }
+  history.replaceState({ ...history.state, questionBank }, '')
+  router.push({
+    name: 'CourseDetail', params: { id }, query: { tab: 'materials', generateQuestions: '1', from: 'questions' },
+    state: { questionBank }
+  })
+}
+function chooseGenerationCourse() {
+  if (searchForm.courseId) return openGenerator(searchForm.courseId)
+  pickedCourse.value = courses.value.length === 1 ? courses.value[0].id : null
+  chooseCourse.value = true
+}
+
 const handleSearch = () => {
+  if (history.state?.questionBank) history.replaceState({ ...history.state, questionBank: null }, '')
+  if (userStore.isTeacher && String(searchForm.courseId || '') !== (route.query.courseId || '')) {
+    return router.replace({query:{courseId:searchForm.courseId || undefined}})
+  }
   pagination.pageNum = 1
   loadQuestions()
 }
@@ -413,23 +469,15 @@ const handleSizeChange = () => {
 }
 
 const handleExport = async (format) => {
+  if (exporting.value || scopeBlocked.value) return
   exporting.value = true
   try {
-    const params = scopedTeacherParams(userStore, { format })
-    if (searchForm.questionType) {
-      params.type = TYPE_TO_ENUM[searchForm.questionType]
-    }
-    if (searchForm.courseId) {
-      params.courseId = searchForm.courseId
-    }
-    if (searchForm.keyword && searchForm.keyword.trim()) {
-      params.keyword = searchForm.keyword.trim()
-    }
-    const blob = await exportImportData('questions', params)
+    const blob = await exportImportData('questions', questionParams({ format }))
+    if (!blob?.size || blob.type.includes('json')) throw new Error('无效的题库文件')
     downloadBlob(blob, `题库_${new Date().toISOString().slice(0, 10)}.${format}`)
     ElMessage.success('导出成功')
-  } catch (e) {
-    // 全局已提示
+  } catch {
+    ElMessage.error('题目导出失败，请稍后重试')
   } finally {
     exporting.value = false
   }
@@ -456,7 +504,7 @@ const handleCreate = async () => {
   }
   Object.assign(form, {
     id: null,
-    courseId: null,
+    courseId: searchForm.courseId,
     teacherId: currentUserId(userStore),
     questionType: 'single_choice',
     questionText: '',
@@ -553,7 +601,12 @@ const handleSubmit = async () => {
 
 const handleDelete = async (row) => {
   try {
-    const confirmed = await confirmDelete('确认删除此题目？')
+    const text = row.questionText.trim()
+    const preview = text.length > 48 ? text.slice(0, 48) + '…' : text
+    const confirmed = await confirmDelete(
+      `确认删除题号 ${row.id}${preview ? '「' + preview + '」' : ''}？删除后无法恢复。`,
+      { confirmButtonText: '删除' }
+    )
     if (!confirmed) return
     deleteLoading.value = true
     const res = await request.delete(`/api/questions/${row.id}`)
@@ -569,20 +622,84 @@ const handleDelete = async (row) => {
 }
 
 const handleReset = () => {
-  searchForm.keyword = ''
-  searchForm.questionType = ''
   searchForm.courseId = null
-  pagination.pageNum = 1
-  loadQuestions()
+  clearFilters()
 }
 
-onMounted(() => {
-  loadCourses()
+function clearFilters() {
+  searchForm.keyword = ''
+  searchForm.questionType = ''
+  handleSearch()
+}
+
+onMounted(loadCourses)
+useAssessmentScope(['QuestionList'], 'courseId', (courseId, blocked) => {
+  reset()
+  questions.value = []
+  pagination.total = 0
+  scopeBlocked.value = Boolean(blocked)
+  if (blocked) {
+    searchForm.courseId = null
+    return
+  }
+  searchForm.courseId = courseId
+  pagination.pageNum = 1
+  const saved = history.state?.questionBank
+  if (userStore.isTeacher && courseId && saved?.teacher === String(userStore.userId) && saved.course === String(courseId)) {
+    searchForm.keyword = typeof saved.keyword === 'string' ? saved.keyword : ''
+    searchForm.questionType = Object.hasOwn(TYPE_TO_ENUM, saved.questionType) ? saved.questionType : ''
+    pagination.pageNum = Number.isSafeInteger(saved.pageNum) && saved.pageNum > 0 ? saved.pageNum : 1
+    pagination.pageSize = [5,10,20,50].includes(saved.pageSize) ? saved.pageSize : 10
+  }
   loadQuestions()
 })
 </script>
 
 <style scoped>
+.question-list {
+  gap: var(--space-4);
+}
+.question-list :deep(.header-copy) { flex-basis: 260px; }
+.question-list .filter-panel, .question-list .table-panel {
+  border: 0;
+  border-radius: 0;
+  padding: 0;
+  box-shadow: none;
+}
+.question-list .filter-panel { background: transparent; }
+.filter-panel .el-form {
+  display: grid;
+  grid-template-columns: minmax(0, 1.3fr) minmax(140px, .8fr) minmax(0, 1.6fr) auto;
+  align-items: center;
+  gap: var(--space-3);
+}
+.filter-actions { display: flex; }
+.filter-actions .el-button + .el-button { margin-left: var(--space-2); }
+.question-text { color: var(--text-strong); overflow-wrap: anywhere; }
+.question-actions { display: flex; align-items: center; justify-content: flex-end; gap: 12px; }
+.question-actions .el-button { min-height: 32px; }
+.table-panel :deep(.el-table td.el-table__cell) { padding-block: 9px; }
+.table-panel :deep(.el-table__empty-text) { width: 100%; line-height: 1.6; }
+@media (max-width: 840px) {
+  .table-panel :deep(.cell) { padding-inline: 6px; }
+}
+@media (max-width: 720px) {
+  .question-list { gap: 14px; }
+  .question-list :deep(.workspace-page-header) { gap: 12px; }
+  .question-list :deep(.header-actions) { gap: 6px; }
+  .question-list :deep(.header-actions .el-button) { padding-inline: 8px; min-height: 40px; }
+  .question-list :deep(.header-actions .el-dropdown) { margin-right: auto; }
+  .filter-panel .el-form { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+  .filter-panel :deep(.el-select__wrapper), .filter-panel :deep(.el-input__wrapper) { min-height: 40px; }
+  .filter-actions .el-button { flex: 1; min-height: 40px; padding-inline: 8px; }
+  .table-panel :deep(.cell) { padding-inline: 2px; }
+  .table-panel :deep(.el-pagination) { padding-inline: 0; }
+  .question-actions { gap: 6px; }
+  .question-actions .el-button { min-height: 40px; min-width: 40px; }
+}
+@media (max-width: 610px) {
+  .question-list :deep(.header-actions) { flex: 1 1 100%; }
+}
 .option-row {
   margin-bottom: 8px;
   display: flex;

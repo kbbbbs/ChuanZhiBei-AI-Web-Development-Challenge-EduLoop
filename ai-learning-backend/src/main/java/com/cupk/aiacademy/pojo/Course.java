@@ -32,6 +32,10 @@ public class Course {
     @TableField("teacher_id")
     private Integer teacherId;
 
+    @TableField(exist = false)
+    @com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL)
+    private String teacherName;
+
     @TableField("student_count")
     private Integer studentCount;
 

@@ -1,0 +1,98 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://schemas.eduloop.invalid/interactive/v2/learning-receipt.schema.json",
+  "title": "R19 accepted learning event receipt",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "eventId": {
+      "$ref": "https://schemas.eduloop.invalid/interactive/v2/common.schema.json#/$defs/identifier"
+    },
+    "type": {
+      "enum": [
+        "participate",
+        "complete",
+        "submit"
+      ]
+    },
+    "status": {
+      "enum": [
+        "accepted",
+        "duplicate"
+      ]
+    },
+    "participated": {
+      "const": true
+    },
+    "completed": {
+      "type": "boolean"
+    },
+    "outcome": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "correct": {
+          "type": "boolean"
+        },
+        "feedback": {
+          "$ref": "https://schemas.eduloop.invalid/interactive/v2/common.schema.json#/$defs/plainText"
+        }
+      },
+      "required": [
+        "correct"
+      ]
+    }
+  },
+  "required": [
+    "eventId",
+    "type",
+    "status",
+    "participated",
+    "completed"
+  ],
+  "allOf": [
+    {
+      "if": {
+        "properties": {
+          "type": {
+            "const": "submit"
+          }
+        }
+      },
+      "then": {
+        "required": [
+          "outcome"
+        ],
+        "properties": {
+          "completed": {
+            "const": true
+          }
+        }
+      },
+      "else": {
+        "not": {
+          "required": [
+            "outcome"
+          ]
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "type": {
+            "const": "complete"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "completed": {
+            "const": true
+          }
+        }
+      }
+    }
+  ]
+}
+

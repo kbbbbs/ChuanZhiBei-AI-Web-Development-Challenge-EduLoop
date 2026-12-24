@@ -1,10 +1,7 @@
 <template>
   <div class="course-form workspace-page workspace-page--narrow" :class="{ 'course-form--embedded': creationStep, 'course-form--dialog': dialogMode }">
     <PageHeader v-if="!creationStep && !dialogMode"
-      eyebrow="课程与班级"
-      :title="isEdit ? '编辑信息' : '新建课程'"
-      :description="isEdit ? '修改课程名称、分类、简介和封面等基本信息。' : '先保存课程信息，再上传资料并准备课程内容。'"
-    />
+      :title="isEdit ? '编辑信息' : '新建课程'" />
 
     <section class="course-form-panel" data-testid="course-form-panel">
       <el-steps v-if="!isEdit && !dialogMode" :active="0" align-center class="course-steps">
@@ -28,11 +25,6 @@
       />
 
       <section v-loading="loading" class="course-fields" aria-label="课程信息">
-        <div v-if="!isEdit || creationStep" class="creation-heading">
-          <h2>先认识这门课程</h2>
-          <p>保存基本信息后，将自动建立课程专属资料库。</p>
-          <p v-if="!isEdit" class="field-hint" role="status">填写内容自动暂存，课程以草稿保存。</p>
-        </div>
         <el-form :model="form" :rules="rules" :disabled="formLocked || submitLoading" ref="formRef" label-position="top" @submit.prevent>
           <el-form-item label="课程名称" prop="title">
             <el-input v-model="form.title" placeholder="请输入课程名称" />
@@ -60,15 +52,16 @@
           </el-form-item>
 
           <el-form-item label="课程封面">
-            <el-input v-model="form.coverUrl" placeholder="请输入封面URL" />
+            <el-input v-model="form.coverUrl" placeholder="粘贴封面图片地址（选填）" />
           </el-form-item>
 
         </el-form>
 
       </section>
       <div class="form-actions">
+        <span v-if="!isEdit" class="field-hint">下一步会创建课程草稿和资料库，退出不保存。</span>
         <el-button :loading="submitLoading" :disabled="submitLoading" @click="handleExit">{{ dialogMode ? '取消' : '退出' }}</el-button>
-        <el-button type="primary" :loading="submitLoading" :disabled="!canSubmit" @click="handleSubmit(false)">{{ isEdit && !creationStep ? '保存基本信息' : '下一步' }}</el-button>
+        <el-button type="primary" :loading="submitLoading" :disabled="!canSubmit" @click="handleSubmit(false)">{{ isEdit && !creationStep ? '保存基本信息' : '下一步，上传课程资料' }}</el-button>
       </div>
     </section>
   </div>
@@ -84,6 +77,7 @@ import PageHeader from '@/components/ui/PageHeader.vue'
 import { useGuardedLoad } from '@/composables/useGuardedLoad'
 import { getCourseById, addCourse, updateCourse, getCategories } from '@/utils/course'
 import { currentUserId, requireSuccess } from '@/utils/apiHelpers'
+import { readAssistantCoursePrefill, saveAssistantCoursePrefill, clearAssistantCoursePrefill } from '@/utils/assistantPageAction'
 
 const router = useRouter()
 const route = useRoute()
@@ -115,20 +109,10 @@ const formLocked = computed(() => isEdit.value && loadedCourseId.value !== editi
 const canSubmit = computed(() => (isEdit.value ? !formLocked.value : !categoriesFailed.value))
 const submitLoading = ref(false)
 const categories = ref([])
+let pendingAssistantCategory = null
+let activeAssistantDraft = null
 const categoriesEmpty = computed(() => !categoriesLoading.value && !categoriesFailed.value && !categories.value.length)
-const draftStorageKey = `eduloop:course-create:${currentUserId(userStore)}`
 const creationKey = ref(crypto.randomUUID())
-function restoreCreateDraft() {
-  try {
-    const saved = JSON.parse(localStorage.getItem(draftStorageKey) || 'null')
-    if (saved?.form) Object.assign(form, saved.form, { status: 2, publishNotice: false })
-    if (saved?.creationKey) creationKey.value = saved.creationKey
-  } catch { /* A new draft remains usable if browser storage is unavailable. */ }
-}
-function persistCreateDraft() {
-  if (isEdit.value) return
-  try { localStorage.setItem(draftStorageKey, JSON.stringify({ form: { ...form }, creationKey: creationKey.value })) } catch { /* Keep the current form available. */ }
-}
 
 const defaultForm = () => ({
   title: '',
@@ -160,8 +144,54 @@ const rules = {
 
 const loadCategories = () => guardedCategories(async (isCurrent) => {
   const res = requireSuccess(await getCategories())
-  if (isCurrent()) categories.value = Array.isArray(res.data) ? res.data : []
+  if (isCurrent()) {
+    categories.value = Array.isArray(res.data) ? res.data : []
+    applyAssistantCategory()
+  }
 })
+
+function applyAssistantCategory() {
+  const pending = pendingAssistantCategory
+  if (!pending || isEdit.value) return
+  pendingAssistantCategory = null
+  if (form.categoryId !== pending.previousValue) return
+  const matches = categories.value.filter(category => pending.id
+    ? Number(category.id) === pending.id
+    : category.name === pending.name)
+  form.categoryId = matches.length === 1 ? matches[0].id : null
+  if (matches.length !== 1) ElMessage.warning('课程分类未匹配，请手动选择。')
+}
+
+function applyAssistantPrefill() {
+  if (isEdit.value || props.dialogMode || !userStore.isTeacher) return
+  const fields = readAssistantCoursePrefill(userStore.userId, route.query.assistantDraft)
+  if (!fields) return
+  activeAssistantDraft = route.query.assistantDraft
+  const hasDraft = Boolean(form.title || form.description || form.categoryId)
+  for (const key of ['title', 'description', 'coverUrl', 'difficulty']) {
+    if (typeof fields[key] === 'string') form[key] = fields[key]
+  }
+  if (fields.categoryId || fields.categoryName) {
+    form.categoryId = fields.categoryId || null
+    pendingAssistantCategory = { id: fields.categoryId, name: fields.categoryName, previousValue: form.categoryId }
+    if (categories.value.length) applyAssistantCategory()
+  }
+  if (hasDraft) ElMessage.info('已填入助手提供的信息，当前页面未提及的内容已保留，请核对后继续。')
+}
+
+function rememberAssistantPrefill() {
+  if (isEdit.value || activeAssistantDraft !== route.query.assistantDraft) return
+  if (!activeAssistantDraft) return
+  const { title, categoryId, difficulty, description, coverUrl } = form
+  const fields = { title, categoryId, difficulty, description, coverUrl }
+  if (pendingAssistantCategory && categoryId === pendingAssistantCategory.previousValue) fields.categoryName = pendingAssistantCategory.name
+  saveAssistantCoursePrefill(userStore.userId, activeAssistantDraft, fields)
+}
+
+function discardAssistantPrefill() {
+  clearAssistantCoursePrefill(userStore.userId, activeAssistantDraft)
+  activeAssistantDraft = null
+}
 
 const loadCourse = (id) => guarded(async (isCurrent) => {
   const res = requireSuccess(await getCourseById(id))
@@ -204,8 +234,8 @@ const handleSubmit = async (exitAfterSave = false, notifyParent = true) => {
     } else {
       const id = Number(res.data?.id || res.data?.courseId)
       if (!id) throw new Error('课程保存结果缺少课程编号，请重试')
-      try { localStorage.removeItem(draftStorageKey) } catch { /* Storage unavailable. */ }
-      ElMessage.success('课程草稿已保存')
+      discardAssistantPrefill()
+      ElMessage.success('课程基本信息已保存')
       router.replace(exitAfterSave ? '/courses/drafts' : { path: `/courses/${id}`, query: { setup: 'materials' } })
     }
     return true
@@ -228,8 +258,8 @@ defineExpose({ saveForNavigation })
 const handleExit = async () => {
   if (props.dialogMode) return emit('cancel')
   if (isEdit.value && !props.creationStep) return router.push(returnPath.value)
-  if (!isEdit.value && (!form.title.trim() || !form.categoryId || !form.difficulty)) {
-    persistCreateDraft()
+  if (!isEdit.value) {
+    discardAssistantPrefill()
     return router.push('/courses/drafts')
   }
   await handleSubmit(true)
@@ -247,19 +277,20 @@ watch(
     formRef.value?.clearValidate?.()
     Object.assign(form, defaultForm())
     if (id) loadCourse(id)
-    else restoreCreateDraft()
+    else creationKey.value = crypto.randomUUID()
   },
   { immediate: true }
 )
 
-watch(form, persistCreateDraft, { deep: true })
+watch(() => [route.query.assistantDraft, editingId.value], applyAssistantPrefill, { immediate: true })
+watch(form, rememberAssistantPrefill, { deep: true })
 
 </script>
 
 <style scoped>
 .course-form {
   width: min(100%, 1120px);
-  padding-bottom: 96px;
+  padding-bottom: 32px;
 }
 
 .course-form-panel {
@@ -272,7 +303,7 @@ watch(form, persistCreateDraft, { deep: true })
 
 .course-steps {
   width: min(100%, 780px);
-  margin: var(--space-8) auto var(--space-4);
+  margin: 20px auto 0;
   padding-inline: var(--space-5);
 }
 
@@ -293,32 +324,11 @@ watch(form, persistCreateDraft, { deep: true })
 .course-fields {
   width: min(100%, 800px);
   margin-inline: auto;
-  padding: var(--space-8) var(--space-10);
-}
-
-.creation-heading {
-  margin-bottom: var(--space-8);
-}
-
-.creation-heading h2 {
-  margin: 0;
-  font-size: var(--text-xl);
-  font-weight: 650;
-}
-
-.creation-heading p {
-  margin: var(--space-2) 0 0;
-  color: var(--text-subtle);
-  font-size: var(--text-sm);
-  line-height: 1.7;
-}
-
-.creation-heading .field-hint {
-  font-size: var(--text-xs);
+  padding: 18px 28px 4px;
 }
 
 .course-fields :deep(.el-form-item) {
-  margin-bottom: var(--space-6);
+  margin-bottom: 20px;
 }
 
 .course-fields :deep(.el-input__wrapper),
@@ -361,10 +371,12 @@ watch(form, persistCreateDraft, { deep: true })
   display: flex;
   justify-content: flex-end;
   gap: var(--space-2);
-  padding: var(--space-5) var(--space-8);
+  padding: 14px 20px;
+  align-items: center;
   border-top: 1px solid var(--line-subtle);
 }
 
+.form-actions .field-hint { margin: 0 auto 0 0; font-size: var(--list-meta); color: var(--text-subtle); }
 .form-actions .el-button + .el-button {
   margin-left: 0;
 }
@@ -392,6 +404,8 @@ watch(form, persistCreateDraft, { deep: true })
     flex-wrap: wrap;
   }
 
+  .form-actions .field-hint { width: 100%; }
+  .form-actions .el-button { min-height: 44px; }
   .field-pair {
     grid-template-columns: minmax(0, 1fr);
     gap: 0;

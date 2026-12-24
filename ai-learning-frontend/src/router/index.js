@@ -30,6 +30,18 @@ export const layoutChildren = [
 
   // Teacher routes
   {
+    path: 'course-libraries',
+    name: 'CourseLibraries',
+    component: () => import('../views/teacher/CourseLibraries.vue'),
+    meta: { title: '课程知识库', icon: 'Collection', roles: ['teacher'], requiresAuth: true }
+  },
+  {
+    path: 'lesson-preparation',
+    name: 'LessonPreparation',
+    component: () => import('../views/teacher/PreparationChooser.vue'),
+    meta: { title: '智能备课', icon: 'MagicStick', roles: ['teacher'], requiresAuth: true }
+  },
+  {
     path: 'courses',
     name: 'CourseList',
     component: () => import('../views/teacher/CourseList.vue'),
@@ -60,6 +72,12 @@ export const layoutChildren = [
     meta: { title: '教学班管理', icon: 'School', roles: ['admin', 'teacher'], requiresAuth: true }
   },
   {
+    path: 'teaching-classes/:classId',
+    name: 'TeachingClassDetail',
+    component: () => import('../views/teacher/TeachingClassDetail.vue'),
+    meta: { title: '教学班', hidden: true, roles: ['teacher'], requiresAuth: true }
+  },
+  {
     path: 'notices',
     name: 'NoticeList',
     component: () => import('../views/teacher/NoticeList.vue'),
@@ -76,6 +94,12 @@ export const layoutChildren = [
     name: 'PaperList',
     component: () => import('../views/teacher/PaperList.vue'),
     meta: { title: '试卷管理', icon: 'Document', roles: ['admin', 'teacher'], requiresAuth: true }
+  },
+  {
+    path: 'assessment-create/:kind(homework|exam)/:draftId(\\d+)?',
+    name: 'AssessmentCreate',
+    component: () => import('../views/teacher/AssessmentCreate.vue'),
+    meta: { title: '创建向导', hidden: true, roles: ['teacher'], requiresAuth: true }
   },
   {
     path: 'exams',
@@ -117,7 +141,13 @@ export const layoutChildren = [
     path: 'grade-analysis',
     name: 'GradeAnalysis',
     component: () => import('../views/teacher/GradeAnalysis.vue'),
-    meta: { title: '成绩分析', icon: 'DataLine', roles: ['admin', 'teacher'], requiresAuth: true }
+    meta: { title: '智能学情分析', icon: 'DataLine', roles: ['admin', 'teacher'], requiresAuth: true }
+  },
+  {
+    path: 'grade-analysis/reports/:reportId/data',
+    name: 'ReportDataDetail',
+    component: () => import('../views/teacher/ReportDataDetail.vue'),
+    meta: { title: '报告数据详情', hidden: true, roles: ['admin', 'teacher'], requiresAuth: true }
   },
   {
     path: 'resource-gen',
@@ -155,19 +185,25 @@ export const layoutChildren = [
     path: 'my-classes',
     name: 'MyClassList',
     component: () => import('../views/student/MyClassList.vue'),
-    meta: { title: '我的班级', icon: 'School', roles: ['admin', 'student'], requiresAuth: true }
+    meta: { title: '我的课程', icon: 'School', roles: ['admin', 'student'], requiresAuth: true }
   },
   {
     path: 'learning-routes',
     name: 'LearningRoutes',
     component: () => import('../views/student/LearningRoutes.vue'),
-    meta: { title: '学习路线', icon: 'MapLocation', roles: ['admin', 'student'], requiresAuth: true }
+    meta: { title: '课时进度', icon: 'MapLocation', roles: ['admin', 'student'], requiresAuth: true }
   },
   {
     path: 'learning-map/:courseId',
     name: 'LearningMap',
     component: () => import('../views/student/LearningMap.vue'),
-    meta: { title: '学习地图', hidden: true, roles: ['admin', 'student'], requiresAuth: true }
+    meta: { title: '章节与课时', hidden: true, roles: ['admin', 'student'], requiresAuth: true }
+  },
+  {
+    path: 'course-learn/:courseId/attempts',
+    name: 'StudentAttemptHistory',
+    component: () => import('../views/student/StudentAttemptHistory.vue'),
+    meta: { title: '我的作答历史', hidden: true, roles: ['student'], requiresAuth: true }
   },
   {
     path: 'course-learn/:courseId',
@@ -243,6 +279,12 @@ export const layoutChildren = [
   },
 
   // Admin routes
+  {
+    path: 'settings/services',
+    name: 'ServiceOverview',
+    component: () => import('../views/admin/ServiceOverview.vue'),
+    meta: { title: 'AI 服务管理中心', icon: 'Monitor', roles: ['admin'], requiresAuth: true }
+  },
   {
     path: 'settings/assistants',
     name: 'AssistantSettings',
@@ -345,7 +387,6 @@ const router = createRouter({
 function canAccess(to, userStore) {
   const roles = to.meta.roles
   if (!roles || roles.length === 0) return true
-  if (userStore.roleCode === 'admin') return true
   return roles.includes(userStore.roleCode)
 }
 
@@ -368,6 +409,13 @@ router.beforeEach((to, from, next) => {
   if (requiresAuth && !canAccess(to, userStore)) {
     ElMessage.error('无权限访问此页面')
     return next({ name: 'Home' })
+  }
+
+  // Bookmarks from the former class-filtered workbench still open the course.
+  if (userStore.isTeacher && to.name === 'Home' && Object.hasOwn(to.query, 'classId')) {
+    const query = { ...to.query }
+    delete query.classId
+    return next({ name: 'Home', query, hash: to.hash, replace: true })
   }
 
   next()

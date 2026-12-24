@@ -1,0 +1,8 @@
+{
+  "compilerOptions": {
+    "allowJs": true,
+    "paths": {
+      "@playwright/test": ["./navigation.js"]
+    }
+  }
+}

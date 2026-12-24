@@ -21,7 +21,7 @@ async function fixture(page, stage = 'BASIC') {
       return ok(course)
     }
     if (path === '/courses/41' || path === '/courses/41/setup') return ok(course)
-    if (path === '/api/rag/courses/41/knowledge-base') return ok({ id: 'course-base', name: course.title, owner_id: 7 })
+    if (path === '/api/rag/courses/41/knowledge-base/current') return ok({ id: 'course-base', name: course.title, owner_id: 7 })
     return ok([])
   })
   return calls
@@ -32,10 +32,10 @@ test('new course basic form places the progress and fields inside one creation p
   await page.goto('/courses/create')
   const panel = page.getByTestId('course-form-panel')
   await expect(panel.getByText('课程资料', { exact: true })).toBeVisible()
-  await expect(panel.getByRole('heading', { name: '先认识这门课程', exact: true })).toBeVisible()
+  await expect(panel.getByRole('region', { name: '课程信息' })).toBeVisible()
   await expect(panel.getByPlaceholder('请输入课程名称')).toBeVisible()
   await expect(panel).toHaveCSS('border-top-style', 'solid')
-  await expect(panel.getByRole('button', { name: '下一步', exact: true })).toBeEnabled()
+  await expect(panel.getByRole('button', { name: '下一步，上传课程资料', exact: true })).toBeEnabled()
   await page.screenshot({ path: test.info().outputPath('creation-basic.png'), fullPage: true })
 })
 
@@ -49,7 +49,7 @@ test('persisted creation keeps its clickable steps and footer around the materia
   await page.screenshot({ path: test.info().outputPath('creation-materials.png'), fullPage: true })
   await panel.getByRole('button', { name: '返回基本信息', exact: true }).click()
   await expect(page).toHaveURL(/setup=basic$/)
-  await expect(panel.getByRole('heading', { name: '先认识这门课程', exact: true })).toBeVisible()
+  await expect(panel.getByRole('region', { name: '课程信息' })).toBeVisible()
   expect(calls.filter(call => call.method === 'PUT').map(call => call.body.workflowVersion)).toEqual([1])
 })
 
@@ -58,7 +58,7 @@ test('the new creation form fits a narrow viewport without losing its footer act
   await fixture(page)
   await page.goto('/courses/create')
   await expect(page.getByTestId('course-form-panel')).toBeVisible()
-  await page.getByRole('button', { name: '下一步', exact: true }).scrollIntoViewIfNeeded()
-  await expect(page.getByRole('button', { name: '下一步', exact: true })).toBeInViewport()
+  await page.getByRole('button', { name: '下一步，上传课程资料', exact: true }).scrollIntoViewIfNeeded()
+  await expect(page.getByRole('button', { name: '下一步，上传课程资料', exact: true })).toBeInViewport()
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)
 })

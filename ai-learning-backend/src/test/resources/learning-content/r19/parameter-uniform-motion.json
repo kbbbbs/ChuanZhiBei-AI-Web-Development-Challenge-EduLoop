@@ -1,0 +1,54 @@
+{
+  "controls": [
+    {
+      "id": "speed",
+      "label": "速度（米/秒）",
+      "min": 1,
+      "max": 10,
+      "step": 1,
+      "initial": 6
+    }
+  ],
+  "sampling": {
+    "sampleId": "seconds",
+    "from": 0,
+    "to": 3,
+    "points": 4
+  },
+  "outputs": [
+    {
+      "label": "路程（米）",
+      "view": "series",
+      "expression": {
+        "op": "mul",
+        "args": [
+          {
+            "op": "var",
+            "name": "speed"
+          },
+          {
+            "op": "var",
+            "name": "seconds"
+          }
+        ]
+      }
+    },
+    {
+      "label": "三秒后路程（米）",
+      "view": "value",
+      "expression": {
+        "op": "mul",
+        "args": [
+          {
+            "op": "var",
+            "name": "speed"
+          },
+          {
+            "op": "var",
+            "name": "seconds"
+          }
+        ]
+      }
+    }
+  ]
+}

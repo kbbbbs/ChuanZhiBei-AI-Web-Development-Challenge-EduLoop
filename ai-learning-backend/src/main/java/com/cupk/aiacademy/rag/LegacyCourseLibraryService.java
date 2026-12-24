@@ -41,7 +41,13 @@ public class LegacyCourseLibraryService {
         var base = jdbc.queryForMap("SELECT * FROM native_rag_base WHERE id=? FOR UPDATE", legacy);
         if (((Number)base.get("owner_id")).intValue() != user) throw new RagAccessException("403", "只能整理自己的资料库");
         var assigned = jdbc.queryForList("SELECT course_id FROM course_library_assignment WHERE legacy_kb_id=?", legacy);
-        if (!assigned.isEmpty()) return Map.of("courseId", assigned.getFirst().get("course_id"), "assigned", true);
+        if (!assigned.isEmpty()) {
+            int existing = ((Number) assigned.getFirst().get("course_id")).intValue();
+            courses.requireCourseManager(existing);
+            if (courseId != null && courseId != existing)
+                throw new RagAccessException("409", "这份资料已归属其他课程，请刷新后查看");
+            return Map.of("courseId", existing, "assigned", true);
+        }
         if (courses.courseForBase(legacy) != null) throw new RagAccessException("409", "该资料库已有课程归属");
         if (courseId == null) courseId = createDraft(title);
         courses.requireCourseManager(courseId);
@@ -114,6 +120,9 @@ public class LegacyCourseLibraryService {
         int user = writer();
         var base = jdbc.queryForMap("SELECT * FROM native_rag_base WHERE id=?", legacy);
         if (((Number)base.get("owner_id")).intValue() != user) throw new RagAccessException("403", "只能整理自己的资料库");
+        if (jdbc.queryForObject("SELECT COUNT(*) FROM course_library_assignment WHERE legacy_kb_id=?", Integer.class, legacy) > 0
+                || courses.courseForBase(legacy) != null)
+            throw new RagAccessException("409", "该资料库已有课程归属，请刷新后查看");
         if (courseId != null) courses.requireCourseManager(courseId);
         var documents = jdbc.queryForList("SELECT id,file_name,document_version FROM native_rag_document WHERE kb_id=? ORDER BY id", legacy);
         var grants = jdbc.queryForList("SELECT g.course_id,g.document_id,g.document_version,g.read_excerpt,g.download_allowed FROM native_rag_course_grant g JOIN native_rag_document d ON d.id=g.document_id WHERE d.kb_id=? AND g.revoked_at IS NULL", legacy);

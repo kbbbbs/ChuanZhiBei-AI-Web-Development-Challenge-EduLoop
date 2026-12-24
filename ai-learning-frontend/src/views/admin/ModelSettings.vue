@@ -1,12 +1,9 @@
 <template>
-  <div class="model-settings">
-    <PageHeader
-      eyebrow="系统配置"
-      title="模型设置"
-      description="内容生成、Agent 规划、语义向量和 OCR 分别配置。基础教学功能不依赖模型，未配置时对应 AI 功能会明确提示。"
-    >
+  <div class="model-settings operations-page">
+    <PageHeader title="模型设置">
       <template #actions>
-        <el-button :loading="loading" :disabled="busy || saving" @click="load">刷新</el-button>
+        <el-button :disabled="saving || applying" @click="router.push('/settings/services')">返回服务总览</el-button>
+        <el-button :loading="loading" :disabled="busy || saving" @click="refresh">刷新</el-button>
       </template>
     </PageHeader>
 
@@ -137,30 +134,40 @@
         title="更换语义向量模型不会自动重建索引。旧索引保留，需要在知识库中对资料显式重建。"
       />
 
-      <section v-if="activeStatus.length" class="active-status surface-card" aria-labelledby="active-status-heading">
+      <section class="active-status surface-card" aria-labelledby="active-status-heading">
         <h2 id="active-status-heading">当前生效状态</h2>
         <p class="field-hint">读取运行中服务的配置状态，不发起模型请求，也不代表模型可用。</p>
+        <p v-if="statusError" class="field-hint status-unavailable" role="alert">
+          {{ statusError }}
+          <el-button link type="primary" @click="readStatus">重读生效状态</el-button>
+        </p>
         <div class="table-scroll">
           <table>
             <thead>
-              <tr><th scope="col">能力</th><th scope="col">模型</th><th scope="col">配置</th></tr>
+              <tr><th scope="col">能力</th><th scope="col">运行中模型</th><th scope="col">配置</th><th scope="col">设置</th></tr>
             </thead>
             <tbody>
-              <tr v-for="item in activeStatus" :key="item.role">
-                <th scope="row">{{ ROLE_META[item.role]?.title || item.role }}</th>
-                <td><code>{{ item.model || '—' }}</code></td>
-                <td><StatusBadge v-bind="configurationState(item)" /></td>
+              <tr v-for="role in MODEL_ROLES" :key="role">
+                <th scope="row">{{ ROLE_META[role].title }}</th>
+                <td><code>{{ activeStatus[role]?.model || '—' }}</code>
+                  <small v-if="role==='planning' && activeStatus[role]?.inheritsGeneration===true"> · 整组继承内容生成</small>
+                </td>
+                <td><StatusBadge v-if="activeStatus[role]" v-bind="configurationState(activeStatus[role])" />
+                  <span v-else>{{ readingStatus ? '正在读取' : '状态缺失' }}</span>
+                </td>
+                <td><el-button link type="primary" :aria-label="'定位'+ROLE_META[role].title" @click="focusRole(role)">定位</el-button></td>
               </tr>
             </tbody>
           </table>
         </div>
       </section>
-      <p v-else-if="statusError" class="field-hint status-unavailable">{{ statusError }}</p>
 
       <div class="role-grid">
         <ModelRoleEditor
           v-for="role in MODEL_ROLES"
           :key="`${role}-${formVersion}`"
+          :id="'service-'+role"
+          tabindex="-1"
           :role="role"
           :draft="drafts[role]"
           :view="settings.roles?.[role] || null"
@@ -172,11 +179,11 @@
           :probe-report="probes[role]?.report || null"
           :probe-scope="probes[role]?.scope"
           :probe-error="probes[role]?.error || null"
-          @probe="probeDraft"
+          @probe="requestProbe"
           @cancel-probe="cancelProbe"
         >
           <template #probe-actions>
-            <el-button :disabled="busy || Boolean(probeControllers[role])" @click="probeActive(role)">探测当前生效配置</el-button>
+            <el-button :disabled="busy || Boolean(probeControllers[role]) || !canProbeActive(role)" @click="probeActive(role)">探测当前生效配置</el-button>
           </template>
         </ModelRoleEditor>
       </div>
@@ -185,8 +192,8 @@
 </template>
 
 <script setup>
-import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
-import { useRouter } from 'vue-router'
+import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
+import { onBeforeRouteLeave, useRoute, useRouter } from 'vue-router'
 import { ElMessageBox } from 'element-plus'
 import ModelRoleEditor from '@/components/settings/ModelRoleEditor.vue'
 import OperationProgress from '@/components/settings/OperationProgress.vue'
@@ -221,10 +228,13 @@ import {
   validateDrafts,
 } from '@/utils/modelConfig'
 import { isExternallyManagedConflict } from '@/utils/databaseConfig'
+import { probeSummary } from './serviceStatus'
 
 const LIFECYCLE_BUSY_STATES = ['PENDING_RESTART', 'RECOVERY_REQUIRED']
 
 const router = useRouter()
+const route = useRoute()
+const ACTIVE_PROBE_SCOPE = '当前生效配置'
 const { probes, probeControllers, runProbe, cancelProbe, invalidateDraftProbe, cancelAllProbes } = useModelProbes()
 const tracker = useOperationTracker((id, statusUrl) => (
   statusUrl ? getOperationAt(statusUrl, { admin: true }) : getSettingsOperation(id)
@@ -234,7 +244,8 @@ const loading = ref(false)
 const saving = ref(false)
 const applying = ref(false)
 const settings = ref(null)
-const activeStatus = ref([])
+const activeStatus = ref({})
+const readingStatus = ref(false)
 const statusError = ref('')
 const loadError = ref(null)
 const saveError = ref(null)
@@ -285,11 +296,34 @@ function openSetup() {
 }
 
 function hydrate(data) {
+  cancelAllProbes()
   settings.value = data
   Object.assign(drafts, draftsFromViews(data.roles))
   baseline.value = Object.fromEntries(MODEL_ROLES.map(role => [role, serialize(role)]))
   clientErrors.value = {}
   formVersion.value += 1
+}
+
+function focusRole(role) {
+  if (!MODEL_ROLES.includes(role)) return
+  const element = document.getElementById('service-'+role)
+  element?.focus({ preventScroll:true })
+  element?.scrollIntoView({ block:'start' })
+}
+
+async function confirmDiscard() {
+  if (!settings.value || !dirty.value) return true
+  try {
+    await ElMessageBox.confirm('尚未保存的模型设置将丢失。', '放弃本次修改？', {
+      type:'warning', confirmButtonText:'放弃修改', cancelButtonText:'继续编辑',
+    })
+    return true
+  } catch { return false }
+}
+
+onBeforeRouteLeave((to) => to.name === 'LoginLanding' || confirmDiscard())
+async function refresh() {
+  if (await confirmDiscard()) await load()
 }
 
 async function load() {
@@ -303,12 +337,31 @@ async function load() {
   } finally {
     loading.value = false
   }
+  await readStatus()
+  await nextTick()
+  focusRole(route.query.role)
+}
+
+let readVersion = 0
+async function readStatus() {
+  const version = ++readVersion
+  readingStatus.value = true
+  statusError.value = ''
+  activeStatus.value = {}
   try {
-    activeStatus.value = await getModelStatus()
-    statusError.value = ''
-  } catch (problem) {
-    activeStatus.value = []
-    statusError.value = `当前生效状态暂不可读：${problem.message}`
+    const rows = await getModelStatus()
+    if (version !== readVersion) return
+    if (!Array.isArray(rows)) throw new Error()
+    for (const role of MODEL_ROLES) {
+      const matching = rows.filter(item => item?.role === role)
+      if (matching.length === 1) activeStatus.value[role] = matching[0]
+    }
+    if (Object.keys(activeStatus.value).length !== MODEL_ROLES.length)
+      statusError.value = '部分服务状态缺失，已保留其他配置。'
+  } catch {
+    if (version === readVersion) statusError.value = '当前生效状态暂不可读，请稍后再试。'
+  } finally {
+    if (version === readVersion) readingStatus.value = false
   }
 }
 
@@ -383,15 +436,43 @@ async function apply() {
   }
 }
 
-function probeDraft(role) {
+function requestProbe(role, scope = DRAFT_PROBE_SCOPE) {
+  if (scope === ACTIVE_PROBE_SCOPE) return probeActive(role)
   clientErrors.value = validateDrafts(drafts, settings.value?.roles)
   if (clientErrors.value[role]) return
   runProbe(role, DRAFT_PROBE_SCOPE, signal => probeModelDraft(role, toModelDrafts(drafts), { signal }))
 }
 
-function probeActive(role) {
-  runProbe(role, '当前生效配置', signal => probeActiveModel(role, { signal }))
+function canProbeActive(role) {
+  const current = activeStatus.value[role]
+  return current?.configuration === 'CONFIGURED_UNVERIFIED' && current.adapterImplemented === true
 }
+
+function probeActive(role) {
+  if (!canProbeActive(role) || probeControllers[role]) return
+  runProbe(role, ACTIVE_PROBE_SCOPE, async signal => {
+    const report = await probeActiveModel(role, {signal})
+    const result = probeSummary(role, { report }, false)
+    if (!result.checks) {
+      const error = new Error('无法核对探测结果')
+      error.errorCode = 'INVALID_PROBE'
+      error.retryable = true
+      throw error
+    }
+    return {
+      status: report.status,
+      checks: report.checks.map((check, index) => ({
+        name: check.name,
+        status: check.status,
+        detail: check.status === 'PASS' ? '样本通过' : check.status === 'SKIPPED' ? '未执行'
+          : result.checks[index].hint,
+        latencyMs: Number.isSafeInteger(check.latencyMs) && check.latencyMs >= 0 ? check.latencyMs : '—',
+      })),
+    }
+  })
+}
+
+watch(() => route.query.role, focusRole, { flush:'post' })
 
 watch(() => MODEL_ROLES.map(serialize), (next, previous) => {
   MODEL_ROLES.forEach((role, index) => {
@@ -543,4 +624,9 @@ dd {
   gap: var(--space-4);
   align-items: start;
 }
+.role-grid :deep(.role-editor) {scroll-margin-top:18px}
+.role-grid :deep(.role-editor:focus) {outline:2px solid var(--accent);outline-offset:2px}
+.active-status .table-scroll {overflow:auto}
+.active-status tbody th {white-space:nowrap}
+.active-status td:last-child {width:68px}
 </style>

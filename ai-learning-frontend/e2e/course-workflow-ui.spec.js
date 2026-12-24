@@ -23,9 +23,11 @@ async function fixture(page, { owner = 7, role = 'teacher', materialFiles = [], 
       data = workflow
     }
     if (path === '/courses/41/complete') { workflow.setupStage = 'COMPLETED'; data = workflow }
-    if (path === '/api/rag/courses/41/knowledge-base') data = { id: 'course-base', name: course.title, owner_id: owner, course_id: 41 }
-    if (path === '/api/rag/knowledge-bases') data = [{ id: 'course-base', name: course.title, owner_id: owner, course_id: 41 }]
-    if (path === '/api/rag/legacy-knowledge-bases') data = [{ id: 'old-base', name: '旧教材库', documentCount: 2, suggestedCourseId: 41 }]
+    if (path === '/api/rag/courses/41/knowledge-base/current') data = { id: 'course-base', name: course.title, owner_id: owner, course_id: 41 }
+    const assigned = calls.filter(c => c.path.endsWith('/assign') || c.path.endsWith('/rollback')).at(-1)?.path.endsWith('/assign')
+    if (path === '/api/rag/knowledge-bases') data = [{ id: 'course-base', name: course.title, owner_id: owner, course_id: 41 },
+      ...(assigned ? [{ id: 'old-base', name: '旧教材库', owner_id: owner, course_id: 41 }] : [])]
+    if (path === '/api/rag/legacy-knowledge-bases') data = assigned ? [] : [{ id: 'old-base', name: '旧教材库', documentCount: 2, suggestedCourseId: 41 }]
     if (path === '/api/rag/legacy-knowledge-bases/old-base/preview') data = { documents: [{ id: 'old-doc', file_name: '原始讲义.pdf', document_version: 2 }], existingGrants: [], copiesRequired: 0 }
     if (path === '/api/rag/legacy-knowledge-bases/old-base/rollback') data = { restored: true }
     if (path === '/api/rag/legacy-knowledge-bases/old-base/assign') data = { courseId: 41 }
@@ -40,13 +42,14 @@ async function fixture(page, { owner = 7, role = 'teacher', materialFiles = [], 
   return calls
 }
 
-test('create saves a draft and resumes its materials step after refresh', async ({ page }) => {
+test('basic information is written only by next and resumes its materials step after refresh', async ({ page }, testInfo) => {
   const calls = await fixture(page)
   await page.goto('/courses/create')
   await page.getByPlaceholder('请输入课程名称').fill(course.title)
   await page.locator('.el-form-item').filter({ hasText: '课程分类' }).locator('.el-select__wrapper').click()
   await page.getByRole('option', { name: '计算机' }).click()
-  await page.getByRole('button', { name: '下一步' }).click()
+  expect(calls.filter(call => call.path === '/courses' && call.method === 'POST')).toHaveLength(0)
+  await page.getByRole('button', { name: '下一步，上传课程资料' }).click()
   await expect(page).toHaveURL(/courses\/41\?setup=materials/)
   const create = calls.find(call => call.path === '/courses' && call.method === 'POST')
   expect(JSON.parse(create.data)).toMatchObject({ status: 2, publishNotice: false })
@@ -55,11 +58,30 @@ test('create saves a draft and resumes its materials step after refresh', async 
   await expect(page.getByRole('button', { name: '下一步，准备课程内容' })).toBeVisible()
   await page.getByRole('button', { name: '下一步，准备课程内容' }).click()
   await expect(page.getByRole('button', { name: '取消生成', exact: true })).toBeVisible()
-  await page.screenshot({ path: './test-results.codex_tmp/course-workflow/content-choices.png', fullPage: true })
+  await page.screenshot({ path: testInfo.outputPath('content-choices.png'), fullPage: true })
   await page.getByRole('button', { name: '取消生成', exact: true }).click()
   await page.getByRole('button', { name: '完成创建', exact: true }).click()
   await expect(page).toHaveURL(/\/courses$/)
   expect(calls.filter(call => call.path === '/courses' && call.method === 'POST')).toHaveLength(1)
+})
+
+test('entering or leaving basic information never creates a browser or database draft', async ({ page }) => {
+  const calls = await fixture(page)
+  await page.goto('/courses/create')
+  await expect(page.getByPlaceholder('请输入课程名称')).toHaveValue('')
+  await page.getByRole('button', { name: '下一步，上传课程资料', exact: true }).click()
+  await expect(page.locator('.el-form-item__error').filter({ hasText: '请输入课程名称' })).toBeVisible()
+  expect(calls.filter(call => call.path === '/courses' && call.method === 'POST')).toHaveLength(0)
+  await page.getByPlaceholder('请输入课程名称').fill('还未提交的课程')
+  await page.locator('.el-form-item').filter({ hasText: '课程分类' }).locator('.el-select__wrapper').click()
+  await page.getByRole('option', { name: '计算机' }).click()
+  expect(await page.evaluate(() => localStorage.getItem('eduloop:course-create:7'))).toBeNull()
+  await page.getByRole('button', { name: '退出', exact: true }).click()
+  await expect(page).toHaveURL(/\/courses\/drafts$/)
+  expect(calls.filter(call => call.path === '/courses' && call.method === 'POST')).toHaveLength(0)
+  await expect(page.getByTestId('local-course-draft')).toHaveCount(0)
+  await page.getByRole('button', { name: '新建课程', exact: true }).click()
+  await expect(page.getByPlaceholder('请输入课程名称')).toHaveValue('')
 })
 
 test('course owner accesses chat, search and graph under course materials, including old links', async ({ page }) => {
@@ -86,6 +108,23 @@ test('another teacher cannot see course management tabs', async ({ page }) => {
   await expect(page.getByRole('heading', { name: '章节与课时' })).toBeVisible()
   await expect(page.getByRole('tab', { name: '课程资料', exact: true })).toHaveCount(0)
   await expect(page.getByRole('button', { name: '新增章节' })).toHaveCount(0)
+})
+
+test('course material tabs have comfortable target widths and visible gaps', async ({ page }) => {
+  await fixture(page)
+  await page.goto('/courses/41?tab=materials')
+  const tabs = page.getByTestId('course-material-tabs').getByRole('tab')
+  await expect(tabs).toHaveCount(3)
+  const boxes = await Promise.all([0, 1, 2].map(index => tabs.nth(index).boundingBox()))
+  for (const box of boxes) {
+    expect(box.width).toBeGreaterThanOrEqual(128)
+    expect(box.height).toBeGreaterThanOrEqual(44)
+  }
+  expect(boxes[1].x - boxes[0].x - boxes[0].width).toBeGreaterThanOrEqual(8)
+  expect(boxes[2].x - boxes[1].x - boxes[1].width).toBeGreaterThanOrEqual(8)
+  await page.setViewportSize({ width: 390, height: 844 })
+  await expect(tabs.nth(2)).toBeInViewport()
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)
 })
 
 test('legacy materials can be assigned to a course from their old entry', async ({ page }) => {
@@ -151,6 +190,11 @@ test('legacy assignment previews original versions and can be rolled back', asyn
   await expect(page.getByRole('dialog').getByText('原始讲义.pdf')).toBeVisible()
   expect(calls.some(call => call.path.endsWith('/preview') && call.method === 'POST')).toBe(true)
   await page.getByRole('dialog').getByRole('button', { name: '确认归属', exact: true }).click()
+  await expect(page.getByRole('region', { name: '已完成的资料归属' })).toContainText('旧教材库')
+  const receipt = await page.evaluate(() => JSON.parse(sessionStorage.getItem('course-library-assigned:7')))
+  expect(receipt).toEqual([{ id: 'old-base', courseId: 41 }])
+  await page.reload()
+  await expect(page.getByRole('region', { name: '已完成的资料归属' })).toContainText('旧教材库')
   await page.getByRole('button', { name: '撤销刚才归属' }).click()
   await expect(page.getByRole('button', { name: '确认归属', exact: true })).toBeVisible()
   expect(calls.some(call => call.path.endsWith('/rollback') && call.method === 'POST')).toBe(true)

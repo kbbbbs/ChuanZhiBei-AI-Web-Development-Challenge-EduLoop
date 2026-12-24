@@ -24,6 +24,10 @@ import java.util.Map;
 
 @Component
 public class ExamPaperDeleteActionExecutor implements AgentActionExecutor {
+    @org.springframework.beans.factory.annotation.Autowired
+    @org.springframework.context.annotation.Lazy
+    private com.cupk.aiacademy.service.PaperVersions versions;
+
     private static final String ACTION_CODE = "exam.paper.delete";
     private static final int STATUS_ARCHIVED = 2;
 
@@ -63,11 +67,13 @@ public class ExamPaperDeleteActionExecutor implements AgentActionExecutor {
     }
 
     @Override
+    @org.springframework.transaction.annotation.Transactional
     public AgentActionExecutionResult execute(AgentActionExecutionContext context) {
         AuthUtils.LoginUser user = context.user();
         requireTeacherOrAdmin(user);
 
         Integer paperId = requiredInteger(context.parameters(), "paperId", "paper_id", "id");
+        versions.requireEditable(com.cupk.aiacademy.service.PaperVersions.Kind.EXAM,paperId);
         ExamPaper paper = examPaperMapper.selectById(paperId);
         if (paper == null) {
             throw new BusinessException("试卷不存在");

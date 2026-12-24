@@ -36,6 +36,8 @@ import java.util.concurrent.CompletableFuture;
 
 @Service
 public class VideoResourceService {
+    @org.springframework.beans.factory.annotation.Autowired
+    private com.cupk.aiacademy.learning.r19.R19StudentLearning releasedLearning;
     private final VideoResourceMapper videoResourceMapper;
     private final LessonMapper lessonMapper;
     private final ChapterMapper chapterMapper;
@@ -131,8 +133,14 @@ public class VideoResourceService {
 
     @Transactional(readOnly = true)
     public LessonPlaybackDto getLessonPlayback(Integer lessonId) {
+        return getLessonPlayback(lessonId, null);
+    }
+
+    @Transactional(readOnly = true)
+    public LessonPlaybackDto getLessonPlayback(Integer lessonId, Integer classId) {
         Lesson lesson = getLesson(lessonId);
         requireLessonAccess(lesson);
+        if (releasedLearning != null) releasedLearning.requireVisibleStudentLesson(getCourseByLesson(lesson).getId(), lessonId, classId);
 
         LessonPlaybackDto dto = new LessonPlaybackDto();
         dto.setLessonId(lesson.getId());

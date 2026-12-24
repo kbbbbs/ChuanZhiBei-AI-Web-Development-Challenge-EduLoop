@@ -1,7 +1,7 @@
 <template>
   <section
     class="assistant-conversation"
-    :class="{ compact }"
+    :class="{ compact, 'lesson-compact': compact && lessonId }"
     data-testid="assistant-conversation"
   >
     <header class="conversation-toolbar">
@@ -75,13 +75,23 @@
           ><el-icon><ChatDotRound /></el-icon
         ></span>
         <h2>{{ assistantName }}</h2>
-        <p>
+        <p v-if="scope.lessonId" class="lesson-scope" data-testid="lesson-chat-scope">
+          正在学习「{{ lessonTitle || '当前课时' }}」<br>
+          回答会区分课程资料和通用知识。
+        </p>
+        <p v-else-if="workbench">想先核对学情，还是一起设计课堂提问？</p>
+        <p v-else>
           {{
             scope.courseId
               ? '围绕课程提问，结合资料与出处一起学习'
               : '可以提问，也可以告诉我你要完成的任务'
           }}
         </p>
+        <div v-if="scope.courseId && (!compact || scope.lessonId || workbench) && !state.draft" class="course-prompts">
+          <button v-for="item in scope.lessonId ? lessonPrompts : coursePrompts" :key="item.label" type="button" @click="usePrompt(item.prompt)">
+            {{ item.label }}
+          </button>
+        </div>
       </div>
       <article
         v-for="(message, index) in state.messages"
@@ -120,6 +130,7 @@
             :course-id="scope.courseId"
             :citations="message.citations"
           />
+          <AnswerFigures v-if="message.citations?.length" :citations="message.citations" :course-id="scope.courseId" />
           <GraphEvidencePaths
             :course-id="scope.courseId"
             :paths="message.graphPaths || []"
@@ -213,7 +224,7 @@
       ><el-button
         v-if="state.canRetry"
         size="small"
-        @click="assistant.retry(state)"
+        @click="assistant.retry(state, props.pageHandoff ? handlePageAction : undefined)"
         >重试</el-button
       ></el-alert
     >
@@ -238,6 +249,7 @@
         </div>
         <div class="chat-input-row">
         <el-input
+          ref="questionInput"
           v-model="state.draft"
           type="textarea"
           :autosize="{ minRows: compact ? 2 : 2, maxRows: compact ? 4 : 6 }"
@@ -256,7 +268,7 @@
           v-else
           type="primary"
           class="send-button"
-          :disabled="!state.ready || !state.draft.trim()"
+          :disabled="sending || !state.ready || !state.draft.trim()"
           @click="send"
           >发送</el-button
         >
@@ -271,7 +283,7 @@
     >
       <p>
         {{
-          action?.summary || action?.description || '请检查操作对象和变更内容'
+          action?.actionName || '请核对以下信息'
         }}
       </p>
       <dl class="action-parameters">
@@ -317,7 +329,8 @@
 </template>
 
 <script setup>
-import { computed, nextTick, ref, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue'
+import { confirmationFields } from '@/utils/agentConfirmation'
 import { useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import {
@@ -339,10 +352,12 @@ import {
 import { confirmAgentAction } from '@/api/agent'
 import { renameAssistantSession } from '@/api/assistant'
 import RagCitations from '@/components/knowledge/RagCitations.vue'
+import AnswerFigures from '@/components/knowledge/AnswerFigures.vue'
 import RagAnswerStatus from '@/components/knowledge/RagAnswerStatus.vue'
 import GraphEvidencePaths from '@/components/knowledge/GraphEvidencePaths.vue'
 import { kernelStateLabels } from '@/utils/kernelStream'
 import { renderMarkdown } from '@/utils/markdown'
+import { analysisDestination, assistantPageDestination } from '@/utils/assistantPageAction'
 
 const props = defineProps({
   courseId: Number,
@@ -351,18 +366,47 @@ const props = defineProps({
   lessonTitle: String,
   sessionId: [Number, String],
   compact: Boolean,
+  workbench: Boolean,
   sidebar: Boolean,
+  pageHandoff: Boolean,
   expandable: Boolean,
   selectedContext: Object,
+  verifySelection: Function,
   draftPrompt: String,
   draftVersion: Number,
   taskContext: Object,
   historyEnabled: { type: Boolean, default: true },
 })
-const emit = defineEmits(['context-consumed', 'session-change', 'expand'])
+const emit = defineEmits(['context-consumed', 'session-change', 'expand', 'page-handoff'])
+let active = true
+onBeforeUnmount(() => { active = false })
 const user = useUserStore(),
   router = useRouter(),
   assistant = useAssistant()
+const ownerId = String(user.userId)
+const questionInput = ref(null)
+const lessonPrompts = computed(() => [
+  { label: '举个例子', prompt: `请用一个生活中的例子解释「${props.lessonTitle || '本课时'}」的关键概念。` },
+  { label: '考考我', prompt: `请围绕「${props.lessonTitle || '本课时'}」出一道预测题，等我作答后再解释。` },
+])
+const coursePrompts = computed(() => [
+  ...(user.isTeacher ? [
+    ...(props.pageHandoff ? [{ label: '查看已有学情', prompt: '打开这门课的学情分析' }] : []),
+    { label: '梳理教学重点', prompt: '请结合课程资料梳理教学重点，并标出学生容易混淆的概念。' },
+    { label: '设计课堂提问', prompt: '请根据这门课的内容设计三个逐步深入的课堂问题，并附上参考答案。' },
+  ] : [
+    { label: '梳理知识点', prompt: '请梳理这门课的核心知识点，并举例说明它们之间的联系。' },
+    { label: '自测理解', prompt: '请根据这门课的内容出一道自测题，等我回答后再解释。' },
+  ]),
+  { label: '查找资料依据', prompt: '请列出课程资料中与下面问题相关的原文出处，并说明哪些信息还无法核实。我的问题是' },
+])
+
+async function usePrompt(prompt) {
+  if (state.value.draft || !state.value.ready || state.value.generating) return
+  state.value.draft = prompt
+  await nextTick()
+  questionInput.value?.focus()
+}
 const scope = computed(() => ({
   courseId: props.courseId || null,
   lessonId: props.lessonId || null,
@@ -415,31 +459,12 @@ const actionParameters = computed(() => {
   const schema = Array.isArray(parameters.parameterSchema)
     ? parameters.parameterSchema
     : []
-  return Object.entries(parameters)
-    .filter(
-      ([key]) =>
-        ![
-          'parameterSchema',
-          'missingRequiredFields',
-          'requiredAnyOf',
-          'rawRequest',
-          'workflowVersion',
-          'contentVersion',
-          'version',
-          'expectedVersion',
-        ].includes(key),
-    )
-    .map(([key, value]) => ({
-      key,
-      label:
-        schema.find((field) => field.name === key)?.label ||
-        actionLabels[key] ||
-        '操作参数',
-      value: Array.isArray(value)
-        ? value.join('、')
-        : typeof value === 'object'
-          ? JSON.stringify(value)
-          : value,
+  const fields = schema.length ? schema : Object.keys(actionLabels).map(name => ({ name, label: actionLabels[name] }))
+  return confirmationFields(fields, parameters, parameters.rawRequest || '', parameters.requiredAnyOf || [])
+    .map(field => ({
+      key: field.name,
+      label: field.label || actionLabels[field.name] || '确认信息',
+      value: parameters[field.name] ?? '待定',
     }))
 })
 
@@ -570,21 +595,59 @@ function onInputKeydown(event) {
   if (!event.repeat) send()
 }
 
+const sending = ref(false)
 async function send() {
-  if (!state.value.draft.trim() || state.value.requestId || !state.value.ready)
+  if (sending.value || !state.value.draft.trim() || state.value.requestId || !state.value.ready)
     return
-  followMessages.value = true
-  const context = {
-    ...props.taskContext,
-    selectedText:
-      props.selectedContext?.text || props.taskContext?.selectedText || '',
+  const conversation = state.value
+  const destination = props.pageHandoff && analysisDestination(conversation.draft, user, props)
+  if (destination) {
+    // A complete navigation request is local. Do not create a chat session,
+    // queue a report, or send the request to an unbounded model planner.
+    try {
+      const failure = await router.push(destination)
+      if (failure) throw failure
+      conversation.draft = ''
+      emit('page-handoff')
+    } catch {
+      ElMessage.warning('暂时无法跳转，请从工作台选择「查看已有报告」。')
+    }
+    return
   }
+  sending.value = true
   try {
-    await assistant.send(scope.value, state.value.draft.trim(), 'CHAT', context)
+    const selected = props.selectedContext
+    if (props.verifySelection) {
+      const original = conversation.draft
+      const valid = await props.verifySelection()
+      if (!active || state.value !== conversation || props.selectedContext !== selected || conversation.draft !== original) return
+      if (!valid) {
+        ElMessage.warning('当前活动无法核实，请返回课时检查版本后再试。')
+        return
+      }
+    }
+    followMessages.value = true
+    const context = {
+      ...props.taskContext,
+      pageHandoff: props.pageHandoff,
+      selectedText: selected?.text || props.taskContext?.selectedText || '',
+    }
+    await assistant.send(scope.value, state.value.draft.trim(), 'CHAT', context, props.pageHandoff ? handlePageAction : undefined)
     emit('context-consumed')
   } catch {
     /* visible error */
+  } finally {
+    sending.value = false
   }
+}
+
+async function handlePageAction(action, requestId) {
+  if (!active || !props.pageHandoff || String(user.userId) !== ownerId) return
+  if (action?.type === 'learning-analysis' && props.courseId && Number(action.courseId) !== props.courseId) return
+  const destination = assistantPageDestination(action, user, requestId)
+  if (!destination) return
+  await router.push(destination)
+  emit('page-handoff')
 }
 async function expand() {
   if (!state.value.sessionId) await startNew()
@@ -797,8 +860,30 @@ defineExpose({ sessionId: computed(() => state.value.sessionId) })
     opacity: 0.3;
   }
 }
+.course-prompts {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 8px;
+  margin-top: 22px;
+}
+.course-prompts button {
+  border: 1px solid var(--line-subtle);
+  border-radius: 20px;
+  padding: 9px 15px;
+  color: var(--text-body);
+  background: var(--surface-base);
+  font: inherit;
+  font-size: 13px;
+  cursor: pointer;
+}
+.course-prompts button:is(:hover, :focus-visible) {
+  border-color: var(--accent);
+  background: var(--surface-accent);
+  color: var(--accent);
+}
 .chat-placeholder {
-  height: 100%;
+  min-height: 100%;
   display: flex;
   flex-direction: column;
   align-items: center;
@@ -914,6 +999,9 @@ defineExpose({ sessionId: computed(() => state.value.sessionId) })
   border: 0;
   border-radius: 0;
 }
+.lesson-scope { line-height: 1.8; overflow-wrap: anywhere; }
+.compact .course-prompts { margin-top: 14px; }
+.compact .course-prompts button { padding: 7px 12px; }
 .compact .conversation-toolbar {
   min-height: 46px;
   padding: 6px 12px;
@@ -952,6 +1040,20 @@ defineExpose({ sessionId: computed(() => state.value.sessionId) })
 }
 .compact .conversation-input {
   padding: 10px 12px 8px;
+}
+.lesson-compact .conversation-messages { padding: 14px 10px; }
+.lesson-compact .conversation-message { gap: 7px; margin-bottom: 16px; }
+.lesson-compact .message-avatar { width: 24px; height: 24px; font-size: 13px; border-radius: 7px; }
+.lesson-compact .message-bubble { max-width: calc(100% - 31px); min-width: 0; padding: 10px 12px; }
+.lesson-compact .markdown-body :deep(.katex) {
+  display: inline-block;
+  vertical-align: middle;
+  max-width: 100%;
+  white-space: nowrap;
+  overflow-x: auto;
+  overflow-y: hidden;
+  scrollbar-width: thin;
+  padding-block: 2px;
 }
 .compact .chat-input-row {
   gap: 8px;

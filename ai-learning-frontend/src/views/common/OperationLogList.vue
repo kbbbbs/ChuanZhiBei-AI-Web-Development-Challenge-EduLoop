@@ -1,6 +1,6 @@
 <template>
-  <div class="operation-log-page workspace-page">
-    <PageHeader :eyebrow="userStore.isAdmin ? '系统配置' : '通知与记录'" :title="pageTitle" :description="pageSubtitle">
+  <div class="operation-log-page workspace-page operations-page">
+    <PageHeader :title="pageTitle">
       <template #actions>
         <el-button :icon="Refresh" :loading="loading" @click="loadLogs">刷新</el-button>
       </template>
@@ -76,7 +76,7 @@
     />
 
     <section v-else class="table-panel" aria-label="日志列表">
-      <el-table :data="logs" stripe v-loading="loading">
+      <el-table :data="logs" v-loading="loading">
         <template #empty><AppEmpty /></template>
         <el-table-column prop="createTime" label="时间" min-width="170">
           <template #default="{ row }">{{ formatDisplayTime(row.createTime) }}</template>
@@ -114,7 +114,7 @@
         </el-table-column>
         <el-table-column label="操作" width="96" fixed="right">
           <template #default="{ row }">
-            <el-button size="small" text type="primary" @click="openDetail(row)">详情</el-button>
+            <el-button size="small" text type="primary" @click="openDetail(row, $event)">详情</el-button>
           </template>
         </el-table-column>
       </el-table>
@@ -130,9 +130,9 @@
       />
     </section>
 
-    <el-drawer v-model="detailVisible" title="日志详情" size="min(520px, 100vw)">
+    <el-drawer v-model="detailVisible" title="日志详情" @closed="returnToList" size="min(520px, 100vw)">
       <template v-if="currentLog">
-        <el-descriptions :column="1" border>
+        <el-descriptions :column="1" border class="log-fields">
           <el-descriptions-item label="时间">{{ formatDisplayTime(currentLog.createTime) }}</el-descriptions-item>
           <el-descriptions-item label="用户">{{ currentLog.nickname || currentLog.username || '-' }}</el-descriptions-item>
           <el-descriptions-item label="用户ID">{{ currentLog.userId || '-' }}</el-descriptions-item>
@@ -144,18 +144,18 @@
 
         <div class="detail-section">
           <h3>请求摘要</h3>
-          <el-descriptions :column="1" border>
-            <el-descriptions-item label="Query">{{ currentLog.summary.query || '-' }}</el-descriptions-item>
+          <el-descriptions :column="1" border class="log-fields">
+            <el-descriptions-item label="查询条件">{{ currentLog.summary.query || '-' }}</el-descriptions-item>
             <el-descriptions-item label="状态">{{ currentLog.summary.status || '-' }}</el-descriptions-item>
             <el-descriptions-item label="耗时">{{ formatDuration(currentLog.summary.durationMs) }}</el-descriptions-item>
-            <el-descriptions-item label="Content-Type">{{ currentLog.summary.contentType || '-' }}</el-descriptions-item>
-            <el-descriptions-item label="Content-Length">{{ currentLog.summary.contentLength ?? '-' }}</el-descriptions-item>
-            <el-descriptions-item label="User-Agent">{{ currentLog.summary.userAgent || '-' }}</el-descriptions-item>
+            <el-descriptions-item label="内容类型">{{ currentLog.summary.contentType || '-' }}</el-descriptions-item>
+            <el-descriptions-item label="内容长度">{{ currentLog.summary.contentLength ?? '-' }}</el-descriptions-item>
+            <el-descriptions-item label="客户端">{{ currentLog.summary.userAgent || '-' }}</el-descriptions-item>
           </el-descriptions>
         </div>
 
         <div class="detail-section">
-          <h3>Params JSON</h3>
+          <h3>操作参数</h3>
           <pre>{{ formatParams(currentLog.params) }}</pre>
         </div>
       </template>
@@ -202,10 +202,6 @@ const pagination = reactive({
 })
 
 const pageTitle = computed(() => userStore.isTeacher ? '学生操作日志' : '操作日志')
-const pageSubtitle = computed(() => userStore.isTeacher
-  ? '仅展示你所管理课程和教学班下学生的访问记录'
-  : '查看全站接口访问记录、状态和耗时')
-
 const parseParams = (value) => {
   if (!value) return {}
   if (typeof value === 'object') return value
@@ -216,10 +212,26 @@ const parseParams = (value) => {
   }
 }
 
-const normalizeLog = (log) => ({
-  ...log,
-  summary: parseParams(log.params)
-})
+// Older records may include nested headers or a query string in the URL.
+// Sanitize once before handing the row to the table, tooltip or details drawer.
+const privateField = /password|passwd|pwd|secret|token|cookie|authorization|api[-_]?key|access[-_]?key|credential|密码|密钥/i
+function visibleParameter(value, key = '') {
+  if (privateField.test(key)) return '••••'
+  if (Array.isArray(value)) return value.map(entry => visibleParameter(entry))
+  if (value && typeof value === 'object') {
+    return Object.fromEntries(Object.entries(value).map(([k,v]) => [k, visibleParameter(v,k)]))
+  }
+  if (typeof value !== 'string') return value
+  return value.replace(/([?&;\s]|^)([^?&;=\s]+)=([^&;\s]*)/g, (match, sep, field) => {
+    let name = field
+    try { name = decodeURIComponent(field) } catch { /* keep literal field name */ }
+    return privateField.test(name) ? sep + field + '=••••' : match
+  }).replace(/\bBearer\s+[^,;\s]+/gi, 'Bearer ••••')
+}
+function normalizeLog(log) {
+  const summary = visibleParameter(parseParams(log.params))
+  return { ...log, url: visibleParameter(log.url), params: summary, summary }
+}
 
 const cleanParams = () => {
   const params = {
@@ -271,7 +283,15 @@ const handleSizeChange = () => {
   loadLogs()
 }
 
-const openDetail = (row) => {
+let detailTrigger
+function returnToList() {
+  detailTrigger?.focus({ preventScroll:true })
+  detailTrigger = null
+  currentLog.value = null
+}
+
+const openDetail = (row, event) => {
+  detailTrigger = event.currentTarget
   currentLog.value = row
   detailVisible.value = true
 }
@@ -376,8 +396,13 @@ onMounted(() => {
   font-size: var(--text-md);
 }
 
+.log-fields :deep(table) { table-layout: fixed; }
+.log-fields :deep(.el-descriptions__label) { width: 90px; }
+.log-fields :deep(.el-descriptions__content) { overflow-wrap: anywhere; }
 pre {
   margin: 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
   min-height: 120px;
   padding: var(--space-3);
   overflow: auto;

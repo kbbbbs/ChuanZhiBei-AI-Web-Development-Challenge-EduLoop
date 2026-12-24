@@ -5,6 +5,15 @@ import lombok.Data;
 
 @Data
 public class PaperExportRow {
+    @ExcelProperty("卷种")
+    private String paperKind;
+
+    @ExcelProperty("来源卷ID")
+    private String paperId;
+
+    @ExcelProperty("卷题ID")
+    private String paperQuestionId;
+
     @ExcelProperty("试卷名称")
     private String name;
 
@@ -26,7 +35,7 @@ public class PaperExportRow {
     @ExcelProperty("题干")
     private String content;
 
-    @ExcelProperty("题目分值")
+    @ExcelProperty("分值")
     private String score;
 
     @ExcelProperty("排序")

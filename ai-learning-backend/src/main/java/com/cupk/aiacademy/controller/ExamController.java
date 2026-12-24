@@ -4,6 +4,7 @@ import com.cupk.aiacademy.common.ApiResponse;
 import com.cupk.aiacademy.dto.ExamRequestDTO;
 import com.cupk.aiacademy.dto.ExamResultResponseDTO;
 import com.cupk.aiacademy.dto.ExamResponseDTO;
+import com.cupk.aiacademy.service.AdminTeacherNames;
 import com.cupk.aiacademy.service.ExamService;
 import com.cupk.aiacademy.service.ExamResultService;
 import com.cupk.aiacademy.service.imports.TabularFileSupport.ExportFile;
@@ -28,9 +29,12 @@ import java.util.List;
 @RequestMapping("/api/exams")
 public class ExamController {
     private final ExamService examService;
+    private final AdminTeacherNames teacherNames;
     private final ExamResultService examResultService;
 
-    public ExamController(ExamService examService, ExamResultService examResultService) {
+    public ExamController(ExamService examService, ExamResultService examResultService,
+                              AdminTeacherNames teacherNames) {
+        this.teacherNames = teacherNames;
         this.examService = examService;
         this.examResultService = examResultService;
     }
@@ -54,7 +58,9 @@ public class ExamController {
     public ApiResponse<List<ExamResponseDTO>> list(@RequestParam(required = false) Long teacherId,
                                                    @RequestParam(required = false) String keyword,
                                                    @RequestParam(required = false) Long classId) {
-        return ApiResponse.success(examService.list(teacherId, keyword, classId));
+        var rows = examService.list(teacherId, keyword, classId);
+        teacherNames.attach(rows, ExamResponseDTO::getTeacherId, ExamResponseDTO::setTeacherName);
+        return ApiResponse.success(rows);
     }
 
     @PostMapping("/{id}/publish")

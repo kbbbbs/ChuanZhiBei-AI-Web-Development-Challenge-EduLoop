@@ -39,13 +39,14 @@
             :draft-version="draftVersion"
             @context-consumed="clearSelectedContext"
             @expand="closePanel"
+            @page-handoff="closePanel"
           />
         </div>
       </section>
     </transition>
 
     <el-tooltip
-      v-if="userStore.isLoggedIn && !panelOpen && !hideLauncher"
+      v-if="userStore.isLoggedIn && !panelOpen && !hideLauncher && !inHeader"
       content="打开智能助手"
       placement="left"
     >
@@ -84,7 +85,7 @@ import { useRoute, useRouter } from 'vue-router'
 import { ChatDotRound, Close, Cpu } from '@element-plus/icons-vue'
 import AiChat from '@/views/AiChat.vue'
 import { useUserStore } from '@/store/user'
-import { AGENT_ASSISTANT_OPEN_EVENT } from '@/utils/agentAssistant'
+import { AGENT_ASSISTANT_OPEN_EVENT, assistantPanelOpen as panelOpen, useAssistantInHeader } from '@/utils/agentAssistant'
 import {
   AGENT_CONTEXT_MAX_SELECTION_LENGTH,
   normalizeAgentSelectionContext,
@@ -94,9 +95,9 @@ import {
 const route = useRoute()
 const router = useRouter()
 const userStore = useUserStore()
+const inHeader = useAssistantInHeader(route, userStore)
 const panelRef = ref(null)
 const launcherRef = ref(null)
-const panelOpen = ref(false)
 const selectedContext = ref(null)
 const draftPrompt = ref('')
 const draftVersion = ref(0)
@@ -119,7 +120,10 @@ const ANCHOR_GAP = 10
 const DEFAULT_LAUNCHER_WIDTH = 104
 const DEFAULT_LAUNCHER_HEIGHT = 48
 
-const hideLauncher = computed(() => Boolean(route.meta?.hideChrome) || ['AgentChat', 'KnowledgeBase'].includes(route.name) || (route.name === 'CourseDetail' && route.query.tab === 'chat'))
+const hideLauncher = computed(() => Boolean(route.meta?.hideChrome)
+  || ['AgentChat', 'KnowledgeBase'].includes(route.name)
+  || (route.name === 'CourseDetail' && route.query.tab === 'chat')
+  || route.name === 'CourseLearn')
 const permissionLabel = computed(() => {
   if (userStore.isAdmin) return '管理查询与操作'
   if (userStore.isTeacher) return '课程问答与教学操作'
@@ -427,6 +431,7 @@ onMounted(() => {
 })
 
 onBeforeUnmount(() => {
+  panelOpen.value = false
   window.removeEventListener(AGENT_ASSISTANT_OPEN_EVENT, handleOpenEvent)
   window.removeEventListener('pointermove', handlePointerMove)
   window.removeEventListener('pointerup', endPointerDrag)

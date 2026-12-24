@@ -95,6 +95,7 @@ async function download() {
   } catch (e) { ElMessage.error(e.message || '文件下载失败') }
   finally { downloading.value = false }
 }
+defineExpose({ openSource })
 </script>
 
 <style scoped>

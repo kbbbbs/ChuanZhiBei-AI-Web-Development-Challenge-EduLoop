@@ -5,6 +5,18 @@ import lombok.Data;
 
 @Data
 public class PaperImportRow {
+    @ExcelProperty("卷种")
+    private String paperKind;
+
+    @ExcelProperty("来源卷ID")
+    private String paperId;
+
+    @ExcelProperty("卷题ID")
+    private String paperQuestionId;
+
+    @ExcelProperty("课程ID")
+    private String courseId;
+
     @ExcelProperty("题号")
     private String questionNumber;
 

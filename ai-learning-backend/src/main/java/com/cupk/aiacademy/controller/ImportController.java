@@ -42,6 +42,11 @@ public class ImportController {
         return template("papers");
     }
 
+    @GetMapping("/homework-papers/template")
+    public ResponseEntity<byte[]> homeworkPaperTemplate() {
+        return template("homework-papers");
+    }
+
     @GetMapping("/homeworks/template")
     public ResponseEntity<byte[]> homeworkTemplate() {
         return template("homeworks");
@@ -69,6 +74,12 @@ public class ImportController {
         return ApiResponse.success(importService.previewPapers(file, courseId));
     }
 
+    @PostMapping("/homework-papers/preview")
+    public ApiResponse<ImportPreviewResponse> previewHomeworkPapers(@RequestParam("file") MultipartFile file,
+                                                                   @RequestParam("courseId") Long courseId) {
+        return ApiResponse.success(importService.previewPapers(file, courseId, true));
+    }
+
     @PostMapping("/homeworks/preview")
     public ApiResponse<ImportPreviewResponse> previewHomeworks(@RequestParam("file") MultipartFile file) {
         return ApiResponse.success(importService.preview("homeworks", file));
@@ -82,6 +93,11 @@ public class ImportController {
     @PostMapping("/papers/confirm")
     public ApiResponse<ImportConfirmResponse> confirmPapers(@RequestBody PaperImportConfirmRequest request) {
         return ApiResponse.success(importService.confirmPapers(request));
+    }
+
+    @PostMapping("/homework-papers/confirm")
+    public ApiResponse<ImportConfirmResponse> confirmHomeworkPapers(@RequestBody PaperImportConfirmRequest request) {
+        return ApiResponse.success(importService.confirmPapers(request,true));
     }
 
     @PostMapping("/homeworks/confirm")

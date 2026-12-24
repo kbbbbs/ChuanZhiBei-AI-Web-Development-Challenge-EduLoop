@@ -37,12 +37,15 @@ public class HomeworkPaperService {
     private final HomeworkAnswerMapper homeworkAnswerMapper;
     private final QuestionService questionService;
     private final PermissionService permissionService;
+    private static final PaperVersions.Kind KIND = PaperVersions.Kind.HOMEWORK;
+    private final PaperVersions versions;
 
     public HomeworkPaperService(HomeworkPaperMapper paperMapper,
                         HomeworkPaperQuestionMapper paperQuestionMapper,
                         HomeworkAnswerMapper homeworkAnswerMapper,
                         QuestionService questionService,
-                        PermissionService permissionService) {
+                        PermissionService permissionService, PaperVersions versions) {
+        this.versions = versions;
         this.paperMapper = paperMapper;
         this.paperQuestionMapper = paperQuestionMapper;
         this.homeworkAnswerMapper = homeworkAnswerMapper;
@@ -61,11 +64,13 @@ public class HomeworkPaperService {
         paper.setUpdateTime(now);
         paperMapper.insert(paper);
         insertPaperQuestions(paper, request.getQuestions());
+        versions.save(KIND, paper.getId(), request);
         return toResponse(paper);
     }
 
     @Transactional
     public PaperResponseDTO update(Long id, PaperRequestDTO request) {
+        versions.requireEditable(KIND, Math.toIntExact(id));
         HomeworkPaper paper = getEntityById(id);
         permissionService.requireHomeworkPaperTeacher(paper);
         requireWarningsAccepted(prepareAndPreflight(request), request);
@@ -79,6 +84,7 @@ public class HomeworkPaperService {
         paperMapper.updateById(paper);
         deletePaperQuestions(paper.getId());
         insertPaperQuestions(paper, request.getQuestions());
+        versions.save(KIND, paper.getId(), request);
         return toResponse(paper);
     }
 
@@ -134,6 +140,7 @@ public class HomeworkPaperService {
 
     @Transactional
     public void delete(Long id) {
+        versions.requireEditable(KIND, Math.toIntExact(id));
         HomeworkPaper paper = getEntityById(id);
         permissionService.requireHomeworkPaperTeacher(paper);
         PaperStatus status = PaperStatus.fromCode(paper.getStatus());
@@ -141,11 +148,13 @@ public class HomeworkPaperService {
             throw new BusinessException("已发布的试卷不允许删除，请先改为草稿状态");
         }
         deletePaperQuestions(paper.getId());
+        versions.deleteDraft(KIND,paper.getId());
         paperMapper.deleteById(paper.getId());
     }
 
     @Transactional
     public PaperResponseDTO publish(Long id) {
+        versions.requireEditable(KIND, Math.toIntExact(id));
         HomeworkPaper paper = getEntityById(id);
         permissionService.requireHomeworkPaperTeacher(paper);
         if (PaperStatus.fromCode(paper.getStatus()) != PaperStatus.DRAFT) {
@@ -154,11 +163,13 @@ public class HomeworkPaperService {
         paper.setStatus(PaperStatus.PUBLISHED.getCode());
         paper.setUpdateTime(LocalDateTime.now());
         paperMapper.updateById(paper);
+        versions.save(KIND, paper.getId(), null);
         return toResponse(paper);
     }
 
     @Transactional
     public void removePaperQuestion(Long paperId, Long paperQuestionId) {
+        versions.requireEditable(KIND, Math.toIntExact(paperId));
         HomeworkPaper paper = getEntityById(paperId);
         permissionService.requireHomeworkPaperTeacher(paper);
         PaperStatus status = PaperStatus.fromCode(paper.getStatus());
@@ -201,9 +212,7 @@ public class HomeworkPaperService {
         response.setStatus(PaperStatus.fromCode(paper.getStatus()));
         response.setCreatedAt(paper.getCreateTime());
         response.setUpdatedAt(paper.getUpdateTime());
-        response.setPaperQuestions(listPaperQuestions(paper.getId()).stream()
-                .map(this::toPaperQuestionResponse)
-                .toList());
+        versions.describe(KIND, response);
         return response;
     }
 
@@ -238,7 +247,10 @@ public class HomeworkPaperService {
             if (hasQuestionId && !questionIds.add(item.getQuestionId())) {
                 throw new BusinessException("试卷中不能重复添加同一道题，题目ID：" + item.getQuestionId());
             }
-            if (hasQuestionId) {
+            if (item.getSourcePaperQuestionId()!=null) {
+                if (!hasQuestionId) throw new BusinessException("保留原卷题目必须提供题目编号");
+                presentTypes.add(versions.inherited(KIND,request,item).questionType());
+            } else if (hasQuestionId) {
                 Question question = questionService.getEntityById(item.getQuestionId());
                 if (!Objects.equals(request.getCourseId().intValue(), question.getCourseId())) {
                     throw new BusinessException("题目不属于当前试卷课程，题目ID：" + item.getQuestionId());
@@ -379,23 +391,14 @@ public class HomeworkPaperService {
         return paperQuestionMapper.selectList(query);
     }
 
-    private PaperResponseDTO.PaperQuestionResponse toPaperQuestionResponse(HomeworkPaperQuestion item) {
-        Question question = null;
-        try {
-            question = questionService.getEntityById(toLong(item.getQuestionId()));
-        } catch (BusinessException ignored) {
-            // Historical data may contain a paper-question row whose source question was deleted
-            // before referential checks existed. Keep the paper list readable and make the
-            // broken reference explicit instead of failing the whole page.
-        }
-        PaperResponseDTO.PaperQuestionResponse response = new PaperResponseDTO.PaperQuestionResponse();
-        response.setId(toLong(item.getId()));
-        response.setQuestionId(toLong(item.getQuestionId()));
-        response.setQuestionContent(question == null ? "题目已删除（ID: " + item.getQuestionId() + "）" : question.getTitle());
-        response.setSortOrder(item.getSortOrder());
-        response.setScore(item.getScore());
-        response.setRequiredAnswer(item.getRequiredAnswer() == null || item.getRequiredAnswer() == 1);
-        return response;
+    @Transactional
+    public PaperResponseDTO copy(Long id) {
+        permissionService.requireTeacherOrAdmin();
+        return create(versions.copy(getById(id)));
+    }
+
+    void requirePublished(int id) {
+        versions.requirePublished(KIND,id);
     }
 
     private void recalculateTotalScore(HomeworkPaper paper) {

@@ -31,6 +31,7 @@ import java.time.LocalDateTime;
 
 @RestController
 public class LessonController {
+    @Autowired private com.cupk.aiacademy.learning.r19.R19StudentLearning releasedLearning;
     @Autowired
     private LessonMapper lessonMapper;
 
@@ -60,6 +61,11 @@ public class LessonController {
         Page<Lesson> page = new Page<>(fixPageNum(pageNum), fixPageSize(pageSize));
         QueryWrapper<Lesson> queryWrapper = new QueryWrapper<>();
         queryWrapper.inSql("chapter_id", "SELECT id FROM t_chapter WHERE status = 1");
+        if (releasedLearning != null) {
+            queryWrapper.notInSql("id", "SELECT lesson_id FROM r19_preparation_lesson_link WHERE new_anchor=TRUE");
+            if (permissionService.isStudent(permissionService.currentUser())) queryWrapper.notInSql("chapter_id",
+                    "SELECT c.id FROM t_chapter c JOIN r19_course_head h ON h.course_id=c.course_id");
+        }
         if (chapterId != null && chapterId > 0) {
             requireChapterAccess(chapterId, false);
             queryWrapper.eq("chapter_id", chapterId);
@@ -81,29 +87,46 @@ public class LessonController {
         return Result.success(page);
     }
 
+    public Result listByChapter(Integer chapterId) { return listByChapter(chapterId, null); }
+
     @GetMapping("/chapters/{chapterId}/lessons")
-    public Result listByChapter(@PathVariable Integer chapterId) {
+    public Result listByChapter(@PathVariable Integer chapterId, @RequestParam(required = false) Integer classId) {
         requireChapterAccess(chapterId, false);
-        if (!isActiveChapter(chapterMapper.selectById(chapterId))) {
+        var chapter = chapterMapper.selectById(chapterId);
+        if (!isActiveChapter(chapter)) {
             return Result.error("404", "章节不存在");
+        }
+        if (releasedLearning != null) {
+            var published = releasedLearning.legacyChapterLessons(chapter.getCourseId(), chapterId, classId);
+            if (published != null) return Result.success(published);
         }
         QueryWrapper<Lesson> queryWrapper = new QueryWrapper<>();
         queryWrapper.eq("chapter_id", chapterId).orderByAsc("sort_order").orderByAsc("id");
+        if (releasedLearning != null) queryWrapper.notInSql("id", "SELECT lesson_id FROM r19_preparation_lesson_link WHERE new_anchor=TRUE");
         return Result.success(lessonMapper.selectList(queryWrapper));
     }
 
+    public Result selectById(Integer id) { return selectById(id, null); }
+
     @GetMapping("/lessons/{id}")
-    public Result selectById(@PathVariable Integer id) {
+    public Result selectById(@PathVariable Integer id, @RequestParam(required = false) Integer classId) {
         Lesson lesson = lessonMapper.selectById(id);
-        if (lesson != null) requireChapterAccess(lesson.getChapterId(), false);
+        if (lesson != null) {
+            requireChapterAccess(lesson.getChapterId(), false);
+            if (releasedLearning != null) {
+                var chapter = chapterMapper.selectById(lesson.getChapterId());
+                var published = releasedLearning.legacyView(chapter.getCourseId(), id, classId);
+                if (published != null) return Result.success(published);
+            }
+        }
         return lesson == null || !isActiveChapter(chapterMapper.selectById(lesson.getChapterId()))
                 ? Result.error("404", "课时不存在")
                 : Result.success(lesson);
     }
 
     @GetMapping("/lessons/{lessonId}/playback")
-    public Result playback(@PathVariable Integer lessonId) {
-        return Result.success(videoResourceService.getLessonPlayback(lessonId));
+    public Result playback(@PathVariable Integer lessonId, @RequestParam(required = false) Integer classId) {
+        return Result.success(videoResourceService.getLessonPlayback(lessonId, classId));
     }
 
     @GetMapping("/lessons/{lessonId}/my-progress")

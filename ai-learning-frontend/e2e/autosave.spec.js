@@ -29,6 +29,7 @@ test('lesson notes save themselves, survive a failed save and a refresh, and cat
     return route.fulfill({ json: ok([]) })
   })
   await page.goto('/course-learn/1?classId=1&lessonId=1')
+  await page.getByRole('tab',{name:'笔记',exact:true}).click()
   const editor = page.locator('.note-editor [contenteditable="true"]')
   const status = page.getByTestId('note-save-status')
   await expect(editor).toHaveText('服务器上的笔记')
@@ -42,6 +43,7 @@ test('lesson notes save themselves, survive a failed save and a refresh, and cat
   await page.keyboard.type('，第二次补充')
   await expect(status).toContainText('保存失败')
   await page.reload()
+  await page.getByRole('tab',{name:'笔记',exact:true}).click()
   await expect(editor).toHaveText('服务器上的笔记，第一次补充，第二次补充')
 
   failSaves = false
@@ -78,7 +80,7 @@ test('exam answers are drafted automatically, restored after a refresh, and neve
   await page.goto('/exam-taking/5')
   const answer = page.getByLabel('第 1 题答案')
   const status = page.getByTestId('answer-save-status')
-  await expect(status).toContainText('作答会自动暂存')
+  await expect(status).toContainText('作答自动暂存')
   await answer.fill('沿负梯度方向更新参数')
   await expect(status).toContainText('保存失败')
 

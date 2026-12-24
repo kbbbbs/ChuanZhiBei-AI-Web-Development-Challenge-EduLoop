@@ -1,6 +1,8 @@
 package com.cupk.aiacademy.learning;
 
 import com.cupk.aiacademy.common.Result;
+import org.springframework.http.CacheControl;
+import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
@@ -23,8 +25,8 @@ public class LearningExperienceController {
     }
 
     @GetMapping("/courses/{courseId}/experience")
-    public Result experience(@PathVariable Integer courseId, @RequestParam(required = false) Integer classId) {
-        return Result.success(service.courseExperience(courseId, classId));
+    public ResponseEntity<Result> experience(@PathVariable Integer courseId, @RequestParam(required = false) Integer classId) {
+        return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(Result.success(service.courseExperience(courseId, classId)));
     }
 
     @GetMapping("/learning-content/templates")

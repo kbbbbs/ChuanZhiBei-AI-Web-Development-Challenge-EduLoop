@@ -1,0 +1,49 @@
+[
+  {
+    "eventId": "event-a1",
+    "type": "participate",
+    "status": "accepted",
+    "participated": true,
+    "completed": false
+  },
+  {
+    "eventId": "event-a2",
+    "type": "submit",
+    "status": "accepted",
+    "participated": true,
+    "completed": true,
+    "outcome": {
+      "correct": true,
+      "feedback": "正确。此时梯度为 −8，−4 − 0.75×(−8) = 2。"
+    }
+  },
+  {
+    "eventId": "event-a3",
+    "type": "complete",
+    "status": "accepted",
+    "participated": true,
+    "completed": true
+  },
+  {
+    "eventId": "event-a4",
+    "type": "submit",
+    "status": "accepted",
+    "participated": true,
+    "completed": true,
+    "outcome": {
+      "correct": true,
+      "feedback": "顺序正确。"
+    }
+  },
+  {
+    "eventId": "event-a5",
+    "type": "submit",
+    "status": "accepted",
+    "participated": true,
+    "completed": true,
+    "outcome": {
+      "correct": true,
+      "feedback": "两个配对都正确。"
+    }
+  }
+]

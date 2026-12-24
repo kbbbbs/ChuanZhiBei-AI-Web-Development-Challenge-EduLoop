@@ -23,10 +23,10 @@ defineProps({
 .workspace-page-header {
   display: flex;
   justify-content: space-between;
-  align-items: flex-start;
+  align-items: center;
   gap: var(--space-4);
   flex-wrap: wrap;
-  margin-bottom: var(--space-6);
+  margin-bottom: 0;
 }
 
 .header-copy {
@@ -36,14 +36,14 @@ defineProps({
 
 .header-eyebrow {
   margin: 0 0 var(--space-1);
-  color: var(--accent);
-  font-size: var(--text-xs);
-  font-weight: 650;
+  color: var(--text-subtle);
+  font-size: var(--list-meta);
+  font-weight: 500;
 }
 
 h1 {
   margin: 0;
-  font-size: var(--text-2xl);
+  font-size: var(--list-title);
   overflow-wrap: anywhere;
 }
 
@@ -51,10 +51,13 @@ h1 {
   max-width: 68ch;
   margin: var(--space-2) 0 0;
   color: var(--text-subtle);
+  overflow-wrap: anywhere;
   line-height: 1.7;
 }
 
 .header-actions {
+  min-width: 0;
+  max-width: 100%;
   display: flex;
   align-items: center;
   gap: var(--space-2);

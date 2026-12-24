@@ -3,26 +3,30 @@
     <AssistantConversation
       :course-id="pageScope.courseId"
       :lesson-id="pageScope.lessonId"
-      :course-title="assistantPageContext.courseTitle"
+      :course-title="route.name === 'Home' ? teaching.course?.title : assistantPageContext.courseTitle"
       :lesson-title="assistantPageContext.lessonTitle"
       :selected-context="selectedContext"
       :draft-prompt="draftPrompt"
       :draft-version="draftVersion"
       compact
       expandable
+      page-handoff
       @context-consumed="$emit('context-consumed')"
       @expand="$emit('expand')"
+      @page-handoff="$emit('page-handoff')"
     />
   </div>
   <div v-else class="ai-chat-page assistant-page">
-    <aside class="chat-sidebar" role="group" aria-label="会话列表">
+    <aside class="chat-sidebar" @keydown.esc="closeHistory" role="group" aria-label="会话列表">
       <div class="sidebar-header">
         <h1>{{ user.isStudent ? '智能学伴' : '智能助手' }}</h1>
+        <button ref="historyButton" type="button" class="history-toggle"
+          aria-controls="chat-history" :aria-expanded="historyOpen" @click="historyOpen = !historyOpen">会话记录</button>
         <el-button
           type="primary"
           class="new-chat-btn"
           :disabled="Boolean(currentState.requestId)"
-          @click="newConversation"
+          @click="historyOpen = false; newConversation()"
           ><el-icon><Plus /></el-icon><span>新对话</span></el-button
         >
         <el-select
@@ -45,7 +49,7 @@
           >返回课程对话</el-button
         >
       </div>
-      <div class="session-list" aria-label="课程对话记录">
+      <div class="session-list" id="chat-history" :class="{ expanded:historyOpen }" aria-label="课程对话记录">
         <button
           v-for="session in courseSessions"
           :key="session.id"
@@ -102,6 +106,7 @@
         :lesson-id="selectedLessonId || undefined"
         :session-id="route.query.sessionId"
         :history-enabled="false"
+        :page-handoff="user.isTeacher"
         sidebar
         @session-change="sessionChanged"
       />
@@ -112,6 +117,7 @@
 import { computed, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { useUserStore } from '@/store/user'
+import { useTeachingContext } from '@/composables/useTeachingContext'
 import {
   assistantPageContext,
   assistantError,
@@ -127,11 +133,12 @@ const props = defineProps({
   draftPrompt: String,
   draftVersion: Number,
 })
-defineEmits(['context-consumed', 'expand'])
+defineEmits(['context-consumed', 'expand', 'page-handoff'])
 const user = useUserStore(),
   route = useRoute(),
   router = useRouter(),
   assistant = useAssistant()
+const teaching = useTeachingContext()
 const selectedCourseId = ref(Number(route.query.courseId) || 0),
   selectedLessonId = ref(Number(route.query.lessonId) || 0)
 const courses = ref([]),
@@ -141,7 +148,8 @@ const pageScope = computed(() => ({
   courseId:
     Number(
       route.params.courseId ||
-        (route.name === 'CourseDetail' ? route.params.id : null),
+        (route.name === 'CourseDetail' ? route.params.id : null) ||
+        (route.name === 'Home' && user.isTeacher && teaching.ready && !teaching.invalidLink ? teaching.courseId : null),
     ) || undefined,
   lessonId:
     route.name === 'CourseLearn'
@@ -197,7 +205,15 @@ function sessionChanged(id) {
     router.replace({ path: route.path, query })
   }
 }
+const historyOpen = ref(false)
+const historyButton = ref(null)
+function closeHistory() {
+  if (!historyOpen.value) return
+  historyOpen.value = false
+  historyButton.value?.focus()
+}
 function openHistory(id) {
+  closeHistory()
   const session = assistant.workspace.sessions.find(
     (item) => String(item.id) === String(id),
   )
@@ -256,7 +272,9 @@ function backToCourse() {
 }
 watch(
   () => [route.query.courseId, route.query.lessonId, route.query.sessionId],
-  async () => {
+  async (_, __, onCleanup) => {
+    let cancelled = false
+    onCleanup(() => { cancelled = true })
     selectedCourseId.value = Number(route.query.courseId) || 0
     selectedLessonId.value = Number(route.query.lessonId) || 0
     if (route.query.sessionId && !route.query.courseId) {
@@ -265,12 +283,12 @@ watch(
           session = sessions.find(
             (item) => String(item.id) === String(route.query.sessionId),
           )
-        if (session?.courseId) {
+        if (!cancelled && session?.courseId) {
           selectedCourseId.value = Number(session.courseId)
           selectedLessonId.value = Number(session.lessonId) || 0
         }
       } catch (error) {
-        loadError.value = assistantError(error)
+        if (!cancelled) loadError.value = assistantError(error)
       }
     }
   },
@@ -285,11 +303,11 @@ loadCourses()
   height: calc(100dvh - 116px);
   min-height: 460px;
   overflow: hidden;
-  border: 1px solid var(--line-default);
-  border-radius: var(--radius-lg);
+  border-block: 1px solid var(--line-subtle);
   background: var(--surface-base);
-  box-shadow: var(--shadow-1);
+
 }
+ .history-toggle { display: none; }
 .chat-sidebar {
   flex: none;
   width: 244px;
@@ -421,7 +439,7 @@ loadCourses()
   }
   .sidebar-header {
     display: grid;
-    grid-template-columns: 1fr auto;
+    grid-template-columns: minmax(0,1fr) auto auto;
     gap: 10px;
     padding: 12px;
     border: 0;
@@ -438,27 +456,31 @@ loadCourses()
   .sidebar-header .el-select {
     grid-column: 1 / -1;
   }
-  .session-list {
+  .history-toggle {
+    display: inline-flex;
+    align-items: center;
+    background: transparent;
+    border: none;
+    color: var(--accent);
+    font: inherit;
+    font-size: 14px;
+    padding: 0 4px;
+  }
+  .history-toggle, .sidebar-header .new-chat-btn { min-height: 40px; }
+  .session-list { display: none; }
+  .session-list.expanded {
     display: flex;
-    gap: 6px;
+    flex-direction: column;
+    gap: 4px;
     flex: none;
-    max-height: 68px;
+    max-height: min(32dvh, 240px);
     padding: 0 12px 10px;
-    overflow-x: auto;
+    overflow-y: auto;
+    overscroll-behavior: contain;
   }
-  .session-item {
-    flex: none;
-    width: 155px;
-    margin: 0;
-    padding: 7px 10px;
-    gap: 2px;
-  }
-  .session-item strong {
-    font-size: 12px;
-  }
-  .session-item small {
-    font-size: 10px;
-  }
+  .session-item { flex: none; margin: 0; padding: 8px; min-height: 44px; }
+  .session-item strong { font-size: 14px; }
+  .session-item small { font-size: 12px; }
   .empty-history {
     margin: 0;
     padding: 3px 0;

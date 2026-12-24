@@ -14,6 +14,7 @@ import com.cupk.aiacademy.dto.PaperResponseDTO;
 import com.cupk.aiacademy.dto.QuestionRequestDTO;
 import com.cupk.aiacademy.dto.QuestionResponseDTO;
 import com.cupk.aiacademy.dto.imports.ExamExportRow;
+import com.cupk.aiacademy.dto.imports.HomeworkSessionExportRow;
 import com.cupk.aiacademy.dto.imports.HomeworkImportRow;
 import com.cupk.aiacademy.dto.imports.ImportConfirmItem;
 import com.cupk.aiacademy.dto.imports.ImportConfirmRequest;
@@ -70,20 +71,26 @@ public class ImportService {
 
     private final QuestionService questionService;
     private final PaperService paperService;
+    private final HomeworkPaperService homeworkPapers;
     private final ExamService examService;
+    private final HomeworkAssessmentService homeworkSessions;
     private final HomeworkService homeworkService;
     private final PermissionService permissionService;
     private final ObjectMapper objectMapper;
 
     public ImportService(QuestionService questionService,
                          PaperService paperService,
+                         HomeworkPaperService homeworkPapers,
                          ExamService examService,
+                         HomeworkAssessmentService homeworkSessions,
                          HomeworkService homeworkService,
                          PermissionService permissionService,
                          ObjectMapper objectMapper) {
         this.questionService = questionService;
         this.paperService = paperService;
+        this.homeworkPapers = homeworkPapers;
         this.examService = examService;
+        this.homeworkSessions = homeworkSessions;
         this.homeworkService = homeworkService;
         this.permissionService = permissionService;
         this.objectMapper = objectMapper;
@@ -103,12 +110,17 @@ public class ImportService {
     }
 
     public ImportPreviewResponse previewPapers(MultipartFile file, Long courseId) {
+        return previewPapers(file,courseId,false);
+    }
+
+    public ImportPreviewResponse previewPapers(MultipartFile file, Long courseId, boolean homework) {
         permissionService.requireTeacherOrAdmin();
         if (courseId == null || courseId <= 0) {
             throw new BusinessException("课程ID不能为空");
         }
+        var originals = new LinkedHashMap<Long,PaperResponseDTO>();
         return new ImportPreviewResponse(TabularFileSupport.read(file, PaperImportRow.class, ImportTemplateSupport.QUESTION_SHEET).stream()
-                .map(row -> previewPaper(row, courseId))
+                .map(row -> previewPaper(row, courseId, homework, originals))
                 .toList());
     }
 
@@ -116,7 +128,7 @@ public class ImportService {
         permissionService.requireTeacherOrAdmin();
         return switch (normalType(type)) {
             case "questions" -> ImportTemplateSupport.questionTemplate();
-            case "papers" -> ImportTemplateSupport.paperTemplate();
+            case "papers", "homework-papers" -> ImportTemplateSupport.paperTemplate();
             case "homeworks" -> TabularFileSupport.write("xlsx", HomeworkImportRow.class, List.of());
             default -> throw new BusinessException("不支持的导入类型: " + type);
         };
@@ -128,6 +140,10 @@ public class ImportService {
     }
 
     public ImportConfirmResponse confirmPapers(PaperImportConfirmRequest request) {
+        return confirmPapers(request,false);
+    }
+
+    public ImportConfirmResponse confirmPapers(PaperImportConfirmRequest request, boolean homework) {
         permissionService.requireTeacherOrAdmin();
         if (request == null) {
             throw new BusinessException("试卷信息不能为空");
@@ -154,9 +170,12 @@ public class ImportService {
         paper.setDurationMinutes(request.getDurationMinutes());
         paper.setStatus(request.getStatus());
         paper.setIgnoreWarnings(true);
-        paper.setQuestions(items.stream().map(item -> paperQuestion(item, request.getCourseId())).toList());
+        var originals = new LinkedHashMap<Long,PaperResponseDTO>();
+        paper.setQuestions(items.stream().map(item -> paperQuestion(item, request.getCourseId(), homework, originals)).toList());
+        if (originals.size() > 1) throw new BusinessException("一次只可导入一张来源卷，请按来源卷ID拆分后再试");
+        if (!originals.isEmpty()) paper.setSourcePaperId(originals.keySet().iterator().next());
         try {
-            PaperResponseDTO response = paperService.create(paper);
+            PaperResponseDTO response = homework ? homeworkPapers.create(paper) : paperService.create(paper);
             return new ImportConfirmResponse(List.of(ImportConfirmItem.success(items.getFirst().getRowNumber(), response)));
         } catch (Exception e) {
             return new ImportConfirmResponse(List.of(ImportConfirmItem.failure(items.getFirst().getRowNumber(), e.getMessage(), paper)));
@@ -168,8 +187,12 @@ public class ImportService {
         Map<String, String> safeParams = params == null ? Map.of() : params;
         return switch (normalType(type)) {
             case "questions" -> TabularFileSupport.exportFile("questions-export", format, QuestionImportRow.class, exportQuestions(safeParams));
-            case "papers" -> TabularFileSupport.exportFile("papers-export", format, PaperExportRow.class, exportPapers(safeParams));
-            case "exams" -> TabularFileSupport.exportFile("exams-export", format, ExamExportRow.class, exportExams(safeParams));
+            case "papers" -> TabularFileSupport.exportFile("papers-export", format, PaperExportRow.class, exportPapers(safeParams,false));
+            case "homework-papers" -> TabularFileSupport.exportFile("homework-papers-export", format, PaperExportRow.class, exportPapers(safeParams,true));
+            case "exams" -> TabularFileSupport.exportFile("exams-export", format, ExamExportRow.class,
+                    assessmentRows(safeParams, false).stream().map(this::toExamImportRow).toList());
+            case "homework-sessions" -> TabularFileSupport.exportFile("homework-sessions-export", format,
+                    HomeworkSessionExportRow.class, assessmentRows(safeParams, true).stream().map(this::toHomeworkSessionRow).toList());
             case "homeworks" -> TabularFileSupport.exportFile("homeworks-export", format, HomeworkImportRow.class, exportHomeworks(safeParams));
             default -> throw new BusinessException("不支持的导出类型: " + type);
         };
@@ -230,17 +253,42 @@ public class ImportService {
         return items;
     }
 
-    private PaperRequestDTO.PaperQuestionRequest paperQuestion(ImportPreviewItem item, Long courseId) {
+    private PaperRequestDTO.PaperQuestionRequest paperQuestion(ImportPreviewItem item, Long courseId, boolean homework,
+                                                              Map<Long,PaperResponseDTO> originals) {
         PaperRowData row = convert(item.getNormalizedData(), PaperRowData.class);
         if (!Objects.equals(courseId, row.getCourseId()) || row.getQuestion() == null) {
             throw new BusinessException("预览数据与当前试卷课程不一致，请重新预览");
         }
         PaperRequestDTO.PaperQuestionRequest question = new PaperRequestDTO.PaperQuestionRequest();
-        question.setInlineQuestion(row.getQuestion());
+        if (row.getPaperId() == null) {
+            question.setInlineQuestion(row.getQuestion());
+            question.setRequiredAnswer(true);
+        } else {
+            var source = originalQuestion(row, homework, originals);
+            var original = originals.get(row.getPaperId());
+            question.setQuestionId(source.getQuestionId());
+            question.setSourcePaperQuestionId("FROZEN".equals(original.getSnapshotStatus())
+                    ? source.getId() : source.getSourcePaperQuestionId());
+            question.setRequiredAnswer(source.getRequiredAnswer());
+        }
         question.setSortOrder(row.getSortOrder());
         question.setScore(row.getScore());
-        question.setRequiredAnswer(true);
         return question;
+    }
+
+    // The file carries references only. Resolve them again on confirmation, never trust a client-supplied answer key.
+    private PaperResponseDTO.PaperQuestionResponse originalQuestion(PaperRowData row, boolean homework,
+                                                                   Map<Long,PaperResponseDTO> originals) {
+        if (!(homework ? "HOMEWORK" : "EXAM").equals(row.getPaperKind()))
+            throw new BusinessException("作业卷与考试卷不可混用，请选择匹配的卷库");
+        var original = originals.computeIfAbsent(row.getPaperId(),
+                id -> homework ? homeworkPapers.getById(id) : paperService.getById(id));
+        if (!Objects.equals(original.getCourseId(), row.getCourseId()))
+            throw new BusinessException("来源卷与当前课程不一致");
+        return original.getPaperQuestions().stream()
+                .filter(q -> Objects.equals(row.getPaperQuestionId(),q.getId())
+                        && value(q.getQuestionContent()).equals(value(row.getQuestion().getContent())))
+                .findFirst().orElseThrow(() -> new BusinessException("无法核对来源卷题目，请重新导出或使用导入模板"));
     }
 
     private ImportPreviewItem previewQuestion(TabularRow<QuestionImportRow> row) {
@@ -252,7 +300,8 @@ public class ImportService {
         return item(row.rowNumber(), errors, request);
     }
 
-    private ImportPreviewItem previewPaper(TabularRow<PaperImportRow> row, Long courseId) {
+    private ImportPreviewItem previewPaper(TabularRow<PaperImportRow> row, Long courseId, boolean homework,
+                                           Map<Long,PaperResponseDTO> originals) {
         List<String> errors = new ArrayList<>();
         PaperImportRow source = row.data();
         PaperRowData data = new PaperRowData();
@@ -261,8 +310,24 @@ public class ImportService {
         data.setSortOrder(data.getQuestionNumber());
         data.setScore(requiredDecimal(source.getScore(), "分值", errors));
         QuestionRequestDTO question = new QuestionRequestDTO();
-        fillQuestionRequest(question, questionColumns(source), courseId, errors);
         data.setQuestion(question);
+        if (value(source.getPaperKind()).isBlank() && value(source.getPaperId()).isBlank()
+                && value(source.getPaperQuestionId()).isBlank()) {
+            fillQuestionRequest(question, questionColumns(source), courseId, errors);
+        } else {
+            data.setPaperKind(value(source.getPaperKind()));
+            data.setPaperId(parseLong(source.getPaperId(),"来源卷ID",errors));
+            data.setPaperQuestionId(parseLong(source.getPaperQuestionId(),"卷题ID",errors));
+            if (!Objects.equals(courseId,parseLong(source.getCourseId(),"课程ID",errors))) errors.add("课程与来源卷不一致");
+            question.setContent(source.getContent());
+            if (errors.isEmpty()) {
+                try {
+                    question.setType(originalQuestion(data, homework, originals).getQuestionType());
+                } catch (BusinessException invalid) {
+                    errors.add(invalid.getMessage());
+                }
+            }
+        }
         return item(row.rowNumber(), errors, data);
     }
 
@@ -502,29 +567,32 @@ public class ImportService {
         return page.getContent().stream().map(this::toQuestionImportRow).toList();
     }
 
-    private List<PaperExportRow> exportPapers(Map<String, String> params) {
+    private List<PaperExportRow> exportPapers(Map<String, String> params, boolean homework) {
+        Long paperId = parseOptionalLongParam(params.get("paperId"), "试卷ID");
         Long teacherId = parseOptionalLongParam(params.get("teacherId"), "教师ID");
         Long courseId = parseOptionalLongParam(params.get("courseId"), "课程ID");
         String keyword = blankToNull(params.get("keyword"));
         PaperStatus status = parsePaperStatusFilter(params.get("status"));
-        return paperService.list(teacherId, keyword, courseId).stream()
+        return (homework ? homeworkPapers.list(teacherId,keyword,courseId)
+                : paperService.list(teacherId, keyword, courseId)).stream()
                 .filter(paper -> courseId == null || Objects.equals(paper.getCourseId(), courseId))
                 .filter(paper -> status == null || paper.getStatus() == status)
-                .flatMap(paper -> toPaperImportRows(paper).stream())
+                .filter(paper -> paperId == null || Objects.equals(paper.getId(), paperId))
+                .flatMap(paper -> toPaperImportRows(paper,homework).stream())
                 .toList();
     }
 
-    private List<ExamExportRow> exportExams(Map<String, String> params) {
+    private List<ExamResponseDTO> assessmentRows(Map<String, String> params, boolean homework) {
         Long teacherId = parseOptionalLongParam(params.get("teacherId"), "教师ID");
         Long classId = parseOptionalLongParam(params.get("classId"), "教学班ID");
         Long paperId = parseOptionalLongParam(params.get("paperId"), "试卷ID");
         String keyword = blankToNull(params.get("keyword"));
         ExamStatus status = parseExamStatusFilter(params.get("status"));
-        return examService.list(teacherId, keyword, classId).stream()
+        return (homework ? homeworkSessions.list(teacherId, keyword, classId)
+                : examService.list(teacherId, keyword, classId)).stream()
                 .filter(exam -> classId == null || Objects.equals(exam.getClassId(), classId))
                 .filter(exam -> paperId == null || Objects.equals(exam.getPaperId(), paperId))
                 .filter(exam -> status == null || exam.getStatus() == status)
-                .map(this::toExamImportRow)
                 .toList();
     }
 
@@ -551,19 +619,20 @@ public class ImportService {
         return row;
     }
 
-    private List<PaperExportRow> toPaperImportRows(PaperResponseDTO paper) {
+    private List<PaperExportRow> toPaperImportRows(PaperResponseDTO paper, boolean homework) {
         List<PaperResponseDTO.PaperQuestionResponse> paperQuestions = paper.getPaperQuestions() == null
                 ? List.of()
                 : paper.getPaperQuestions();
         if (paperQuestions.isEmpty()) {
             PaperExportRow row = new PaperExportRow();
-            fillPaperBaseColumns(row, paper);
+            fillPaperBaseColumns(row, paper, homework);
             return List.of(row);
         }
         List<PaperExportRow> rows = new ArrayList<>();
         for (PaperResponseDTO.PaperQuestionResponse question : paperQuestions) {
             PaperExportRow row = new PaperExportRow();
-            fillPaperBaseColumns(row, paper);
+            fillPaperBaseColumns(row, paper, homework);
+            row.setPaperQuestionId(toText(question.getId()));
             row.setQuestionId(toText(question.getQuestionId()));
             row.setQuestionNumber(toText(question.getSortOrder()));
             row.setContent(question.getQuestionContent());
@@ -574,11 +643,26 @@ public class ImportService {
         return rows;
     }
 
-    private void fillPaperBaseColumns(PaperExportRow row, PaperResponseDTO paper) {
+    private void fillPaperBaseColumns(PaperExportRow row, PaperResponseDTO paper, boolean homework) {
+        row.setPaperKind(homework ? "HOMEWORK" : "EXAM");
+        row.setPaperId(toText(paper.getId()));
         row.setName(paper.getName());
         row.setCourseId(toText(paper.getCourseId()));
         row.setDurationMinutes(toText(paper.getDurationMinutes()));
         row.setStatus(paperStatusLabel(paper.getStatus()));
+    }
+
+    private HomeworkSessionExportRow toHomeworkSessionRow(ExamResponseDTO session) {
+        HomeworkSessionExportRow row = new HomeworkSessionExportRow();
+        row.setName(session.getName());
+        row.setClassId(toText(session.getClassId()));
+        row.setPaperId(toText(session.getPaperId()));
+        row.setPaperName(session.getPaperName());
+        row.setStartTime(formatDateTime(session.getStartTime()));
+        row.setEndTime(formatDateTime(session.getEndTime()));
+        row.setStatus(examStatusLabel(session.getStatus()));
+        row.setDescription(session.getDescription());
+        return row;
     }
 
     private ExamExportRow toExamImportRow(ExamResponseDTO exam) {
@@ -1214,6 +1298,9 @@ public class ImportService {
 
     @lombok.Data
     public static class PaperRowData {
+        private String paperKind;
+        private Long paperId;
+        private Long paperQuestionId;
         private Long courseId;
         private Integer questionNumber;
         private QuestionRequestDTO question;

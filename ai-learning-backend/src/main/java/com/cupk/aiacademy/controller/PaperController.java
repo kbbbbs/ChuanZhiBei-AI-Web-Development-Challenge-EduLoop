@@ -4,6 +4,7 @@ import com.cupk.aiacademy.common.ApiResponse;
 import com.cupk.aiacademy.dto.PaperRequestDTO;
 import com.cupk.aiacademy.dto.PaperPreflightResponse;
 import com.cupk.aiacademy.dto.PaperResponseDTO;
+import com.cupk.aiacademy.service.AdminTeacherNames;
 import com.cupk.aiacademy.service.PaperService;
 import jakarta.validation.Valid;
 import org.springframework.web.bind.annotation.DeleteMapping;
@@ -22,8 +23,11 @@ import java.util.List;
 @RequestMapping("/api/papers")
 public class PaperController {
     private final PaperService paperService;
+    private final AdminTeacherNames teacherNames;
 
-    public PaperController(PaperService paperService) {
+    public PaperController(PaperService paperService,
+                              AdminTeacherNames teacherNames) {
+        this.teacherNames = teacherNames;
         this.paperService = paperService;
     }
 
@@ -35,6 +39,11 @@ public class PaperController {
     @PostMapping("/preflight")
     public ApiResponse<PaperPreflightResponse> preflight(@Valid @RequestBody PaperRequestDTO request) {
         return ApiResponse.success(paperService.preflight(request));
+    }
+
+    @PostMapping("/{id}/copy")
+    public ApiResponse<PaperResponseDTO> copy(@PathVariable Long id) {
+        return ApiResponse.success(paperService.copy(id));
     }
 
     @PutMapping("/{id}")
@@ -51,7 +60,9 @@ public class PaperController {
     public ApiResponse<List<PaperResponseDTO>> list(@RequestParam(required = false) Long teacherId,
                                                     @RequestParam(required = false) String keyword,
                                                     @RequestParam(required = false) Long courseId) {
-        return ApiResponse.success(paperService.list(teacherId, keyword, courseId));
+        var rows = paperService.list(teacherId, keyword, courseId);
+        teacherNames.attach(rows, PaperResponseDTO::getTeacherId, PaperResponseDTO::setTeacherName);
+        return ApiResponse.success(rows);
     }
 
     @DeleteMapping("/{id}")

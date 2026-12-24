@@ -3,11 +3,11 @@
     <section class="not-found-card" aria-labelledby="not-found-title">
       <BrandMark class="not-found-brand" />
       <p class="error-code" aria-hidden="true">404</p>
-      <h1 id="not-found-title">页面走丢了</h1>
-      <p class="description">你访问的页面不存在、已被移动，或网址输入有误。</p>
+      <h1 id="not-found-title">找不到这个页面</h1>
+      <p class="description">请检查网址，或返回后重新选择。</p>
       <el-button type="primary" size="large" @click="goHome">
         <el-icon aria-hidden="true"><HomeFilled /></el-icon>
-        <span>返回首页</span>
+        <span>{{ user.isLoggedIn ? '返回工作台' : '返回首页' }}</span>
       </el-button>
     </section>
   </main>
@@ -18,10 +18,12 @@ import { HomeFilled } from '@element-plus/icons-vue'
 import { useRouter } from 'vue-router'
 import BrandMark from '@/components/ui/BrandMark.vue'
 
+import { useUserStore } from '@/store/user'
+const user = useUserStore()
 const router = useRouter()
 
 const goHome = () => {
-  router.push('/home')
+  router.replace(user.isLoggedIn ? '/console' : '/home')
 }
 </script>
 
@@ -39,9 +41,7 @@ const goHome = () => {
   padding: var(--space-10) var(--space-8);
   text-align: center;
   background: var(--surface-base);
-  border: 1px solid var(--line-subtle);
-  border-radius: var(--radius-xl);
-  box-shadow: var(--shadow-2);
+  border-top: 2px solid var(--text-strong);
 }
 
 .error-code {

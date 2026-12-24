@@ -1,9 +1,7 @@
 <template>
   <div class="my-classes workspace-page" v-loading="loading">
     <PageHeader
-      eyebrow="学习"
-      title="我的班级"
-      description="从这里进入可视化路线图、互动课本、实验和在线 IDE。"
+      title="我的课程"
     >
       <template #actions>
         <el-button :loading="loading" @click="loadClasses">刷新</el-button>
@@ -32,67 +30,56 @@
       <AppEmpty description="暂无已开放的课程，请联系任课教师或管理员。" />
     </div>
 
-    <section v-if="classList.length" class="card-collection" aria-label="我的课程">
-      <article v-for="row in classList" :key="`card-${row.classId}`" class="item-card course-card">
-        <div class="course-card-main">
-          <StatusBadge :label="row.semester || '当前学期'" tone="accent" />
+    <section v-if="classList.length" class="study-list" aria-label="我的课程">
+      <article v-for="row in classList" :key="row.classId" class="study-line course-card">
+        <div class="study-copy">
+          <small>{{ row.className }} · {{ row.semester || '当前学期' }}</small>
           <h2>{{ row.courseName }}</h2>
-          <p class="course-summary">{{ row.courseDescription || row.description || '这门课还没有课程简介。' }}</p>
-          <div class="course-meta">
-            <span>班级：{{ row.className }}</span>
-            <span v-if="row.difficulty">难度：{{ row.difficulty }}</span>
-            <span v-if="row.rating">评分：{{ row.rating }}</span>
-          </div>
+          <p v-if="row.difficulty || row.rating">
+            {{ row.difficulty }} <span v-if="row.rating">评分 {{ row.rating }}</span>
+          </p>
+          <details v-if="row.courseDescription || row.description || row.paperCount">
+            <summary>{{ row.paperCount ? '课程简介与相关论文（' + row.paperCount + ' 篇）' : '课程简介' }}</summary>
+            <p>{{ row.courseDescription || row.description }}</p>
+            <p v-if="row.paperCount">{{ row.yearRange }} {{ row.directions?.join('、') }}</p>
+          </details>
         </div>
-        <div v-if="row.paperCount > 0" class="paper-info">
-          <div class="paper-count">
-            <span>{{ row.paperCount }} 篇相关论文</span>
-            <span v-if="row.yearRange" class="year-range">{{ row.yearRange }}</span>
-          </div>
-          <div v-if="row.directions?.length" class="paper-directions">
-            <el-tag
-              v-for="direction in row.directions"
-              :key="direction"
-              size="small"
-              type="info"
-              effect="plain"
-              class="direction-tag"
-            >{{ direction.length > 30 ? `${direction.slice(0, 30)}...` : direction }}</el-tag>
-          </div>
-        </div>
-        <div class="item-card-foot">
+        <div class="study-actions">
           <el-button type="primary" :disabled="!canOpenCourse(row)" @click="handleLearn(row)">继续学习</el-button>
-          <el-button :disabled="!canOpenCourse(row)" @click="handleMap(row)">查看学习路线</el-button>
+          <el-button :disabled="!canOpenCourse(row)" @click="handleMap(row)">选择课时</el-button>
         </div>
       </article>
     </section>
 
     <el-pagination
-      v-if="allClassList.length"
+      v-if="allClassList.length > pagination.pageSize"
       class="list-pagination"
       v-model:current-page="pagination.pageNum"
       v-model:page-size="pagination.pageSize"
       :total="allClassList.length"
       :page-sizes="[5, 10, 20, 50]"
-      layout="total, sizes, prev, pager, next, jumper"
+      :pager-count="5"
+      layout="total, sizes, prev, pager, next"
       @size-change="handleSizeChange"
     />
   </div>
 </template>
 
 <script setup>
-import { computed, reactive, ref, onMounted } from 'vue'
+import { computed, reactive, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
 import AppEmpty from '@/components/AppEmpty.vue'
 import ErrorNotice from '@/components/ui/ErrorNotice.vue'
 import PageHeader from '@/components/ui/PageHeader.vue'
-import StatusBadge from '@/components/ui/StatusBadge.vue'
 import { useGuardedLoad } from '@/composables/useGuardedLoad'
-import { getRecords, getTotal, paginateRecords, requireSuccess } from '@/utils/apiHelpers'
+import { paginateRecords, requireSuccess } from '@/utils/apiHelpers'
+import { useUserStore } from '@/store/user'
 import request from '@/utils/request'
+import { learningTarget, readStudentClasses } from './studentLearningContext'
 
 const router = useRouter()
+const user = useUserStore()
 
 const allClassList = ref([])
 const pagination = reactive({
@@ -101,6 +88,7 @@ const pagination = reactive({
 })
 const classList = computed(() => paginateRecords(allClassList.value, pagination.pageNum, pagination.pageSize))
 const skippedCount = ref(0)
+const difficultyNames = { beginner:'入门', intermediate:'基础', advanced:'进阶' }
 const { loading, loadFailed, guarded } = useGuardedLoad(() => {
   allClassList.value = []
   skippedCount.value = 0
@@ -110,7 +98,7 @@ const loadClassRow = async (teachingClass) => {
   if (!teachingClass?.courseId) return null
   const courseRes = requireSuccess(await request.get(`/courses/${teachingClass.courseId}`, { silentError: true }))
   const course = courseRes.data
-  if (!course?.id || !course?.title) return null
+  if (Number(course?.id) !== teachingClass.courseId || !course?.title) throw new Error('课程信息已变更')
   return {
     ...teachingClass,
     classId: teachingClass.id,
@@ -118,7 +106,7 @@ const loadClassRow = async (teachingClass) => {
     className: teachingClass.className || `教学班${teachingClass.id}`,
     courseName: course.title || '-',
     courseDescription: course.description || '',
-    difficulty: course.difficulty || '',
+    difficulty: difficultyNames[course.difficulty] || course.difficulty || '',
     rating: course.rating || '',
     paperLoading: true,
     paperCount: 0,
@@ -129,19 +117,9 @@ const loadClassRow = async (teachingClass) => {
 }
 
 const loadClasses = () => guarded(async (isCurrent) => {
-  // The server returns only classes with current learning access.
-  const teachingClasses = []
-  let pageNum = 1
-  let total = 0
-  do {
-    const res = requireSuccess(await request.get('/teaching-classes/my', { params: { pageNum, pageSize: 100 } }))
-    if (!isCurrent()) return
-    const records = getRecords(res.data)
-    teachingClasses.push(...records)
-    total = getTotal(res.data)
-    pageNum += 1
-    if (!records.length) break
-  } while (teachingClasses.length < total)
+  if (!user.isStudent) return
+  const teachingClasses = await readStudentClasses(request.get, isCurrent)
+  if (!isCurrent()) return
   const rows = []
   let skipped = 0
   for (const item of teachingClasses) {
@@ -201,10 +179,10 @@ const canOpenCourse = (row) => {
 
 const handleMap = (row) => {
   if (!canOpenCourse(row)) {
-    ElMessage.warning('课程信息不完整，暂不能查看学习路线')
+    ElMessage.warning('课程信息不完整，暂不能选择课时')
     return
   }
-  router.push({ name: 'LearningMap', params: { courseId: row.courseId }, query: { classId: row.classId } })
+  router.push(learningTarget('LearningMap', row))
 }
 
 const handleLearn = (row) => {
@@ -212,72 +190,15 @@ const handleLearn = (row) => {
     ElMessage.warning('课程信息不完整，暂不能进入学习')
     return
   }
-  router.push({ name: 'CourseLearn', params: { courseId: row.courseId }, query: { classId: row.classId } })
+  router.push(learningTarget('CourseLearn', row))
 }
 
-onMounted(() => {
+watch([() => user.userId, () => user.roleCode], () => {
+  allClassList.value = []
+  skippedCount.value = 0
+  pagination.pageNum = 1
   loadClasses()
-})
+}, { immediate: true })
 </script>
 
-<style scoped>
-.course-card-main {
-  display: grid;
-  justify-items: start;
-  gap: var(--space-2);
-}
-
-.course-card h2 {
-  margin: 0;
-  font-size: var(--text-xl);
-  overflow-wrap: anywhere;
-}
-
-.course-summary {
-  display: -webkit-box;
-  overflow: hidden;
-  -webkit-line-clamp: 3;
-  -webkit-box-orient: vertical;
-}
-
-.course-meta {
-  display: flex;
-  flex-wrap: wrap;
-  gap: var(--space-1) var(--space-3);
-  color: var(--text-subtle);
-  font-size: var(--text-sm);
-}
-
-.paper-info {
-  display: grid;
-  gap: var(--space-2);
-  padding-top: var(--space-3);
-  border-top: 1px solid var(--line-subtle);
-}
-
-.paper-count {
-  display: flex;
-  flex-wrap: wrap;
-  gap: var(--space-2);
-  color: var(--text-body);
-  font-size: var(--text-sm);
-}
-
-.year-range {
-  color: var(--text-subtle);
-}
-
-.paper-directions {
-  display: flex;
-  flex-wrap: wrap;
-  gap: var(--space-1);
-}
-
-.direction-tag {
-  max-width: 100%;
-}
-
-.list-pagination {
-  justify-content: center;
-}
-</style>
+<style scoped src="./studyList.css"></style>

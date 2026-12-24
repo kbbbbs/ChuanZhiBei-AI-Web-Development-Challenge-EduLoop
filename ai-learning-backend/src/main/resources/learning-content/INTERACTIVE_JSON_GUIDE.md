@@ -2,6 +2,8 @@
 
 本文档说明 Amazing Teaching 中 `interactive_json_builtin` 和 `interactive_json_upload` 课时内容的 JSON 写法。适用于教师编写互动课本页面，也适用于开发者新增内置模板。
 
+智能备课 R19 使用独立的 [互动内容规范 v2](r19/README.md)。本指南继续用于现有的手工课件与内置模板。
+
 ## 放置位置
 
 内置模板放在：

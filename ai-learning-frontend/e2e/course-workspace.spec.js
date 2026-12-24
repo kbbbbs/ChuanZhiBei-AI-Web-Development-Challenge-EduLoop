@@ -23,7 +23,7 @@ app.use(createPinia());app.use(ElementPlus);app.use(createRouter({history:create
     const path=new URL(route.request().url()).pathname.replace('/backend','')
     calls.push({path,body:route.request().postData()})
     const ok=data=>route.fulfill({json:{code:'200',data}})
-    if(path==='/api/rag/courses/12/knowledge-base')return ok({id:'course-kb',name:'课程专属库',owner_id:7})
+    if(path==='/api/rag/courses/12/knowledge-base/current')return ok({id:'course-kb',name:'课程专属库',owner_id:7})
     if(path==='/api/rag/knowledge-bases')return ok([{id:'legacy',name:'不应使用的旧库',owner_id:7}])
     if(path.endsWith('/documents'))return ok([
       {id:'doc',title:'教材',document_version:1,parse_status:'success'},
@@ -56,7 +56,7 @@ test('course workspace resolves its own library and hides global library selecti
   const calls=await mountWorkspace(page)
   await expect(page.locator('button').filter({hasText:'上传资料'})).toBeVisible()
   await expect(page.locator('.library-panel')).toHaveCount(0)
-  await expect.poll(()=>calls.some(c=>c.path==='/api/rag/courses/12/knowledge-base')).toBe(true)
+  await expect.poll(()=>calls.some(c=>c.path==='/api/rag/courses/12/knowledge-base/current')).toBe(true)
   expect(calls.some(c=>c.path==='/api/rag/knowledge-bases')).toBe(false)
   await expect(page.getByRole('row', { name: /教材/ })).toContainText('仅教师使用')
 })
@@ -66,6 +66,20 @@ test('course search carries course scope',async({page})=>{
   await page.getByPlaceholder('输入关键词或问题，查看实际命中的原文').fill('树')
   await page.getByRole('button',{name:'检索',exact:true}).click()
   await expect.poll(()=>calls.some(c=>c.path==='/api/rag/search' && JSON.parse(c.body).courseId===12)).toBe(true)
+})
+
+test('course materials groups primary buttons and aligns document operations', async ({ page }) => {
+  await mountWorkspace(page)
+  const toolbar = page.getByTestId('document-toolbar')
+  const upload = toolbar.locator('button').filter({ hasText: '上传资料' })
+  const refresh = toolbar.getByRole('button', { name: '刷新', exact: true })
+  await expect(upload).toBeVisible()
+  expect((await refresh.boundingBox()).x).toBeGreaterThan((await upload.boundingBox()).x)
+  const actions = page.locator('.document-actions').first()
+  await expect(actions).toHaveCSS('display', 'grid')
+  await expect(actions.getByRole('button', { name: '查看与修改' })).toBeVisible()
+  const headers = await page.getByRole('columnheader').allTextContents()
+  expect(headers.slice(0, 3)).toEqual(['资料', '处理状态', '学生访问'])
 })
 
 
@@ -84,7 +98,7 @@ const app=createApp(Component,{courseId:12,embedded:true});app.use(createPinia()
   await page.addInitScript(()=>{localStorage.setItem('userId','7');localStorage.setItem('roleCode','teacher');localStorage.setItem('token','fixture')})
   const calls=[]
   let applied = false
-  const prepared = () => ({id:21,projectStatus:applied ? 'PUBLISHED' : 'DRAFT', currentStage:applied ? 'PUBLISHED' : 'READY_TO_PUBLISH', generationStatus:'SUCCEEDED',config:{targetCourseId:12,title:'已创建的课程',categoryId:1,audience:'学生',includeQuestions:false},outline:{chapters:[{chapterKey:'c1',title:'新章节',lessons:[{lessonKey:'l1',title:'新课时'}]}]},lessons:[{lessonKey:'l1',chapterKey:'c1',title:'新课时',contentMd:'Generated',status:'GENERATED'}],questions:[]})
+  const prepared = () => ({id:21,version:4,createdAt:'2026-12-23T20:00:00',projectStatus:applied ? 'PUBLISHED' : 'DRAFT', currentStage:applied ? 'PUBLISHED' : 'READY_TO_PUBLISH', generationStatus:'SUCCEEDED',config:{targetCourseId:12,title:'已创建的课程',categoryId:1,audience:'学生',includeQuestions:false},outline:{chapters:[{chapterKey:'c1',title:'新章节',lessons:[{lessonKey:'l1',title:'新课时'}]}]},lessons:[{lessonKey:'l1',chapterKey:'c1',title:'新课时',contentMd:'Generated',status:'GENERATED'}],questions:[]})
   await page.route('**/backend/**',async route=>{
     const path=new URL(route.request().url()).pathname.replace('/backend','')
     const body=route.request().postDataJSON()
@@ -92,10 +106,11 @@ const app=createApp(Component,{courseId:12,embedded:true});app.use(createPinia()
     const ok=data=>route.fulfill({json:{code:'200',data}})
     if(path==='/courses/12')return ok({id:12,title:'已创建的课程',categoryId:1,description:'课程简介',status:2,chapters:[]})
     if(path==='/categories')return ok([{id:1,name:'计算机'}])
-    if(path==='/api/rag/courses/12/knowledge-base')return ok({id:'course-kb',owner_id:7,name:'课程资料'})
+    if(path==='/api/rag/courses/12/knowledge-base/current')return ok({id:'course-kb',owner_id:7,name:'课程资料'})
     if(path.endsWith('/documents'))return ok([{id:'d1',file_name:'教材.pdf',parse_status:'success'}])
     if(path==='/api/preparations' && ready && route.request().method()==='GET')return ok([prepared()])
     if(path==='/api/preparations/21')return ok(prepared())
+    if(path==='/api/preparations/21/save-draft')return ok({...prepared(),draftName:body.draftName,draftSaved:true})
     if(path==='/api/preparations/21/apply-preview')return ok({courseId:12,courseVersion:'v1',applicationId:applied ? 21 : null,existingLessons:[{id:9,chapterTitle:'原章节',title:'原课时'}]})
     if(path==='/api/preparations/21/apply'){applied=true;return ok({applicationId:21,courseId:12})}
     if(path==='/api/preparations' && route.request().method()==='POST')return ok({id:21,projectStatus:'DRAFT',currentStage:'CONFIG',config:body})
@@ -129,6 +144,7 @@ test('teachers save access per document and the control keeps the last confirmed
     await expect(accessSelect).toBeEnabled()
     await documentRow.locator('.el-select').click({ timeout: 5000 })
     await page.getByRole('option', { name: label, exact: true }).click({ timeout: 5000 })
+    await page.getByRole('button', { name: '更改访问权限' }).click()
   }
 
   await expect(page.getByRole('checkbox')).toHaveCount(0)
@@ -179,16 +195,15 @@ test('multiple uploads use the current course library and failed files can retry
   expect(uploaded).toEqual(['one.md', 'two.md', 'one.md'])
 })
 
-test('prepared content previews explicit replacements before applying to the same course', async ({ page }) => {
+test('ordinary Markdown ends with a named draft and does not apply anything to the course', async ({ page }) => {
   const calls = await mountPreparation(page, { ready: true })
-  await page.getByRole('button', { name: '预览并应用到课程', exact: true }).click()
-  const dialog = page.getByRole('dialog', { name: '应用生成内容' })
-  await dialog.locator('.el-select').click()
-  await page.getByRole('option', { name: '替换 原章节 / 原课时', exact: true }).click()
-  await dialog.getByRole('button', { name: '确认应用到当前课程', exact: true }).click()
-  await expect.poll(() => calls.some(call => call.path.endsWith('/apply') && call.body?.courseVersion === 'v1' && call.body?.replacements?.[0]?.targetLessonId === 9)).toBe(true)
-  await expect(page.getByText('生成内容已应用', { exact: true })).toBeVisible()
-  await expect(page.getByRole('button', { name: '回退本次应用', exact: true })).toBeVisible()
+  await expect(page.getByTestId('save-lesson-draft')).toBeVisible()
+  await page.getByLabel('草稿名称',{exact:true}).fill('自学导读')
+  await page.getByRole('button',{name:'保存草稿',exact:true}).click()
+  await expect(page.getByTestId('save-lesson-draft')).toContainText('草稿已保存')
+  expect(calls.find(call=>call.path.endsWith('/save-draft')).body).toEqual({
+    draftName:'自学导读',expectedVersion:4,lessonRevisions:{}})
+  expect(calls.some(call=>call.path.includes('/apply'))).toBe(false)
 })
 
 test('student source preview uses course-authorized chunk and page endpoints', async ({ page }) => {

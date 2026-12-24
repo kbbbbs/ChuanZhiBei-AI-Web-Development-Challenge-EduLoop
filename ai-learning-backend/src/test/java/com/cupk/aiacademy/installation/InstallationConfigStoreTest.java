@@ -97,8 +97,11 @@ class InstallationConfigStoreTest {
         var initial = new InstallationConfigStore(directory, Map.of());
         var drafts = configuredInheritance();
         String revision = (String) initial.saveModels("initial", drafts).get("editableRevision");
+        String origin = "runtime.models.planning-inherits-generation";
+        assertEquals("true", initial.exportProperties(revision).get(origin));
 
         var partial = new InstallationConfigStore(directory, Map.of("AI_PLANNING_MODEL", "planner"));
+        assertEquals("false", partial.exportProperties(revision).get(origin));
         var planning = role(partial, "planning");
         assertNull(planning.get("inheritFrom"));
         assertEquals("planner", planning.get("model"));

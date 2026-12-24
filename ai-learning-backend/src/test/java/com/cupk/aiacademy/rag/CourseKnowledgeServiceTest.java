@@ -30,6 +30,19 @@ class CourseKnowledgeServiceTest {
         service.initialize();
     }
     @AfterEach void clean() { UserContext.clear(); }
+    @Test void browsingDoesNotCreateOrReopenALibrary() {
+        assertTrue(service.currentCourseBase(1).isEmpty());
+        assertThrows(RagAccessException.class, () -> service.currentCourseBase(2));
+        assertEquals(0, jdbc.queryForObject("SELECT COUNT(*) FROM course_knowledge_base", Integer.class));
+        assertEquals(0, jdbc.queryForObject("SELECT COUNT(*) FROM native_rag_base", Integer.class));
+        String id = service.baseId(1);
+        assertEquals(id, service.currentCourseBase(1).get("id"));
+        jdbc.update("UPDATE native_rag_base SET owner_id=8 WHERE id=?", id);
+        assertThrows(RagAccessException.class, () -> service.currentCourseBase(1));
+        jdbc.update("UPDATE native_rag_base SET owner_id=7 WHERE id=?", id);
+        jdbc.update("UPDATE course_knowledge_base SET archived=TRUE WHERE course_id=1");
+        assertThrows(RagAccessException.class, () -> service.currentCourseBase(1));
+    }
     @Test void independentIdempotentCourseLibrary() {
         var first = service.ensureCourseBase(1);
         assertEquals(first.get("id"), service.ensureCourseBase(1).get("id"));

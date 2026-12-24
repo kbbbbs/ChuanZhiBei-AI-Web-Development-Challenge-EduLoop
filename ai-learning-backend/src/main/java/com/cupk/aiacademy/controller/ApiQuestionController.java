@@ -8,6 +8,7 @@ import com.cupk.aiacademy.common.RecordStatus;
 import com.cupk.aiacademy.dto.GenerateQuestionsFromKbRequest;
 import com.cupk.aiacademy.dto.QuestionRequestDTO;
 import com.cupk.aiacademy.dto.QuestionResponseDTO;
+import com.cupk.aiacademy.service.AdminTeacherNames;
 import com.cupk.aiacademy.service.QuestionService;
 import com.cupk.aiacademy.service.PermissionService;
 import jakarta.validation.Valid;
@@ -33,9 +34,12 @@ import java.util.Map;
 public class ApiQuestionController {
     private static final Logger log = LoggerFactory.getLogger(ApiQuestionController.class);
     private final QuestionService questionService;
+    private final AdminTeacherNames teacherNames;
     private final PermissionService permissionService;
 
-    public ApiQuestionController(QuestionService questionService, PermissionService permissionService) {
+    public ApiQuestionController(QuestionService questionService, PermissionService permissionService,
+                              AdminTeacherNames teacherNames) {
+        this.teacherNames = teacherNames;
         this.questionService = questionService;
         this.permissionService = permissionService;
     }
@@ -65,7 +69,9 @@ public class ApiQuestionController {
             @RequestParam(required = false) String keyword,
             @RequestParam(defaultValue = "0") int page,
             @RequestParam(defaultValue = "10") int size) {
-        return ApiResponse.success(questionService.list(type, difficulty, status, courseId, teacherId, keyword, page, size));
+        var rows = questionService.list(type, difficulty, status, courseId, teacherId, keyword, page, size);
+        teacherNames.attach(rows.getContent(), QuestionResponseDTO::getTeacherId, QuestionResponseDTO::setTeacherName);
+        return ApiResponse.success(rows);
     }
 
     @DeleteMapping("/{id}")

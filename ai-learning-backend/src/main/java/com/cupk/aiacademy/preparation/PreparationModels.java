@@ -1,6 +1,7 @@
 package com.cupk.aiacademy.preparation;
 
 import com.cupk.aiacademy.dto.QuestionRequestDTO;
+import com.fasterxml.jackson.annotation.JsonProperty;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.Max;
 import jakarta.validation.constraints.Min;
@@ -45,6 +46,8 @@ public final class PreparationModels {
         private Boolean includeQuestions = true;
         /** CONTINUOUS generates the whole draft in one run; STEP stops for review after each stage. */
         private String generationMode = "CONTINUOUS";
+        private Integer lessonContentSchemaVersion;
+        private Boolean r19ReadingOnly;
     }
 
     @Data
@@ -68,6 +71,8 @@ public final class PreparationModels {
         private String chapterKey;
         private String title;
         private String description;
+        private String preparationInstructions;
+        private String interactionMode;
         private Integer sortOrder;
         private List<LessonDraft> lessons = new ArrayList<>();
     }
@@ -77,16 +82,28 @@ public final class PreparationModels {
         private String lessonKey;
         private String title;
         private String objectives;
+        private String interactionMode;
+        private List<com.cupk.aiacademy.learning.r19.R19Generation.SectionIntent> sectionIntents = new ArrayList<>();
         private List<String> knowledgePoints = new ArrayList<>();
         private Integer durationMinutes;
         private Integer sortOrder;
         private String contentMd;
-        /** GENERATED, FAILED or null (not generated yet). */
+        /** GENERATED, GENERATING (interactive tasks only), FAILED or null (not generated yet). */
         private String status;
         private String errorMessage;
         /** Set by the server when a saved draft differs from what was stored; regeneration keeps such lessons. */
         private Boolean edited;
         private String previousContentMd;
+        private Integer r19Revision;
+        @JsonProperty(access = JsonProperty.Access.READ_ONLY)
+        private Boolean reviewed;
+        /** Aggregate counts only. Draft content and feedback remain on the permission-checked lesson endpoint. */
+        @JsonProperty(access = JsonProperty.Access.READ_ONLY)
+        private Integer activityCount;
+        @JsonProperty(access = JsonProperty.Access.READ_ONLY)
+        private Integer completedActivityCount;
+        @JsonProperty(access = JsonProperty.Access.READ_ONLY)
+        private Integer failedActivityCount;
     }
 
     @Data
@@ -116,6 +133,10 @@ public final class PreparationModels {
     @Data
     public static class View {
         private Long id;
+        private String draftName;
+        private boolean draftSaved;
+        private int sourceLessonCount;
+        private boolean courseDraft;
         private Integer teacherId;
         private String title;
         private Config config;

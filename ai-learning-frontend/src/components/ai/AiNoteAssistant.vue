@@ -152,9 +152,11 @@ function append() {
 .ai-note-assistant {
   padding: 12px;
   margin-bottom: 12px;
-  border: 1px solid var(--line-subtle);
+  background: linear-gradient(115deg, var(--surface-accent), var(--surface-canvas));
+  border: 1px solid var(--line-accent);
   border-radius: var(--radius-md);
 }
+.ai-note-assistant strong { color: var(--accent); font-size: var(--text-sm); }
 .note-ai-actions {
   display: flex;
   flex-wrap: wrap;
@@ -163,6 +165,8 @@ function append() {
 }
 .note-ai-actions .el-button {
   margin-left: 0;
+  min-height: 28px;
+  flex: 1 0 auto;
 }
 .note-ai-result {
   margin-top: 12px;

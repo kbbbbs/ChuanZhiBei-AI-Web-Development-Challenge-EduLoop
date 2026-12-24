@@ -1,0 +1,157 @@
+{
+  "schemaVersion": 2,
+  "lessonId": "example-parameter-experiment",
+  "title": "学习率与梯度下降",
+  "blocks": [
+    {
+      "type": "markdown",
+      "id": "explanation",
+      "title": "读前提示",
+      "content": "本例考察损失函数 f(x)=x² 。导数为 2x，每步按照 x ← x − α·2x 更新。先预测当学习率为 0.75 时参数是否会跨过零点。",
+      "origins": [
+        {
+          "type": "teaching-example"
+        }
+      ]
+    },
+    {
+      "type": "activity",
+      "id": "activity",
+      "title": "观察两步梯度下降",
+      "objective": "比较参数的移动方向和损失的变化。",
+      "instructions": "先观察默认轨迹，再把起点由 −4 调为 −2，核对第一次更新结果；完成比较后确认。",
+      "componentId": "parameter-experiment",
+      "componentVersion": 1,
+      "activityVersion": 1,
+      "config": {
+        "controls": [
+          {
+            "id": "x0",
+            "label": "起点",
+            "initial": -4,
+            "min": -5,
+            "max": 5,
+            "step": 1
+          },
+          {
+            "id": "alpha",
+            "label": "学习率",
+            "initial": 0.75,
+            "min": 0.05,
+            "max": 0.95,
+            "step": 0.05
+          }
+        ],
+        "constants": [
+          {
+            "id": "two",
+            "value": 2
+          }
+        ],
+        "iteration": {
+          "stateId": "x",
+          "initial": {
+            "op": "var",
+            "name": "x0"
+          },
+          "update": {
+            "op": "sub",
+            "args": [
+              {
+                "op": "var",
+                "name": "x"
+              },
+              {
+                "op": "mul",
+                "args": [
+                  {
+                    "op": "var",
+                    "name": "alpha"
+                  },
+                  {
+                    "op": "mul",
+                    "args": [
+                      {
+                        "op": "var",
+                        "name": "two"
+                      },
+                      {
+                        "op": "var",
+                        "name": "x"
+                      }
+                    ]
+                  }
+                ]
+              }
+            ]
+          },
+          "steps": 2
+        },
+        "outputs": [
+          {
+            "label": "参数轨迹 x",
+            "expression": {
+              "op": "var",
+              "name": "x"
+            },
+            "view": "series"
+          },
+          {
+            "label": "损失 x²",
+            "expression": {
+              "op": "pow",
+              "args": [
+                {
+                  "op": "var",
+                  "name": "x"
+                },
+                {
+                  "op": "literal",
+                  "value": 2
+                }
+              ]
+            },
+            "view": "series"
+          },
+          {
+            "label": "第二次更新后的损失",
+            "expression": {
+              "op": "pow",
+              "args": [
+                {
+                  "op": "var",
+                  "name": "x"
+                },
+                {
+                  "op": "literal",
+                  "value": 2
+                }
+              ]
+            },
+            "view": "value"
+          }
+        ]
+      },
+      "completion": {
+        "mode": "confirm"
+      },
+      "origins": [
+        {
+          "type": "teaching-example"
+        }
+      ],
+      "fallback": "从 −4 开始且学习率为 0.75 时，两次更新后轨迹为 −4 → 2 → −1，损失为 16 → 4 → 1。由 −2 开始时第一次更新到 1。"
+    },
+    {
+      "type": "markdown",
+      "id": "summary",
+      "title": "学习小结",
+      "content": "参数正负交替时也可以逐步减小损失。改动起点会改变数值，公式仍相同。",
+      "origins": [
+        {
+          "type": "teaching-example"
+        }
+      ]
+    }
+  ]
+}

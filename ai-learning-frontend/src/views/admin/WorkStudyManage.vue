@@ -1,6 +1,6 @@
 <template>
-  <div class="work-study-manage workspace-page">
-    <PageHeader eyebrow="勤工俭学" title="勤工俭学岗位管理" description="发布校内岗位，审核学生申请。审核拒绝时必须填写原因。">
+  <div class="work-study-manage workspace-page operations-page">
+    <PageHeader title="勤工俭学岗位管理">
       <template #actions>
         <el-badge :value="pendingPagination.total" :hidden="pendingPagination.total === 0">
           <el-button @click="openAuditDrawer">申请审核</el-button>
@@ -37,25 +37,35 @@
     />
 
     <section v-else class="table-panel" aria-label="岗位列表">
-      <el-table :data="list" stripe v-loading="loading">
+      <el-table :data="list" v-loading="loading">
         <template #empty><AppEmpty /></template>
-        <el-table-column prop="id" label="ID" width="80" />
-        <el-table-column prop="jobName" label="岗位名称" min-width="160" />
-        <el-table-column prop="jobDesc" label="岗位描述" min-width="200" show-overflow-tooltip />
-        <el-table-column prop="workLocation" label="工作地点" min-width="130" />
-        <el-table-column prop="workHours" label="工作时间" min-width="150" />
-        <el-table-column prop="hourlyRate" label="时薪标准(元)" width="120">
+        <el-table-column v-if="narrow" label="岗位">
           <template #default="{ row }">
-            {{ row.hourlyRate }}
+            <span class="row-title">{{ row.jobName }}</span>
+            <small class="row-hint">{{ [row.workLocation, row.workHours, row.status === 1 ? '招聘中' : '已停止'].filter(Boolean).join(' · ') }}</small>
+            <small class="row-hint">{{ row.jobDesc }}</small>
+            <small class="row-hint">{{ `时薪 ${row.hourlyRate ?? '—'} 元 · 招聘 ${row.maxRecruit ?? '—'} 人` }}</small>
           </template>
         </el-table-column>
-        <el-table-column prop="maxRecruit" label="招聘人数" width="100" />
-        <el-table-column label="状态" width="100">
-          <template #default="{ row }">
-            <el-tag v-if="row.status === 1" type="success">招聘中</el-tag>
-            <el-tag v-else type="info">已停止</el-tag>
-          </template>
-        </el-table-column>
+        <template v-else>
+          <el-table-column prop="id" label="ID" width="80" />
+          <el-table-column prop="jobName" label="岗位名称" min-width="160" />
+          <el-table-column prop="jobDesc" label="岗位描述" min-width="200" show-overflow-tooltip />
+          <el-table-column prop="workLocation" label="工作地点" min-width="130" />
+          <el-table-column prop="workHours" label="工作时间" min-width="150" />
+          <el-table-column prop="hourlyRate" label="时薪标准(元)" width="120">
+            <template #default="{ row }">
+              {{ row.hourlyRate }}
+            </template>
+          </el-table-column>
+          <el-table-column prop="maxRecruit" label="招聘人数" width="100" />
+          <el-table-column label="状态" width="100">
+            <template #default="{ row }">
+              <el-tag v-if="row.status === 1" type="success">招聘中</el-tag>
+              <el-tag v-else type="info">已停止</el-tag>
+            </template>
+          </el-table-column>
+        </template>
         <el-table-column label="操作" :width="narrow ? ROW_SHEET_COLUMN_WIDTH : 200" fixed="right">
           <template #default="{ row }">
             <RowActions :label="row.jobName || `岗位 ${row.id}`">
@@ -67,11 +77,12 @@
       </el-table>
 
       <el-pagination
+        v-if="pagination.pageNum > 1 || pagination.total > pagination.pageSize"
         v-model:current-page="pagination.pageNum"
         v-model:page-size="pagination.pageSize"
         :total="pagination.total"
         :page-sizes="[5, 10, 20, 50]"
-        layout="total, sizes, prev, pager, next, jumper"
+        :layout="narrow ? 'total, prev, pager, next' : 'total, sizes, prev, pager, next, jumper'"
         @current-change="loadData"
         @size-change="handleSizeChange"
       />
@@ -86,7 +97,7 @@
         :busy="pendingLoading"
         @retry="loadPendingApplications"
       />
-      <el-table v-else :data="pendingApplications" stripe v-loading="pendingLoading">
+      <el-table v-else :data="pendingApplications" v-loading="pendingLoading">
         <template #empty><AppEmpty description="暂无待审核申请" /></template>
         <el-table-column prop="jobName" label="申请岗位" min-width="170" />
         <el-table-column label="申请学生" min-width="150">
@@ -161,8 +172,8 @@
         </el-form-item>
         <el-form-item label="状态">
           <el-radio-group v-model="form.status">
-            <el-radio :label="1">招聘中</el-radio>
-            <el-radio :label="0">已停止</el-radio>
+            <el-radio :value="1">招聘中</el-radio>
+            <el-radio :value="0">已停止</el-radio>
           </el-radio-group>
         </el-form-item>
       </el-form>
@@ -399,7 +410,7 @@ const handleSubmit = async () => {
 }
 
 const handleDelete = async (row) => {
-  const confirmed = await confirmDelete('确认删除此岗位？')
+  const confirmed = await confirmDelete(`删除岗位「${row.jobName}」？该岗位将不再接受申请。`, {confirmButtonText:'删除岗位'})
   if (!confirmed) return
 
   loading.value = true

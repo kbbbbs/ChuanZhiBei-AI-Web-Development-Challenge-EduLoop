@@ -17,6 +17,8 @@ import java.util.List;
 @Getter
 @Setter
 public class PaperRequestDTO {
+    @com.fasterxml.jackson.annotation.JsonIgnore
+    private Long sourcePaperId;
     private Long courseId;
     private Long teacherId;
     @NotBlank
@@ -37,6 +39,7 @@ public class PaperRequestDTO {
     @Getter
     @Setter
     public static class PaperQuestionRequest {
+        private Long sourcePaperQuestionId;
         private Long questionId;
         @Valid
         private QuestionRequestDTO inlineQuestion;

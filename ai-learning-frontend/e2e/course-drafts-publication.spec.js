@@ -24,7 +24,7 @@ async function fixture(page, { role = 'teacher', userId = '7', classes = null, p
       ? [{ ...completedCourse, title: '待创建课程', setupStage: 'CONTENT', updatedAt: '2026-11-17T11:00:00' }]
       : [{ ...completedCourse, status: published ? 1 : 2 }, { ...completedCourse, id: 42, title: '已发布课程', status: 1 }], total: 2 })
     if (path === '/courses/41') return ok(completedCourse)
-    if (path === '/courses/41/publication' && request.method() === 'GET') return ok({
+    if (['/courses/41/publication', '/courses/42/publication'].includes(path) && request.method() === 'GET') return ok({
       status: published ? 1 : 2, workflowVersion: 3, classIds: published ? [11] : [], classes: classes ?? [
         { id: 11, className: '人工智能一班', semester: '2026秋季', studentCount: 2, status: 1, courseOpen: false },
         { id: 12, className: '人工智能二班', semester: '2026秋季', studentCount: 0, status: 1, courseOpen: false },
@@ -53,11 +53,11 @@ test('completed courses and drafts expose distinct actions and preserve list fil
   const courseRow = page.getByRole('row').filter({ hasText: '人工智能基础' })
   await expect(courseRow.getByRole('button', { name: '课程详情', exact: true })).toBeVisible()
   // A published course keeps a way to change its classes, so an emptied class list is never a dead end.
-  await expect(page.getByRole('button', { name: '发布范围', exact: true }).first()).toBeEnabled()
+  await expect(page.getByRole('button', { name: '开放范围', exact: true }).first()).toBeEnabled()
   await expect(courseRow.getByRole('button', { name: '编辑信息', exact: true })).toHaveCount(0)
   await page.goto('/courses/drafts')
   await expect(page.getByRole('heading', { name: '草稿箱', exact: true })).toBeVisible()
-  await expect(page.getByRole('button', { name: '继续编辑', exact: true })).toBeVisible()
+  await expect(page.getByRole('button', { name: '继续创建', exact: true })).toBeVisible()
   await expect(page.getByRole('button', { name: '编辑信息', exact: true })).toBeVisible()
   await expect(page.getByRole('button', { name: '课程详情', exact: true })).toHaveCount(0)
   await expect(page.getByRole('button', { name: '发布', exact: true })).toHaveCount(0)
@@ -72,16 +72,16 @@ test('publishing selects teaching classes and accepts an empty class', async ({ 
   await dialog.getByRole('row').filter({ hasText: '人工智能二班' }).locator('.el-checkbox').click()
   await dialog.getByRole('button', { name: '确认发布', exact: true }).click()
   await expect.poll(() => calls.find(call => call.path.endsWith('/publish'))?.body).toEqual({ classIds: [12], workflowVersion: 3 })
-  await expect(page.getByRole('button', { name: '发布范围', exact: true })).toHaveCount(2)
+  await expect(page.getByRole('button', { name: '开放范围', exact: true })).toHaveCount(2)
 })
 
 test('a published course reopens its class selection instead of being locked', async ({ page }) => {
   await fixture(page)
   await page.goto('/courses')
-  await page.getByRole('button', { name: '发布范围', exact: true }).first().click()
-  const dialog = page.getByRole('dialog', { name: '调整发布范围', exact: true })
-  await expect(dialog).toContainText('课程已发布')
-  await expect(dialog.getByRole('button', { name: '保存发布范围', exact: true })).toBeVisible()
+  await page.getByRole('button', { name: '开放范围', exact: true }).first().click()
+  const dialog = page.getByRole('dialog', { name: '调整开放范围', exact: true })
+  await expect(dialog).toContainText('不改变教学内容版本')
+  await expect(dialog.getByRole('button', { name: '保存开放范围', exact: true })).toBeVisible()
 })
 
 test('no teaching classes explains how to proceed and cannot publish', async ({ page }) => {
@@ -101,7 +101,7 @@ test('a stale publication preserves selection and requires refreshing the previe
   const checkbox = dialog.getByRole('row').filter({ hasText: '人工智能一班' }).getByRole('checkbox')
   await dialog.getByRole('row').filter({ hasText: '人工智能一班' }).locator('.el-checkbox').click()
   await dialog.getByRole('button', { name: '确认发布', exact: true }).click()
-  await expect(dialog.getByText(/课程已变更/)).toBeVisible()
+  await expect(dialog.getByText(/开放范围已变化/)).toBeVisible()
   await expect(checkbox).toBeChecked()
   await expect(dialog.getByRole('button', { name: '确认发布', exact: true })).toBeDisabled()
   await dialog.getByRole('button', { name: '重新加载', exact: true }).click()
@@ -126,15 +126,16 @@ test('administrators maintain basic records and class access without opening cou
   await expect(page).toHaveURL(/\/courses$/)
 })
 
-test('teachers can read teaching class membership while only administrators can maintain it', async ({ page }) => {
+test('teachers can manage their own roster without editing the teaching class', async ({ page }) => {
   await fixture(page)
   await page.goto('/teaching-classes')
   await expect(page.getByRole('button', { name: '创建教学班', exact: true })).toHaveCount(0)
   await expect(page.getByRole('button', { name: '编辑', exact: true })).toHaveCount(0)
-  await page.getByRole('button', { name: '查看学生', exact: true }).click()
-  await expect(page.getByRole('dialog').getByText('测试学生')).toBeVisible()
-  await expect(page.getByRole('button', { name: '添加学生', exact: true })).toHaveCount(0)
-  await expect(page.getByRole('button', { name: '移除', exact: true })).toHaveCount(0)
+  await page.getByRole('button', { name: '学生管理', exact: true }).click()
+  await expect(page).toHaveURL(/teaching-classes\/11\?courseId=41&tab=students/)
+  await expect(page.getByRole('row').filter({hasText:'测试学生'})).toBeVisible()
+  await expect(page.getByRole('button', { name: '添加学生', exact: true })).toBeEnabled()
+  await expect(page.getByRole('button', { name: '移出本班', exact: true })).toBeEnabled()
 })
 
 test('student learning entries use the server-authorized classes and keep the course and class identifiers', async ({ page }) => {
@@ -169,13 +170,12 @@ test('administrator creates a teaching class for a draft course using its teache
   await expect.poll(() => calls.find(call => call.path === '/teaching-classes' && call.method === 'POST')?.body).toMatchObject({ courseId: 53, teacherId: 2, className: '人工智能测试班', courseOpen: false })
 })
 
-test('an unfinished new course kept only in this browser is announced in the draft box', async ({ page }) => {
+test('legacy browser form data is absent from drafts and new course creation', async ({ page }) => {
   await page.addInitScript(() => localStorage.setItem('eduloop:course-create:7', JSON.stringify({ form: { title: '只填了名字的课程' }, creationKey: 'k' })))
   await fixture(page)
   await page.goto('/courses/drafts')
-  const notice = page.getByTestId('local-course-draft')
-  await expect(notice).toContainText('只填了名字的课程')
-  await notice.getByRole('button', { name: '继续填写' }).click()
+  await expect(page.getByTestId('local-course-draft')).toHaveCount(0)
+  await page.getByRole('button', { name: '新建课程', exact: true }).click()
   await expect(page).toHaveURL(/\/courses\/create$/)
-  await expect(page.getByPlaceholder('请输入课程名称')).toHaveValue('只填了名字的课程')
+  await expect(page.getByPlaceholder('请输入课程名称')).toHaveValue('')
 })
